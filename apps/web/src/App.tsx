@@ -1,0 +1,53 @@
+import { NavLink, Navigate, Route, Routes } from "react-router";
+import { AuthProvider, useAuth } from "./auth";
+import { Account } from "./pages/Account";
+import { Login } from "./pages/Login";
+import { SurveyDetail } from "./pages/SurveyDetail";
+import { Surveys } from "./pages/Surveys";
+import { Users } from "./pages/Users";
+
+export function App() {
+  return (
+    <AuthProvider>
+      <Shell />
+    </AuthProvider>
+  );
+}
+
+function Shell() {
+  const { user, loading, logout } = useAuth();
+  if (loading) return <div className="center muted">Loading…</div>;
+  if (!user) return <Login />;
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <NavLink to="/" className="brand">
+          <img src="/favicon.svg" alt="" width={26} height={26} />
+          Wexmira
+        </NavLink>
+        <nav>
+          <NavLink to="/surveys">Surveys</NavLink>
+          {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
+        </nav>
+        <div className="me">
+          <NavLink to="/account" className="who" title="Your account">
+            {user.name || user.email} <span className={`role role-${user.role}`}>{user.role}</span>
+          </NavLink>
+          <button className="ghost" onClick={() => void logout()}>
+            Sign out
+          </button>
+        </div>
+      </header>
+      <main>
+        <Routes>
+          <Route path="/" element={<Navigate to="/surveys" replace />} />
+          <Route path="/surveys" element={<Surveys />} />
+          <Route path="/surveys/:id/*" element={<SurveyDetail />} />
+          <Route path="/users" element={user.role === "admin" ? <Users /> : <Navigate to="/surveys" replace />} />
+          <Route path="/account" element={<Account />} />
+          <Route path="*" element={<p className="muted">Page not found.</p>} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
