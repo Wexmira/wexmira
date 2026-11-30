@@ -45,3 +45,12 @@ test("translations by key", () => {
   assert.ok(r.ok);
   assert.ok(r.warnings.some((w) => w.message.includes("lack a translation")));
 });
+
+test("add_logic_rule refuses an id another rule already has (QA 1 Dec 2026)", () => {
+  const rule = { if: { question: "nps", op: "answered" as const }, then: [{ type: "end" as const }] };
+  const s = ops.addLogicRule(example, example.pages[0]!.id, { id: "dup", ...rule });
+  for (const page of s.pages.map((p) => p.id)) assert.throws(() => ops.addLogicRule(s, page, { id: "dup", ...rule }), /already used/);
+  const auto = ops.addLogicRule(s, example.pages[0]!.id, rule);
+  const ids = auto.pages.flatMap((p) => (p.logic ?? []).map((r) => r.id));
+  assert.equal(new Set(ids).size, ids.length, `rule ids stay unique: ${ids}`);
+});

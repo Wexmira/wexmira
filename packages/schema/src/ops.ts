@@ -301,6 +301,9 @@ export function setShowIf(s: Survey, targetId: string, condition: Condition | nu
 export function addLogicRule(s: Survey, pageId: string, rule: LogicRule, index?: number): Survey {
   const out = clone(s);
   const { page } = pageAt(out, pageId);
+  // update/remove/move find a rule by id, so a second rule with the same id could never be edited on its own
+  if (rule.id && out.pages.some((p) => (p.logic ?? []).some((r) => r.id === rule.id)))
+    throw new OpError(`Logic rule id '${rule.id}' is already used. Pick another id or leave it out to get one.`);
   const withId: LogicRule = rule.id ? rule : { id: freeId(out, "rule"), ...rule };
   page.logic = page.logic ?? [];
   insertAt(page.logic, withId, index);
