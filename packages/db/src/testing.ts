@@ -348,6 +348,90 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       assert.ok(Number(audit[1]!.id) > Number(audit[0]!.id));
       await store.close();
     });
+
+    test("managing accounts, contacts, lists, campaigns, retries and suppressions", async () => {
+      const store = await fresh();
+      await store.createSurvey(feedback);
+      await store.publish("fb");
+      const acct = await store.addMailAccount({ name: "Gmail", provider: "gmail", fromEmail: "me@example.com", config: { user: "me", pass: "secret-1" } });
+      await store.markMailAccountVerified(acct);
+      await store.updateMailAccount(acct, { name: "Gmail (team)", fromName: "Team", ratePerMinute: 10, dailyLimit: 400, isDefault: true, config: { user: "me2" } });
+      assert.deepEqual((await store.getMailAccountSecret(acct)).config, { user: "me2", pass: "secret-1" }, "the password is kept when only the user changes");
+      const a = (await store.listMailAccounts())[0]!;
+      assert.deepEqual([a.name, a.ratePerMinute, a.dailyLimit, a.isDefault, a.verifiedAt], ["Gmail (team)", 10, 400, true, null]);
+
+      const list = await store.createList("Customers");
+      const other = await store.createList("Staff");
+      const ids = [];
+      for (const [e, n] of [["ann@example.com", "Ann Perera"], ["bob@example.com", "Bob"], ["chandi@example.com", "චන්දි"]] as const) ids.push(await store.upsertContact({ email: e, name: n, consentSource: "test" }));
+      await store.addToList(list, ids);
+      await store.addToList(other, [ids[0]!]);
+      assert.deepEqual((await store.listLists()).map((l) => [l.name, l.members]), [["Staff", 1], ["Customers", 3]]);
+      await store.renameList(other, "Team");
+      assert.equal((await store.listContacts({ listId: list })).total, 3);
+      assert.deepEqual((await store.listContacts({ search: "ANN" })).contacts.map((c) => c.email), ["ann@example.com"]);
+      assert.deepEqual((await store.listContacts({ search: "චන්" })).contacts.map((c) => c.email), ["chandi@example.com"]);
+      await store.suppress("BOB@example.com", "manual");
+      assert.equal((await store.listContacts({ search: "bob" })).contacts[0]!.suppressed, "manual");
+
+      const campaign = await store.createCampaign({ surveyId: "fb", listId: list, accountId: acct, subject: "Tell us", bodyHtml: "<p>{{survey_link}}</p>" });
+      await store.updateCampaign(campaign, { subject: "Two minutes?", reminders: [{ afterDays: 3 }] });
+      await assert.rejects(store.deleteList(list), /still uses this list/);
+      const [c0] = await store.listCampaigns("fb");
+      assert.deepEqual([c0!.subject, c0!.listName, c0!.accountName, c0!.reminders, c0!.status], ["Two minutes?", "Customers", "Gmail (team)", [{ afterDays: 3 }], "draft"]);
+      assert.deepEqual(await store.enqueueCampaign(campaign), { queued: 2, skippedSuppressed: 1, skippedDuplicate: 0 });
+      await assert.rejects(store.updateCampaign(campaign, { subject: "x" }), /only drafts/);
+      await assert.rejects(store.deleteMailAccount(acct), /still has 2 emails waiting/);
+
+      // One email fails for good, one is sent; the campaign is then done. Retrying the failed one reopens it.
+      const [e1, e2] = await store.claimDue(10);
+      await store.markSent(e1!.id);
+      await store.markFailed(e2!.id, "550 mailbox unavailable", { permanent: true });
+      await store.finishCampaigns();
+      assert.equal((await store.getCampaign(campaign))!.status, "done");
+      assert.deepEqual(await store.retryFailed({ campaignId: campaign }), { retried: 1, skippedSuppressed: 0 });
+      const again = (await store.findByToken(e2!.token))!;
+      assert.deepEqual([again.status, again.attempts], ["queued", 0]);
+      assert.equal((await store.getCampaign(campaign))!.status, "sending");
+      await assert.rejects(store.retryFailed({ queueId: e2!.id }), /not a failed email/);
+      await store.cancelQueued(e2!.id);
+      await assert.rejects(store.cancelQueued(e2!.id), /not waiting/);
+      assert.deepEqual(await store.queueStats(campaign), { cancelled: 1, sent: 1, responded: 0 });
+      const sent = (await store.listQueue({ campaignId: campaign, status: "sent" }))[0]!;
+      assert.ok(sent.sentAt && sent.createdAt && sent.respondedAt === null);
+
+      // A failed email to an address suppressed since then is not retried.
+      const e3 = await store.enqueueEmail({ campaignId: campaign, accountId: acct, toEmail: "zed@example.com", subject: "s", bodyHtml: "x" });
+      await store.claimDue(10);
+      await store.markFailed(e3.id, "550", { permanent: true });
+      await store.suppress("zed@example.com", "unsubscribe");
+      assert.deepEqual(await store.retryFailed(), { retried: 0, skippedSuppressed: 1 });
+
+      // Unsuppress: manual and bounce only.
+      await store.unsuppress("Bob@Example.com");
+      assert.equal(await store.isSuppressed("bob@example.com"), false);
+      await assert.rejects(store.unsuppress("zed@example.com"), /only they can opt in again/);
+      await assert.rejects(store.unsuppress("nobody@example.com"), /is not suppressed/);
+      assert.equal((await store.listSuppressions())[0]!.reason, "unsubscribe");
+
+      // Erasing a contact cancels its waiting mail and removes it from lists.
+      const e4 = await store.enqueueEmail({ campaignId: campaign, accountId: acct, contactId: ids[2], toEmail: "chandi@example.com", subject: "s", bodyHtml: "x" });
+      await store.deleteContact(ids[2]!);
+      assert.equal((await store.findByToken(e4.token))!.status, "cancelled");
+      assert.equal((await store.listContacts({ listId: list })).total, 2);
+      assert.equal(await store.removeFromList(list, [ids[0]!]), 1);
+      assert.equal((await store.listContacts({ listId: list })).total, 1);
+
+      await store.finishCampaigns();
+      await assert.rejects(store.deleteCampaign("nope"), /No campaign/);
+      await store.deleteCampaign(campaign);
+      assert.deepEqual(await store.listCampaigns(), []);
+      await store.deleteList(list);
+      assert.deepEqual((await store.listLists()).map((l) => l.name), ["Team"]);
+      await store.deleteMailAccount(acct);
+      assert.deepEqual(await store.listMailAccounts(), []);
+      await store.close();
+    });
   });
 }
 

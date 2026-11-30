@@ -66,6 +66,9 @@ export interface QueueRow {
   attempts: number;
   nextAttemptAt: string;
   lastError: string | null;
+  createdAt: string;
+  sentAt: string | null;
+  respondedAt: string | null;
 }
 
 export interface CampaignRow {
@@ -613,9 +616,9 @@ export class Store {
     return (await q.selectFrom("suppressions").select("email").where(this.emailIs("email", email)).executeTakeFirst()) !== undefined;
   }
 
-  async listSuppressions(): Promise<{ email: string; reason: string; createdAt: string }[]> {
-    const rows = await this.db.selectFrom("suppressions").select(["email", "reason", "created_at"]).orderBy("created_at", "desc").execute();
-    return rows.map((r) => ({ email: String(r.email), reason: String(r.reason), createdAt: String(r.created_at) }));
+  async listSuppressions(): Promise<{ email: string; reason: string; detail: string | null; createdAt: string }[]> {
+    const rows = await this.db.selectFrom("suppressions").select(["email", "reason", "detail", "created_at"]).orderBy("created_at", "desc").execute();
+    return rows.map((r) => ({ email: String(r.email), reason: String(r.reason), detail: str(r.detail), createdAt: String(r.created_at) }));
   }
 
   // -------------------------------------------------------------------------
@@ -821,6 +824,9 @@ export class Store {
       attempts: Number(r.attempts),
       nextAttemptAt: String(r.next_attempt_at),
       lastError: str(r.last_error),
+      createdAt: String(r.created_at),
+      sentAt: str(r.sent_at),
+      respondedAt: str(r.responded_at),
     };
   }
 
@@ -991,6 +997,229 @@ export class Store {
       }
       return n;
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Managing accounts, contacts, campaigns and the queue (MCP tools and the Email pages)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Change an account. Credentials in `config` are merged into the stored ones
+   * (leave out pass to keep the current password); a login change clears verifiedAt.
+   */
+  async updateMailAccount(
+    id: string,
+    p: { name?: string; fromEmail?: string; fromName?: string | null; replyTo?: string | null; config?: Record<string, unknown>; ratePerMinute?: number; dailyLimit?: number | null; isDefault?: boolean },
+  ): Promise<void> {
+    const cur = await this.getMailAccountSecret(id);
+    await this.tx(async (q) => {
+      if (p.isDefault) await q.updateTable("mail_accounts").set({ is_default: 0 }).execute();
+      const set: Row = {};
+      if (p.name !== undefined) set.name = p.name;
+      if (p.fromEmail !== undefined) set.from_email = p.fromEmail;
+      if (p.fromName !== undefined) set.from_name = p.fromName;
+      if (p.replyTo !== undefined) set.reply_to = p.replyTo;
+      if (p.ratePerMinute !== undefined) set.rate_per_minute = p.ratePerMinute;
+      if (p.dailyLimit !== undefined) set.daily_limit = p.dailyLimit;
+      if (p.isDefault !== undefined) set.is_default = p.isDefault ? 1 : 0;
+      if (p.config) {
+        const merged = { ...cur.config, ...p.config };
+        for (const [k, v] of Object.entries(merged)) if (v === null) delete merged[k];
+        set.config_enc = this.requireSecrets().encrypt(merged);
+        set.verified_at = null;
+      }
+      if (Object.keys(set).length) await q.updateTable("mail_accounts").set(set).where("id", "=", id).execute();
+    });
+  }
+
+  /** Remove an account. Refused while it still has emails waiting to go out. */
+  async deleteMailAccount(id: string): Promise<void> {
+    await this.getMailAccountSecret(id);
+    await this.tx(async (q) => {
+      const waiting = await q.selectFrom("email_queue").select((eb) => eb.fn.countAll().as("n")).where("account_id", "=", id).where("status", "in", ["queued", "sending"]).executeTakeFirstOrThrow();
+      if (Number(waiting.n) > 0) throw new StoreError(`This account still has ${waiting.n} emails waiting; cancel their campaigns or wait until they are sent`, "conflict");
+      await q.updateTable("email_queue").set({ account_id: null }).where("account_id", "=", id).execute();
+      await q.updateTable("campaigns").set({ account_id: null }).where("account_id", "=", id).execute();
+      await q.deleteFrom("mail_accounts").where("id", "=", id).execute();
+    });
+  }
+
+  /** Lists with their member counts, newest first. */
+  async listLists(): Promise<{ id: string; name: string; members: number; createdAt: string }[]> {
+    const rows = await this.db
+      .selectFrom("lists as l")
+      .leftJoin("list_members as m", "m.list_id", "l.id")
+      .select((eb) => ["l.id", "l.name", "l.created_at", eb.fn.count("m.contact_id").as("n")])
+      .groupBy(["l.id", "l.name", "l.created_at"])
+      .orderBy("l.created_at", "desc")
+      .execute();
+    return rows.map((r) => ({ id: String(r.id), name: String(r.name), members: Number(r.n), createdAt: String(r.created_at) }));
+  }
+
+  async renameList(id: string, name: string): Promise<void> {
+    const r = await this.db.updateTable("lists").set({ name }).where("id", "=", id).executeTakeFirst();
+    if (Number(r.numUpdatedRows) === 0) throw new StoreError(`No list '${id}'`, "not_found");
+  }
+
+  /** Delete a list (the contacts stay). Refused while a campaign for it is still sending or scheduled. */
+  async deleteList(id: string): Promise<void> {
+    await this.tx(async (q) => {
+      if (!(await q.selectFrom("lists").select("id").where("id", "=", id).executeTakeFirst())) throw new StoreError(`No list '${id}'`, "not_found");
+      const busy = await q.selectFrom("campaigns").select("id").where("list_id", "=", id).where("status", "in", ["draft", "scheduled", "sending", "paused"]).executeTakeFirst();
+      if (busy) throw new StoreError(`Campaign ${busy.id} still uses this list; cancel or finish it first`, "conflict");
+      await q.updateTable("campaigns").set({ list_id: null }).where("list_id", "=", id).execute();
+      await q.deleteFrom("list_members").where("list_id", "=", id).execute();
+      await q.deleteFrom("lists").where("id", "=", id).execute();
+    });
+  }
+
+  async removeFromList(listId: string, contactIds: string[]): Promise<number> {
+    if (!contactIds.length) return 0;
+    const r = await this.db.deleteFrom("list_members").where("list_id", "=", listId).where("contact_id", "in", contactIds).executeTakeFirst();
+    return Number(r.numDeletedRows);
+  }
+
+  /** Contacts, optionally of one list and matching a search (email or name), with their suppression state. */
+  async listContacts(opts: { listId?: string; search?: string; limit?: number; offset?: number } = {}): Promise<{
+    total: number;
+    contacts: { id: string; email: string; name: string | null; attributes: Record<string, string>; consentSource: string | null; consentAt: string | null; createdAt: string; suppressed: string | null }[];
+  }> {
+    const base = () => {
+      let qb = this.db.selectFrom("contacts as c");
+      if (opts.listId) qb = qb.innerJoin("list_members as m", "m.contact_id", "c.id").where("m.list_id", "=", opts.listId);
+      const s = opts.search?.trim().toLowerCase();
+      if (s) qb = qb.where((eb) => eb.or([eb(sql`lower(${sql.ref("c.email")})`, "like", `%${s}%`), eb(sql`lower(${sql.ref("c.name")})`, "like", `%${s}%`)]));
+      return qb;
+    };
+    const total = Number((await base().select((eb) => eb.fn.countAll().as("n")).executeTakeFirstOrThrow()).n);
+    const rows = await this.page(base().selectAll("c").orderBy("c.created_at", "desc").orderBy("c.id"), opts.limit ?? 100, opts.offset ?? 0).execute();
+    const sup = new Map((await this.listSuppressions()).map((x) => [x.email.toLowerCase(), x.reason]));
+    return {
+      total,
+      contacts: rows.map((r) => ({
+        id: String(r.id),
+        email: String(r.email),
+        name: str(r.name),
+        attributes: parse(r.attributes_json, {}),
+        consentSource: str(r.consent_source),
+        consentAt: str(r.consent_at),
+        createdAt: String(r.created_at),
+        suppressed: sup.get(String(r.email).toLowerCase()) ?? null,
+      })),
+    };
+  }
+
+  /** Erase a contact (GDPR): removed from every list; emails still queued to it are cancelled. Suppressions stay. */
+  async deleteContact(id: string): Promise<void> {
+    await this.tx(async (q) => {
+      if (!(await q.selectFrom("contacts").select("id").where("id", "=", id).executeTakeFirst())) throw new StoreError(`No contact '${id}'`, "not_found");
+      await q.updateTable("email_queue").set({ status: "cancelled" }).where("contact_id", "=", id).where("status", "=", "queued").execute();
+      await q.deleteFrom("list_members").where("contact_id", "=", id).execute();
+      await q.deleteFrom("contacts").where("id", "=", id).execute();
+    });
+  }
+
+  /**
+   * Take an address off the suppression list. Only manual and bounce entries:
+   * someone who unsubscribed or complained must sign up again themselves.
+   */
+  async unsuppress(email: string): Promise<void> {
+    const r = await this.db.selectFrom("suppressions").select(["email", "reason"]).where(this.emailIs("email", email)).executeTakeFirst();
+    if (!r) throw new StoreError(`${email} is not suppressed`, "not_found");
+    if (r.reason === "unsubscribe" || r.reason === "complaint") throw new StoreError(`${email} ${r.reason === "unsubscribe" ? "unsubscribed" : "complained"} themselves; only they can opt in again`, "conflict");
+    await this.db.deleteFrom("suppressions").where(this.emailIs("email", email)).execute();
+  }
+
+  /** Campaigns (optionally for one survey), newest first, with queue counts. */
+  async listCampaigns(surveyId?: string): Promise<(CampaignRow & { listName: string | null; accountName: string | null; reminders: { afterDays: number; subject?: string }[]; createdAt: string; stats: Record<string, number> })[]> {
+    await this.finishCampaigns();
+    const rows = await this.db
+      .selectFrom("campaigns as c")
+      .leftJoin("lists as l", "l.id", "c.list_id")
+      .leftJoin("mail_accounts as a", "a.id", "c.account_id")
+      .selectAll("c")
+      .select(["l.name as list_name", "a.name as account_name"])
+      .$call((b) => (surveyId ? b.where("c.survey_id", "=", surveyId) : b))
+      .orderBy("c.created_at", "desc")
+      .execute();
+    const out = [];
+    for (const r of rows) {
+      const c = (await this.getCampaign(String(r.id)))!;
+      out.push({ ...c, listName: str(r.list_name), accountName: str(r.account_name), reminders: parse(r.reminders_json, []), createdAt: String(r.created_at), stats: await this.queueStats(c.id) });
+    }
+    return out;
+  }
+
+  /** Edit a campaign that has not been sent yet. */
+  async updateCampaign(id: string, p: { listId?: string; accountId?: string; subject?: string; bodyHtml?: string; bodyText?: string | null; sendAt?: string | null; reminders?: { afterDays: number; subject?: string }[] }): Promise<void> {
+    const c = await this.getCampaign(id);
+    if (!c) throw new StoreError(`No campaign '${id}'`, "not_found");
+    if (c.status !== "draft") throw new StoreError(`Campaign is ${c.status}; only drafts can be edited`, "conflict");
+    const set: Row = {};
+    if (p.listId !== undefined) set.list_id = p.listId;
+    if (p.accountId !== undefined) set.account_id = p.accountId;
+    if (p.subject !== undefined) set.subject = p.subject;
+    if (p.bodyHtml !== undefined) set.body_html = p.bodyHtml;
+    if (p.bodyText !== undefined) set.body_text = p.bodyText;
+    if (p.sendAt !== undefined) set.send_at = p.sendAt;
+    if (p.reminders !== undefined) set.reminders_json = json(p.reminders);
+    if (Object.keys(set).length) await this.db.updateTable("campaigns").set(set).where("id", "=", id).execute();
+  }
+
+  /** Delete a draft campaign, or a finished/cancelled one with its queue rows (sent invite links stop tracking). */
+  async deleteCampaign(id: string): Promise<void> {
+    const c = await this.getCampaign(id);
+    if (!c) throw new StoreError(`No campaign '${id}'`, "not_found");
+    if (["scheduled", "sending", "paused"].includes(c.status)) throw new StoreError(`Campaign is ${c.status}; cancel it first`, "conflict");
+    await this.tx(async (q) => {
+      await q.deleteFrom("email_queue").where("campaign_id", "=", id).execute();
+      await q.deleteFrom("campaigns").where("id", "=", id).execute();
+    });
+  }
+
+  /** Campaigns that were sending and have nothing left to send become "done". */
+  async finishCampaigns(): Promise<void> {
+    const left = this.db.selectFrom("email_queue").select("campaign_id").where("status", "in", ["queued", "sending"]).where("campaign_id", "is not", null);
+    await this.db
+      .updateTable("campaigns")
+      .set({ status: "done" })
+      .where("status", "in", ["sending", "scheduled"])
+      .where("id", "not in", left as any)
+      .execute();
+  }
+
+  /**
+   * Send failed emails again: one (queueId), all of a campaign, or all.
+   * Attempts start from zero; suppressed addresses are skipped.
+   */
+  async retryFailed(opts: { queueId?: string; campaignId?: string } = {}): Promise<{ retried: number; skippedSuppressed: number }> {
+    return this.tx(async (q) => {
+      let qb = q.selectFrom("email_queue").select(["id", "to_email", "campaign_id"]).where("status", "=", "failed");
+      if (opts.queueId) qb = qb.where("id", "=", opts.queueId);
+      if (opts.campaignId) qb = qb.where("campaign_id", "=", opts.campaignId);
+      const rows = await qb.execute();
+      if (opts.queueId && !rows.length) throw new StoreError(`Email '${opts.queueId}' is not a failed email`, "conflict");
+      let retried = 0;
+      let skippedSuppressed = 0;
+      const t = now();
+      for (const r of rows) {
+        if (await this.isSuppressed(String(r.to_email), q)) {
+          await q.updateTable("email_queue").set({ status: "suppressed" }).where("id", "=", String(r.id)).execute();
+          skippedSuppressed++;
+          continue;
+        }
+        await q.updateTable("email_queue").set({ status: "queued", attempts: 0, next_attempt_at: t, locked_until: null }).where("id", "=", String(r.id)).execute();
+        if (r.campaign_id) await q.updateTable("campaigns").set({ status: "sending" }).where("id", "=", String(r.campaign_id)).where("status", "=", "done").execute();
+        retried++;
+      }
+      return { retried, skippedSuppressed };
+    });
+  }
+
+  /** Cancel one email that has not gone out yet. */
+  async cancelQueued(queueId: string): Promise<void> {
+    const r = await this.db.updateTable("email_queue").set({ status: "cancelled" }).where("id", "=", queueId).where("status", "=", "queued").executeTakeFirst();
+    if (Number(r.numUpdatedRows) === 0) throw new StoreError(`Email '${queueId}' is not waiting in the queue`, "conflict");
   }
 
   // -------------------------------------------------------------------------

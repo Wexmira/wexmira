@@ -109,6 +109,7 @@ export class MailWorker {
         out.failed++;
       }
     }
+    if (rows.length) await this.store.finishCampaigns();
     return out;
   }
 
