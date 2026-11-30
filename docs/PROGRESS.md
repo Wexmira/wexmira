@@ -83,6 +83,19 @@ Dinuka asked (WhatsApp, 1 Dec) for a web UI to see and manage surveys, users, re
 
 **QA chunk 11 (web UI):** `npm start`, open http://localhost:8787. Check: first-run setup only once; sign-in errors and the 10-tries limit; each role's buttons and that the API refuses what a role can't do (`POST /api/tools/<name>` with the cookie); surveys list filters, duplicate, archive/unarchive, delete; editing titles, options, required, add/move/duplicate/remove questions and pages, end pages, welcome page; conflicting edits (edit the same survey over MCP while the page is open); logic and quota views against `list_logic` / `list_quotas`; preview paths against `simulate_response` for the same answers (incl. quotas full, hidden fields, piping, random order, Sinhala/Tamil text); publish/open/close; responses filters, paging, detail, delete, the three downloads; results numbers against `response_summary` / `response_stats`; users page (last-admin guard, disable, reset, delete); account page; repeat a short pass with `WEXMIRA_DB_URL` on PostgreSQL. Also try narrow (phone) widths.
 
+## 1 Dec 2026: fixes from QA task 64f662 (M1 MCP run)
+
+| Bug (QA severity) | Fix |
+| --- | --- |
+| CSV/XLSX formula injection (major, security) | `safeText` in `@wexmira/exports`: text starting with `=` `+` `-` `@`, tab, CR or their full-width forms gets a leading `'` in answers, value labels, CSV header labels and the XLSX label sheets. Numbers are untouched. |
+| `.sav` cut text at 255 bytes (minor-major) | Very long strings (record 7.14, 255-byte segments) up to SPSS's 32767 bytes; checked with pyreadstat 1.3.8. |
+| `today()` / `age()` used the UTC date (minor) | New `settings.timeZone` (IANA, validated); default is the server's zone, not UTC. |
+| `round(1.005, 2)` gave 1 (minor) | Rounds the decimal digits as written, halves away from zero. |
+| Duplicate logic rule ids accepted (minor) | `add_logic_rule` refuses an id that is already used. |
+| Missing fields exported as `undefined` (trivial) | Empty cells. |
+
+QA's `packages/mcp/src/qa-flow.test.ts` is now committed and its formula-injection `todo` is a real test. `npm test`: 85 tests, 84 pass, 1 skipped (server engines without Docker), 0 todo, 0 failed.
+
 ## Next: M2 (respondent runner)
 
 React runner at `/s/:id` (mobile, accessible, themes, en/si/ta UI strings) built on `runnerState` and the preview's question components, partial save and resume, embed code, Hono server, Streamable HTTP MCP at `/mcp` with API keys, file uploads, choices from REST URLs, input masks.
