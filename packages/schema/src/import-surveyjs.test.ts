@@ -105,3 +105,19 @@ test("rejects input that isn't a SurveyJS object", () => {
   assert.throws(() => importSurveyJs([]), /SurveyJS survey JSON object/);
   assert.throws(() => importSurveyJs({ pages: [{ elements: [{ type: "weird", name: "x" }] }] }), /No supported questions/);
 });
+
+test("copyvalue and setvalue triggers become pre-fills", () => {
+  const { survey } = importSurveyJs({
+    pages: [
+      { name: "a", elements: [{ type: "text", name: "home", title: "Home city" }] },
+      { name: "b", elements: [{ type: "text", name: "ship", title: "Ship to" }, { type: "boolean", name: "gift", title: "Gift?" }] },
+    ],
+    triggers: [
+      { type: "copyvalue", expression: "{home} notempty", fromName: "home", setToName: "ship" },
+      { type: "setvalue", expression: "{home} = 'Kandy'", setToName: "gift", setValue: true },
+    ],
+  });
+  assert.deepEqual(validateSurvey(survey).errors, []);
+  const r = run(survey, { answers: { home: "Kandy" } });
+  assert.deepEqual([r.answers.ship, r.answers.gift], ["Kandy", true]);
+});

@@ -547,6 +547,10 @@
                           "fixed": {
                             "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                             "type": "boolean"
+                          },
+                          "enableIf": {
+                            "description": "Shown but not selectable unless true.",
+                            "$ref": "#/$defs/__schema0"
                           }
                         },
                         "required": [
@@ -797,6 +801,10 @@
                           "fixed": {
                             "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                             "type": "boolean"
+                          },
+                          "enableIf": {
+                            "description": "Shown but not selectable unless true.",
+                            "$ref": "#/$defs/__schema0"
                           }
                         },
                         "required": [
@@ -1071,6 +1079,10 @@
                           "fixed": {
                             "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                             "type": "boolean"
+                          },
+                          "enableIf": {
+                            "description": "Shown but not selectable unless true.",
+                            "$ref": "#/$defs/__schema0"
                           }
                         },
                         "required": [
@@ -2293,6 +2305,10 @@
                           "fixed": {
                             "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                             "type": "boolean"
+                          },
+                          "enableIf": {
+                            "description": "Shown but not selectable unless true.",
+                            "$ref": "#/$defs/__schema0"
                           }
                         },
                         "required": [
@@ -3277,6 +3293,10 @@
                           "fixed": {
                             "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                             "type": "boolean"
+                          },
+                          "enableIf": {
+                            "description": "Shown but not selectable unless true.",
+                            "$ref": "#/$defs/__schema0"
                           }
                         },
                         "required": [
@@ -3548,6 +3568,10 @@
                           "fixed": {
                             "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                             "type": "boolean"
+                          },
+                          "enableIf": {
+                            "description": "Shown but not selectable unless true.",
+                            "$ref": "#/$defs/__schema0"
                           },
                           "imageUrl": {
                             "type": "string",
@@ -5228,6 +5252,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     }
                                   },
                                   "required": [
@@ -5478,6 +5506,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     }
                                   },
                                   "required": [
@@ -5752,6 +5784,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     }
                                   },
                                   "required": [
@@ -6974,6 +7010,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     }
                                   },
                                   "required": [
@@ -7958,6 +7998,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     }
                                   },
                                   "required": [
@@ -8229,6 +8273,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     },
                                     "imageUrl": {
                                       "type": "string",
@@ -10004,6 +10052,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     }
                                   },
                                   "required": [
@@ -10254,6 +10306,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     }
                                   },
                                   "required": [
@@ -10528,6 +10584,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     }
                                   },
                                   "required": [
@@ -11750,6 +11810,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     }
                                   },
                                   "required": [
@@ -12734,6 +12798,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     }
                                   },
                                   "required": [
@@ -13005,6 +13073,10 @@
                                     "fixed": {
                                       "description": "Keep this option in place when options are randomised (e.g. 'None of these' last).",
                                       "type": "boolean"
+                                    },
+                                    "enableIf": {
+                                      "description": "Shown but not selectable unless true.",
+                                      "$ref": "#/$defs/__schema0"
                                     },
                                     "imageUrl": {
                                       "type": "string",
@@ -14619,6 +14691,38 @@
                         ],
                         "additionalProperties": false,
                         "description": "Set a variable to value, add a number to it (scoring), or set it to an expression's result."
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "setAnswer"
+                          },
+                          "question": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                            "description": "A question on a later page."
+                          },
+                          "value": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ]
+                          },
+                          "expr": {
+                            "description": "e.g. \"{q.home_city}\" to copy an earlier answer.",
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "question"
+                        ],
+                        "additionalProperties": false,
+                        "description": "Pre-fill a later question (copy or compute an answer). The respondent can still change it; it is used when they leave it as it is."
                       }
                     ]
                   }
@@ -14629,7 +14733,7 @@
                 "then"
               ],
               "additionalProperties": false,
-              "description": "Checked in order after the page is answered. setVariable actions always run; the first jumpTo/end wins."
+              "description": "Checked in order after the page is answered. setVariable and setAnswer actions always run; the first jumpTo/end wins."
             }
           },
           "randomizeQuestions": {

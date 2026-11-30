@@ -29,6 +29,8 @@ export interface RunContext {
   now?: Date;
   /** Quiz score so far, readable as {quiz.score} etc. */
   quiz?: QuizResult;
+  /** Answers pre-filled by setAnswer rules, used when the respondent sends none. */
+  prefill?: Answers;
 }
 
 /** Questions that have a value (everything except statement, image and panel blocks). */
@@ -288,7 +290,8 @@ export function choiceOptions(survey: Survey, q: ChoiceQuestion, ctx?: RunContex
     }
   }
   const all = [...carried, ...q.options];
-  return ctx ? all.filter((o) => isVisible(o, ctx)) : all;
+  // With a context: only the options this respondent can pick (visible and enabled).
+  return ctx ? all.filter((o) => isVisible(o, ctx) && ("enableIf" in o && o.enableIf !== undefined ? evaluate(o.enableIf, ctx) : true)) : all;
 }
 
 // ---------------------------------------------------------------------------
@@ -619,6 +622,9 @@ export function nextStep(survey: Survey, pageId: string, ctx: RunContext): Step 
               ? Number(cur ?? 0) + action.add
               : (action.value ?? "");
         refreshCalculated(survey, ctx);
+      } else if (action.type === "setAnswer") {
+        const v = action.expr !== undefined ? computed(evalExpr(action.expr, exprScope(ctx))) : action.value;
+        if (v !== undefined) (ctx.prefill ??= {})[action.question] = v;
       } else if (target === null && action.type === "jumpTo") {
         const to = survey.pages.findIndex((p) => p.id === action.page);
         // Pages of a random group are neighbours in any order: a jump into the group starts at its first page.
@@ -733,7 +739,7 @@ function absorbPage(survey: Survey, page: Page, given: Answers, ctx: RunContext,
     if (!isAnswerable(q) || !itemVisible(item, ctx)) continue;
     seen.push(q);
     const enabled = itemEnabled(item, ctx);
-    const value = acceptedValue(q, given[q.id], enabled, ctx);
+    const value = acceptedValue(q, given[q.id] ?? ctx.prefill?.[q.id], enabled, ctx);
     // Dynamic panel entries are cleaned, not replaced, while the panel is enabled.
     if (q.id in given && (q.type === "dynamic_panel" ? !enabled : value !== given[q.id])) replaced.push(q.id);
     if (value === undefined) continue;

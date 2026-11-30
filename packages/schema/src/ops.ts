@@ -488,7 +488,7 @@ export function outline(s: Survey): string {
       if (q.type === "panel") for (const c of q.questions) line(c as Question, "      ");
       if (q.type === "dynamic_panel") for (const c of q.template) line(c as Question, "      per entry ");
     }
-    for (const r of p.logic ?? []) lines.push(`  > rule ${r.id ?? "(no id)"}: ${r.then.map((a) => (a.type === "jumpTo" ? `jump ${a.page}` : a.type === "end" ? `end ${a.ending ?? ""}` : `set ${a.variable}`)).join(", ")}`);
+    for (const r of p.logic ?? []) lines.push(`  > rule ${r.id ?? "(no id)"}: ${r.then.map((a) => (a.type === "jumpTo" ? `jump ${a.page}` : a.type === "end" ? `end ${a.ending ?? ""}` : a.type === "setAnswer" ? `prefill ${a.question}` : `set ${a.variable}`)).join(", ")}`);
   });
   for (const e of s.endings ?? []) lines.push(`Ending ${e.id} (${e.kind ?? "complete"}): ${t(e.title)}`);
   for (const q of s.quotas ?? []) lines.push(`Quota ${q.id}: limit ${q.limit}${q.checkAfterPage ? `, checked after ${q.checkAfterPage}` : ""}${q.ending ? ` -> ${q.ending}` : ""}`);

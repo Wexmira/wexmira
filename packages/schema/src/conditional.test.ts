@@ -100,3 +100,17 @@ test("validation of carry-forward, option conditions and defaults", () => {
   const tooFew = ops.updateQuestion(brands, "country", { options: [{ id: "lk", label: "LK" }] });
   assert.ok(validateSurvey(tooFew).errors.some((e) => e.message.includes("needs at least 2 options")));
 });
+
+test("setAnswer pre-fills a later question; option enableIf blocks picking it", () => {
+  let s = ops.addPage(brands, { id: "p3", questions: [{ id: "ship_country", type: "single_choice", title: "Ship to", options: [{ id: "lk", label: "Sri Lanka" }, { id: "in", label: "India", enableIf: { question: "country", op: "equals", value: "in" } }] }] });
+  s = ops.addLogicRule(s, "p1", { if: { question: "country", op: "answered" }, then: [{ type: "setAnswer", question: "ship_country", expr: "{q.country}" }] });
+  assert.deepEqual(validateSurvey(s).errors, []);
+  const base = { aware: ["acme"], fav: "none" };
+  assert.equal(run(s, { answers: { ...base, country: "lk" } }).answers.ship_country, "lk", "copied when the respondent leaves it");
+  assert.equal(run(s, { answers: { ...base, country: "in", ship_country: "lk" } }).answers.ship_country, "lk", "the respondent's own answer wins");
+  assert.equal(run(s, { answers: { ...base, country: "lk", ship_country: "in" } }).issues[0]?.message, "Unknown option", "disabled option can't be picked");
+  assert.match(ops.outline(s), /prefill ship_country/);
+
+  const back = ops.addLogicRule(s, "p3", { if: { question: "fav", op: "answered" }, then: [{ type: "setAnswer", question: "why", value: "x" }] });
+  assert.ok(validateSurvey(back).errors.some((e) => e.message.includes("setAnswer must fill a question on a later page")));
+});

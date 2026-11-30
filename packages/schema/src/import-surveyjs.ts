@@ -738,6 +738,16 @@ export function importSurveyJs(input: unknown, opts: { id?: string } = {}): Impo
       const target = pageOfQuestion.get(byName.get(t.gotoName)!.id);
       if (target !== undefined && target > pages.indexOf(home)) addRule(home, { id: toId(`trigger_${i + 1}`, "r"), if: when, then: [{ type: "jumpTo", page: pages[target]!.id }] });
       else warnings.push(`trigger ${i + 1}: skip to '${t.gotoName}' is not a forward jump to another page and was skipped.`);
+    } else if ((t.type === "setvalue" || t.type === "copyvalue" || t.type === "runexpression") && t.setToName && byName.has(t.setToName)) {
+      // Setting another question's value becomes a pre-fill of that (later) question.
+      const target = byName.get(t.setToName)!;
+      const targetPage = pageOfQuestion.get(target.id);
+      const value =
+        t.type === "copyvalue" ? (byName.has(t.fromName) ? { expr: `{q.${byName.get(t.fromName)!.id}}` } : undefined)
+        : t.type === "runexpression" ? (() => { const e = expr(t.runExpression, `trigger ${i + 1}`); return e ? { expr: printExpr(e) } : undefined; })()
+        : t.setValue !== undefined && (typeof t.setValue !== "object" || t.setValue === null) ? { value: choiceValue(target, t.setValue) as string | number | boolean } : undefined;
+      if (value && targetPage !== undefined && targetPage > pages.indexOf(home)) addRule(home, { id: toId(`trigger_${i + 1}`, "r"), if: when, then: [{ type: "setAnswer", question: target.id, ...value }] });
+      else warnings.push(`trigger ${i + 1}: '${t.type}' into '${t.setToName}' needs a value and a question on a later page; skipped.`);
     } else warnings.push(`trigger ${i + 1}: '${t.type}' triggers are not supported; use a calculated value or logic rule instead.`);
   });
 

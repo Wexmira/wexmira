@@ -106,6 +106,15 @@ export const Action = z.discriminatedUnion("type", [
     })
     .strict()
     .describe("Set a variable to value, add a number to it (scoring), or set it to an expression's result."),
+  z
+    .object({
+      type: z.literal("setAnswer"),
+      question: Id.describe("A question on a later page."),
+      value: Scalar.optional(),
+      expr: z.string().min(1).optional().describe("e.g. \"{q.home_city}\" to copy an earlier answer."),
+    })
+    .strict()
+    .describe("Pre-fill a later question (copy or compute an answer). The respondent can still change it; it is used when they leave it as it is."),
 ]);
 export type Action = z.infer<typeof Action>;
 
@@ -116,7 +125,7 @@ export const LogicRule = z
     then: z.array(Action).min(1),
   })
   .strict()
-  .describe("Checked in order after the page is answered. setVariable actions always run; the first jumpTo/end wins.");
+  .describe("Checked in order after the page is answered. setVariable and setAnswer actions always run; the first jumpTo/end wins.");
 export type LogicRule = z.infer<typeof LogicRule>;
 
 // ---------------------------------------------------------------------------
@@ -148,6 +157,7 @@ export const Option = z
     exclusive: z.boolean().optional().describe("Multiple choice: selecting this clears the others (e.g. 'None of these')."),
     showIf: Condition.optional().describe("Offer this option only when true (hidden options can't be chosen)."),
     fixed: z.boolean().optional().describe("Keep this option in place when options are randomised (e.g. 'None of these' last)."),
+    enableIf: Condition.optional().describe("Shown but not selectable unless true."),
   })
   .strict();
 export type Option = z.infer<typeof Option>;

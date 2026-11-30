@@ -4,7 +4,7 @@
  * jumps). Messages are written for agents: each has a JSON path and says
  * how to fix it.
  */
-import { choiceOptions, isAnswerable, pipingRefs, validateAnswer } from "./engine.js";
+import { choiceOptions, isAnswerable, isInput, pipingRefs, validateAnswer } from "./engine.js";
 import { ExprError, exprRefs, parseExpr } from "./expression.js";
 import { QUIZ_FIELDS } from "./quiz.js";
 import { Survey, type Condition, type Question } from "./survey.js";
@@ -216,7 +216,12 @@ export function validateSurvey(input: unknown): ValidationResult {
     if ("validators" in q) q.validators?.forEach((v, vi) => checkExpr(v.expr, `${p.path}.validators[${vi}].expr`, before(p, true)));
     if ("requiredIf" in q && q.requiredIf) checkCondition(q.requiredIf, `${p.path}.requiredIf`, at);
     if ("enableIf" in q && q.enableIf) checkCondition(q.enableIf, `${p.path}.enableIf`, at);
-    if ("options" in q) q.options.forEach((o, oi) => o.showIf && checkCondition(o.showIf, `${p.path}.options[${oi}].showIf`, at));
+    if ("options" in q) {
+      q.options.forEach((o, oi) => {
+        if (o.showIf) checkCondition(o.showIf, `${p.path}.options[${oi}].showIf`, at);
+        if (o.enableIf) checkCondition(o.enableIf, `${p.path}.options[${oi}].enableIf`, at);
+      });
+    }
     if ("optionsFrom" in q && q.optionsFrom) {
       const src = questions.get(q.optionsFrom.question);
       const path = `${p.path}.optionsFrom`;
@@ -240,6 +245,13 @@ export function validateSurvey(input: unknown): ValidationResult {
           else if (to <= pi) errors.push({ path: ap, message: `jumpTo must go to a later page ('${a.page}' is not after '${page.id}'). Backward jumps could loop.` });
         } else if (a.type === "end") {
           if (a.ending !== undefined && !endings.has(a.ending)) errors.push({ path: ap, message: `Unknown ending '${a.ending}'.` });
+        } else if (a.type === "setAnswer") {
+          const target = places.get(a.question);
+          if (!target || target.dp !== undefined) errors.push({ path: ap, message: `Unknown question '${a.question}' (dynamic panel questions can't be pre-filled).` });
+          else if (!isInput(target.q)) errors.push({ path: ap, message: `'${a.question}' is a ${target.q.type} and takes no answer.` });
+          else if (target.page <= pi) errors.push({ path: ap, message: `setAnswer must fill a question on a later page ('${a.question}' is not after '${page.id}').` });
+          if ((a.value === undefined) === (a.expr === undefined)) errors.push({ path: ap, message: "setAnswer needs exactly one of value or expr." });
+          if (a.expr !== undefined) checkExpr(a.expr, `${ap}.expr`, { page: pi, upto: Infinity });
         } else {
           if (!variables.has(a.variable)) errors.push({ path: ap, message: `Unknown variable '${a.variable}'.` });
           if (calculated.has(a.variable)) errors.push({ path: ap, message: `'${a.variable}' is calculated from its expression and can't be set by a rule.` });
