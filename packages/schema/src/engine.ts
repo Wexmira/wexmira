@@ -11,14 +11,19 @@ import {
   type Question,
   type Survey,
 } from "./survey.js";
+import { evalExpr, isEmptyValue, truthy, type ExprScope } from "./expression.js";
 
 export type Answers = Record<string, AnswerValue>;
 
+export type VariableValue = string | number | boolean | null;
+
 export interface RunContext {
   answers: Answers;
-  variables: Record<string, string | number | boolean>;
+  variables: Record<string, VariableValue>;
   hidden: Record<string, string>;
   language: string;
+  /** Clock for today()/age() in expressions; default the real time. */
+  now?: Date;
 }
 
 export type AnswerableQuestion = Exclude<Question, { type: "statement" }>;
@@ -53,12 +58,44 @@ export function initialVariables(survey: Survey): RunContext["variables"] {
 }
 
 export function newContext(survey: Survey, init: Partial<RunContext> = {}): RunContext {
-  return {
+  const ctx: RunContext = {
     answers: init.answers ?? {},
     variables: { ...initialVariables(survey), ...(init.variables ?? {}) },
     hidden: init.hidden ?? {},
     language: init.language ?? defaultLanguage(survey),
+    ...(init.now ? { now: init.now } : {}),
   };
+  refreshCalculated(survey, ctx);
+  return ctx;
+}
+
+// ---------------------------------------------------------------------------
+// Expressions and calculated values
+// ---------------------------------------------------------------------------
+
+/** What expressions can read in this run: answers, variables, hidden fields. */
+export function exprScope(ctx: RunContext): ExprScope {
+  return {
+    get: (kind, id) => (kind === "q" ? ctx.answers[id] : kind === "var" ? ctx.variables[id] : kind === "hidden" ? ctx.hidden[id] : undefined),
+    getAuto: (id) => (id in ctx.answers ? ctx.answers[id] : id in ctx.variables ? ctx.variables[id] : ctx.hidden[id]),
+    ...(ctx.now ? { now: ctx.now } : {}),
+  };
+}
+
+function toVariable(type: "number" | "text", v: unknown): VariableValue {
+  if (type === "number") {
+    if (isEmptyValue(v)) return null;
+    const n = typeof v === "boolean" ? Number(v) : Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return isEmptyValue(v) ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+}
+
+/** Recompute calculated variables (those with an expression), in declaration order. */
+export function refreshCalculated(survey: Survey, ctx: RunContext): void {
+  for (const v of survey.variables ?? []) {
+    if (v.expression !== undefined) ctx.variables[v.id] = toVariable(v.type, evalExpr(v.expression, exprScope(ctx)));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -106,12 +143,7 @@ export function render(survey: Survey, value: string | Record<string, string> | 
 // Conditions
 // ---------------------------------------------------------------------------
 
-function isEmpty(v: unknown): boolean {
-  if (v === undefined || v === null || v === "") return true;
-  if (Array.isArray(v)) return v.length === 0;
-  if (typeof v === "object") return Object.keys(v as object).length === 0;
-  return false;
-}
+const isEmpty = isEmptyValue;
 
 function asArray(v: unknown): unknown[] {
   return Array.isArray(v) ? v : v === undefined ? [] : [v];
@@ -168,6 +200,7 @@ export function evaluate(cond: Condition, ctx: RunContext): boolean {
     }
     return compare(left, cond.op, cond.value);
   }
+  if ("expr" in cond) return truthy(evalExpr(cond.expr, exprScope(ctx)));
   if ("variable" in cond) return compare(ctx.variables[cond.variable], cond.op, cond.value);
   return compare(ctx.hidden[cond.hidden], cond.op, cond.value);
 }
@@ -195,8 +228,20 @@ function scaleRange(q: Question): [number, number] | null {
   }
 }
 
-/** Returns an error message, or null when the answer is acceptable. */
-export function validateAnswer(q: Question, value: AnswerValue | undefined, otherText?: string): string | null {
+/**
+ * Returns an error message, or null when the answer is acceptable. With a
+ * run context, the question's expression validators run too.
+ */
+export function validateAnswer(q: Question, value: AnswerValue | undefined, otherText?: string, ctx?: RunContext): string | null {
+  const msg = checkShape(q, value, otherText);
+  if (msg !== null || ctx === undefined || isEmpty(value) || !("validators" in q)) return msg;
+  for (const v of q.validators ?? []) {
+    if (!truthy(evalExpr(v.expr, exprScope(ctx)))) return text(v.message, ctx.language) || "Invalid answer";
+  }
+  return null;
+}
+
+function checkShape(q: Question, value: AnswerValue | undefined, otherText?: string): string | null {
   if (q.type === "statement") return value === undefined ? null : "Statements take no answer";
   if (isEmpty(value)) return q.required ? "This question is required" : null;
 
@@ -325,7 +370,14 @@ export function nextStep(survey: Survey, pageId: string, ctx: RunContext): Step 
     for (const action of rule.then) {
       if (action.type === "setVariable") {
         const cur = ctx.variables[action.variable];
-        ctx.variables[action.variable] = action.add !== undefined ? Number(cur ?? 0) + action.add : (action.value ?? "");
+        const type = survey.variables?.find((v) => v.id === action.variable)?.type ?? "text";
+        ctx.variables[action.variable] =
+          action.expr !== undefined
+            ? toVariable(type, evalExpr(action.expr, exprScope(ctx)))
+            : action.add !== undefined
+              ? Number(cur ?? 0) + action.add
+              : (action.value ?? "");
+        refreshCalculated(survey, ctx);
       } else if (target === null && action.type === "jumpTo") {
         const to = survey.pages.findIndex((p) => p.id === action.page);
         target = visibleFrom(survey, to, ctx);
@@ -348,7 +400,7 @@ export function validatePage(page: Page, ctx: RunContext, otherText: Record<stri
   const issues: PageIssue[] = [];
   for (const q of page.questions) {
     if (!isVisible(q, ctx)) continue;
-    const msg = validateAnswer(q, ctx.answers[q.id], otherText[q.id]);
+    const msg = validateAnswer(q, ctx.answers[q.id], otherText[q.id], ctx);
     if (msg) issues.push({ pageId: page.id, questionId: q.id, message: msg });
   }
   return issues;
@@ -375,6 +427,23 @@ export interface RunInput {
   language?: string;
   /** Completed responses per quota id, from the database. Omit to ignore quota limits. */
   quotaCounts?: Record<string, number>;
+  /** Clock for date expressions (tests, replays). */
+  now?: Date;
+}
+
+/**
+ * Take the answers of one visited page into the run, in question order, so
+ * display conditions on the same page see the answers above them. Answers to
+ * hidden questions (and to pages never visited) are never taken: they can't
+ * influence logic, quotas or calculations.
+ */
+function absorbPage(survey: Survey, page: Page, given: Answers, ctx: RunContext): void {
+  for (const q of page.questions) {
+    if (q.id in given && isVisible(q, ctx)) {
+      ctx.answers[q.id] = given[q.id]!;
+      refreshCalculated(survey, ctx);
+    }
+  }
 }
 
 /**
@@ -386,7 +455,7 @@ export interface RunInput {
  * answers are missing (a partial response).
  */
 export function run(survey: Survey, input: RunInput, finished = true): RunResult {
-  const ctx = newContext(survey, input);
+  const ctx = newContext(survey, { ...input, answers: {} });
   const path: string[] = [];
   const issues: PageIssue[] = [];
   const done = (ending: string | null, ok: boolean, quotaFull?: string): RunResult => ({
@@ -395,7 +464,7 @@ export function run(survey: Survey, input: RunInput, finished = true): RunResult
     finished: ok,
     variables: ctx.variables,
     issues,
-    unreachable: unreachable(survey, ctx, path),
+    unreachable: Object.keys(input.answers).filter((id) => !(id in ctx.answers)),
     quotas: ok && quotaFull === undefined ? matchingQuotas(survey, ctx) : [],
     ...(quotaFull !== undefined ? { quotaFull } : {}),
   });
@@ -405,6 +474,7 @@ export function run(survey: Survey, input: RunInput, finished = true): RunResult
     const pageId = step.pageId;
     const page = survey.pages.find((p) => p.id === pageId)!;
     path.push(page.id);
+    absorbPage(survey, page, input.answers, ctx);
     const pageIssues = validatePage(page, ctx, input.otherText);
     if (pageIssues.length) {
       if (finished) issues.push(...pageIssues);
@@ -421,15 +491,6 @@ export function run(survey: Survey, input: RunInput, finished = true): RunResult
     if (full) return done(full.ending, true, full.quota);
   }
   return done(step.kind === "end" ? step.endingId : null, true);
-}
-
-function unreachable(survey: Survey, ctx: RunContext, path: string[]): string[] {
-  const seen = new Set<string>();
-  for (const page of survey.pages) {
-    if (!path.includes(page.id)) continue;
-    for (const q of page.questions) if (isVisible(q, ctx)) seen.add(q.id);
-  }
-  return Object.keys(ctx.answers).filter((id) => !seen.has(id));
 }
 
 // ---------------------------------------------------------------------------

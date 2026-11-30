@@ -5,6 +5,7 @@
  * how to fix it.
  */
 import { pipingRefs } from "./engine.js";
+import { ExprError, exprRefs, parseExpr } from "./expression.js";
 import { Survey, type Condition, type Question } from "./survey.js";
 
 export interface Issue {
@@ -78,8 +79,41 @@ export function validateSurvey(input: unknown): ValidationResult {
   });
   survey.quotas?.forEach((q, i) => claim(q.id, `$.quotas[${i}]`));
 
+  // ---- expressions ------------------------------------------------------
+  const calculated = new Map((survey.variables ?? []).flatMap((v, i) => (v.expression !== undefined ? [[v.id, i] as const] : [])));
+  const checkExpr = (src: string, path: string, atPage: number, sameAllowed: boolean, inVariable?: number) => {
+    let refs: ReturnType<typeof exprRefs>;
+    try {
+      refs = exprRefs(parseExpr(src));
+    } catch (e) {
+      if (e instanceof ExprError) return errors.push({ path, message: `Expression error: ${e.message}.` });
+      throw e;
+    }
+    for (const ref of refs) {
+      const kind = ref.kind === "auto" ? (questions.has(ref.id) ? "q" : variables.has(ref.id) ? "var" : hidden.has(ref.id) ? "hidden" : "auto") : ref.kind;
+      if (kind === "auto") errors.push({ path, message: `Expression uses {${ref.id}}, which is not a question, variable or hidden field.` });
+      else if (kind === "q") {
+        const qp = questionPage.get(ref.id);
+        if (qp === undefined) errors.push({ path, message: `Expression uses unknown question {q.${ref.id}}.` });
+        else if (questions.get(ref.id)!.type === "statement") errors.push({ path, message: `'${ref.id}' is a statement and has no answer.` });
+        else if (qp > atPage || (qp === atPage && !sameAllowed)) {
+          errors.push({ path, message: `Expression uses {q.${ref.id}}, which is not answered yet at this point. Use questions from earlier pages${sameAllowed ? " or the same page" : ""}.` });
+        }
+      } else if (kind === "var") {
+        if (!variables.has(ref.id)) errors.push({ path, message: `Expression uses unknown variable {var.${ref.id}}. Declare it in $.variables.` });
+        else if (inVariable !== undefined && (calculated.get(ref.id) ?? -1) >= inVariable) {
+          warnings.push({ path, message: `Calculated values are computed in declaration order; move '${ref.id}' above this variable or it will use the previous value.` });
+        }
+      } else if (kind === "hidden" && !hidden.has(ref.id)) errors.push({ path, message: `Expression uses unknown hidden field {hidden.${ref.id}}.` });
+    }
+  };
+  survey.variables?.forEach((v, i) => {
+    if (v.expression !== undefined) checkExpr(v.expression, `$.variables[${i}].expression`, survey.pages.length, true, i);
+  });
+
   // ---- conditions -------------------------------------------------------
   const checkCondition = (cond: Condition, path: string, atPage: number, sameAllowed: boolean) => {
+    if ("expr" in cond) return checkExpr(cond.expr, `${path}.expr`, atPage, sameAllowed);
     if ("all" in cond) return cond.all.forEach((c, i) => checkCondition(c, `${path}.all[${i}]`, atPage, sameAllowed));
     if ("any" in cond) return cond.any.forEach((c, i) => checkCondition(c, `${path}.any[${i}]`, atPage, sameAllowed));
     if ("not" in cond) return checkCondition(cond.not, `${path}.not`, atPage, sameAllowed);
@@ -115,6 +149,7 @@ export function validateSurvey(input: unknown): ValidationResult {
     if (page.showIf) checkCondition(page.showIf, `$.pages[${pi}].showIf`, pi, false);
     page.questions.forEach((q, qi) => {
       if (q.showIf) checkCondition(q.showIf, `$.pages[${pi}].questions[${qi}].showIf`, pi, true);
+      if ("validators" in q) q.validators?.forEach((v, vi) => checkExpr(v.expr, `$.pages[${pi}].questions[${qi}].validators[${vi}].expr`, pi, true));
       // Same-page display logic must point backwards within the page.
     });
     page.logic?.forEach((rule, ri) => {
@@ -130,7 +165,9 @@ export function validateSurvey(input: unknown): ValidationResult {
           if (a.ending !== undefined && !endings.has(a.ending)) errors.push({ path: ap, message: `Unknown ending '${a.ending}'.` });
         } else {
           if (!variables.has(a.variable)) errors.push({ path: ap, message: `Unknown variable '${a.variable}'.` });
-          if (a.value === undefined && a.add === undefined) errors.push({ path: ap, message: "setVariable needs value or add." });
+          if (calculated.has(a.variable)) errors.push({ path: ap, message: `'${a.variable}' is calculated from its expression and can't be set by a rule.` });
+          if ([a.value, a.add, a.expr].filter((x) => x !== undefined).length !== 1) errors.push({ path: ap, message: "setVariable needs exactly one of value, add or expr." });
+          if (a.expr !== undefined) checkExpr(a.expr, `${ap}.expr`, pi, true);
         }
       });
     });

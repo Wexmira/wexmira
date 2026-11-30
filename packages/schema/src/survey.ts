@@ -67,11 +67,16 @@ const QuestionLeaf = z
   .describe("Compare an answer. For matrix questions set row to compare one row's column id.");
 const VariableLeaf = z.object({ variable: Id, op: ConditionOp, value: ConditionValue.optional() }).strict();
 const HiddenLeaf = z.object({ hidden: Id, op: ConditionOp, value: ConditionValue.optional() }).strict();
+const ExprLeaf = z
+  .object({ expr: z.string().min(1) })
+  .strict()
+  .describe("True when the expression is truthy, e.g. \"{q.age} >= 18 and {hidden.segment} == 'smb'\". Use when JSON conditions are not enough.");
 
 export type Condition =
   | z.infer<typeof QuestionLeaf>
   | z.infer<typeof VariableLeaf>
   | z.infer<typeof HiddenLeaf>
+  | z.infer<typeof ExprLeaf>
   | { all: Condition[] }
   | { any: Condition[] }
   | { not: Condition };
@@ -81,6 +86,7 @@ export const Condition: z.ZodType<Condition> = z.lazy(() =>
     QuestionLeaf,
     VariableLeaf,
     HiddenLeaf,
+    ExprLeaf,
     z.object({ all: z.array(Condition).min(1) }).strict(),
     z.object({ any: z.array(Condition).min(1) }).strict(),
     z.object({ not: Condition }).strict(),
@@ -96,9 +102,10 @@ export const Action = z.discriminatedUnion("type", [
       variable: Id,
       value: Scalar.optional(),
       add: z.number().optional(),
+      expr: z.string().min(1).optional().describe("Set to the result of an expression, e.g. \"{var.score} * 2\"."),
     })
     .strict()
-    .describe("Set a variable to value, or add a number to it (scoring)."),
+    .describe("Set a variable to value, add a number to it (scoring), or set it to an expression's result."),
 ]);
 export type Action = z.infer<typeof Action>;
 
@@ -126,12 +133,20 @@ export const Option = z
   .strict();
 export type Option = z.infer<typeof Option>;
 
+export const ExprValidator = z
+  .object({
+    expr: z.string().min(1).describe("Must be truthy for a non-empty answer, e.g. \"{q.end} >= {q.start}\"."),
+    message: LocalizedText.describe("Shown when the check fails."),
+  })
+  .strict();
+
 const base = {
   id: Id,
   title: LocalizedText,
   description: LocalizedText.optional(),
   required: z.boolean().optional().describe("Default false."),
   showIf: Condition.optional().describe("Show the question only when this is true."),
+  validators: z.array(ExprValidator).optional().describe("Extra checks written as expressions, run when the question is answered."),
 };
 
 const ScaleLabels = {
@@ -364,6 +379,11 @@ export const Variable = z
     id: Id,
     type: z.enum(["number", "text"]),
     initial: z.union([z.number(), z.string()]).optional(),
+    expression: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Calculated value: recomputed from answers whenever they change, e.g. \"{q.price} * {q.qty}\". Can't also be set by logic rules."),
   })
   .strict();
 
