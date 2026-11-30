@@ -124,13 +124,24 @@ const slug = (s: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40) || "survey";
 
+/** Length limits: emails per RFC 5321, names fit varchar(255), long passwords would only cost scrypt time. */
+export const USER_LIMITS = { email: 254, name: 200, password: 256 } as const;
+/** Survey titles longer than this are refused (question texts have no limit beyond the request size). */
+export const MAX_SURVEY_TITLE = 1000;
+
 const normEmail = (e: string, strict = true) => {
   const email = e.trim().toLowerCase();
-  if (strict && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new StoreError(`Invalid email '${e}'`);
+  if (strict && (email.length > USER_LIMITS.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new StoreError(`Invalid email '${e.slice(0, 80)}'`);
   return email;
 };
 const checkPassword = (p: string) => {
   if (p.length < 8) throw new StoreError("Passwords need at least 8 characters");
+  if (p.length > USER_LIMITS.password) throw new StoreError(`Passwords can have at most ${USER_LIMITS.password} characters`);
+};
+const normName = (n: string | null | undefined) => {
+  const name = n?.trim() || null;
+  if (name && name.length > USER_LIMITS.name) throw new StoreError(`Names can have at most ${USER_LIMITS.name} characters`);
+  return name;
 };
 
 // Passwords: scrypt (N=16384, r=8, p=1) with a random salt, stored as scrypt$N$r$p$salt$hash.
@@ -252,7 +263,9 @@ export class Store {
   }
 
   private titleOf(s: Survey): string {
-    return typeof s.title === "string" ? s.title : (Object.values(s.title)[0] ?? "Untitled");
+    const title = typeof s.title === "string" ? s.title : (Object.values(s.title)[0] ?? "Untitled");
+    if (title.length > MAX_SURVEY_TITLE) throw new StoreError(`Survey titles can have at most ${MAX_SURVEY_TITLE} characters`);
+    return title;
   }
 
   /** Store a new draft. The survey must already be valid (validateSurvey). */
@@ -1002,12 +1015,13 @@ export class Store {
   async createUser(u: { email: string; name?: string; role: UserRole; password: string }): Promise<UserRow> {
     const email = normEmail(u.email);
     checkPassword(u.password);
+    const name = normName(u.name);
     if (!USER_ROLES.includes(u.role)) throw new StoreError(`Role must be one of ${USER_ROLES.join(", ")}`);
     if (await this.db.selectFrom("users").select("id").where("email", "=", email).executeTakeFirst()) throw new StoreError(`A user with email ${email} already exists`, "conflict");
     const id = randomUUID();
     await this.db
       .insertInto("users")
-      .values({ id, email, name: u.name?.trim() || null, role: u.role, password_hash: await hashPassword(u.password), disabled: 0, created_at: now() })
+      .values({ id, email, name, role: u.role, password_hash: await hashPassword(u.password), disabled: 0, created_at: now() })
       .execute();
     return this.getUser(id);
   }
@@ -1020,7 +1034,7 @@ export class Store {
       const losesAdmin = cur.role === "admin" && !cur.disabled && ((patch.role && patch.role !== "admin") || patch.disabled === true);
       if (losesAdmin && (await this.activeAdmins(q)) <= 1) throw new StoreError("This is the last active admin; make someone else admin first", "conflict");
       const set: Row = {};
-      if (patch.name !== undefined) set.name = patch.name?.trim() || null;
+      if (patch.name !== undefined) set.name = normName(patch.name);
       if (patch.role) set.role = patch.role;
       if (patch.disabled !== undefined) set.disabled = patch.disabled ? 1 : 0;
       if (patch.email !== undefined) {
@@ -1056,7 +1070,8 @@ export class Store {
 
   /** Check an email and password. Returns the user, or null (unknown email, wrong password or disabled). */
   async verifyLogin(email: string, password: string): Promise<UserRow | null> {
-    const r = await this.db.selectFrom("users").selectAll().where("email", "=", normEmail(email, false)).executeTakeFirst();
+    if (password.length > USER_LIMITS.password) return null; // no such password can exist; don't spend scrypt time on it
+    const r =await this.db.selectFrom("users").selectAll().where("email", "=", normEmail(email, false)).executeTakeFirst();
     // Hash anyway for unknown emails, so timing does not reveal which accounts exist.
     const ok = await verifyPassword(password, r ? String(r.password_hash) : DUMMY_HASH);
     if (!r || !ok || Number(r.disabled) === 1) return null;
