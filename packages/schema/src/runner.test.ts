@@ -40,3 +40,10 @@ test("runnerState: screen-outs, quotas and live answers on the current page", ()
   const here = runnerState(cx, { answers: { role: "buyer" } }, 0);
   assert.equal(here.ctx.answers.role, "buyer", "the current page's answers are in the context for showIf and piping");
 });
+
+test("displayAnswer shows labels for yes/no, matrix and multiple text answers", async () => {
+  const { displayAnswer, findQuestion } = await import("./index.js");
+  assert.equal(displayAnswer(cx, findQuestion(cx, "contact_ok")!, true, "en"), "Yes");
+  assert.equal(displayAnswer(cx, findQuestion(cx, "attributes")!, { speed: "c3", ease: "c4" }, "en"), "Ease of use: Satisfied; Speed: Neutral");
+  assert.equal(displayAnswer(cx, findQuestion(cx, "role")!, "buyer", "en"), "I chose or pay for the product");
+});

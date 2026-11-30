@@ -165,6 +165,21 @@ export function displayAnswer(survey: Survey, q: Question, value: AnswerValue | 
     if (Array.isArray(value)) return value.map(label).join(", ");
     if (typeof value === "string") return label(value);
   }
+  if (q.type === "boolean" && typeof value === "boolean") return value ? text(q.trueLabel, lang, fb) || "Yes" : text(q.falseLabel, lang, fb) || "No";
+  // Matrix: "Row: column label; ...". Multiple text: "Item: value; ...".
+  if (q.type === "matrix" && value && typeof value === "object" && !Array.isArray(value)) {
+    const col = (id: AnswerValue) => text(q.columns.find((c) => c.id === id)?.label ?? String(id), lang, fb);
+    return q.rows
+      .filter((r) => value[r.id] !== undefined)
+      .map((r) => `${text(r.label, lang, fb)}: ${Array.isArray(value[r.id]) ? (value[r.id] as AnswerValue[]).map(col).join(", ") : col(value[r.id]!)}`)
+      .join("; ");
+  }
+  if (q.type === "multiple_text" && value && typeof value === "object" && !Array.isArray(value)) {
+    return q.items
+      .filter((i) => value[i.id] !== undefined)
+      .map((i) => `${text(i.label, lang, fb)}: ${String(value[i.id])}`)
+      .join("; ");
+  }
   if (typeof value === "object" && !Array.isArray(value)) return JSON.stringify(value);
   return Array.isArray(value) ? value.join(", ") : String(value);
 }
