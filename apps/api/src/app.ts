@@ -56,8 +56,19 @@ export class HttpError extends Error {
     public status: number,
     message: string,
     public details?: unknown,
+    /** Close the connection after the reply (the request body was not read to the end). */
+    public close = false,
   ) {
     super(message);
+  }
+}
+
+/** decodeURIComponent that turns malformed %-escapes into a 400 instead of a crash. */
+export function decodePart(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    throw new HttpError(400, "Malformed %-encoding in the URL");
   }
 }
 
@@ -66,14 +77,19 @@ export const send = (res: ServerResponse, status: number, body: unknown, type = 
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
 
+/** Bodies over this many bytes are refused, but read to the end so the keep-alive connection stays usable. */
+const DRAIN_LIMIT = 20_000_000;
+
 export async function readJson(req: IncomingMessage, limit = 1_000_000): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
+  // Read the whole body even when it is too big: leaving it half read makes the next request on the connection hang.
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > limit) throw new HttpError(413, "Body too large");
-    chunks.push(c as Buffer);
+    if (size > DRAIN_LIMIT) throw new HttpError(413, "Body too large", undefined, true);
+    if (size <= limit) chunks.push(c as Buffer);
   }
+  if (size > limit) throw new HttpError(413, "Body too large");
   if (!size) return {};
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -226,12 +242,13 @@ export function createApp(opts: AppOptions) {
           // Cookie-authenticated writes must be JSON from our own origin (CSRF guard).
           if (caller.user && req.method !== "GET") web.checkSameOrigin(req);
         }
-        await r.h(req, res, m.slice(1).map(decodeURIComponent), url, caller);
+        await r.h(req, res, m.slice(1).map(decodePart), url, caller);
         return;
       }
       if (req.method === "GET" && opts.webDir && serveStatic(opts.webDir, url.pathname, res)) return;
       throw new HttpError(404, "Not found");
     } catch (e) {
+      if (e instanceof HttpError && e.close) res.setHeader("connection", "close");
       if (e instanceof HttpError) return send(res, e.status, { error: e.message, ...(e.details ? { details: e.details } : {}) });
       if (e instanceof StoreError) {
         const status = { not_found: 404, conflict: 409, invalid: 400, closed: 410 }[e.code];
@@ -258,7 +275,7 @@ const MIME: Record<string, string> = {
 function serveStatic(dir: string, pathname: string, res: ServerResponse): boolean {
   if (pathname.startsWith("/api/")) return false;
   const root = resolve(dir);
-  let file = normalize(join(root, decodeURIComponent(pathname)));
+  let file = normalize(join(root, decodePart(pathname)));
   if (file !== root && !file.startsWith(root + sep)) return false;
   if (!existsSync(file) || !statSync(file).isFile()) file = join(root, "index.html");
   if (!existsSync(file)) return false;
