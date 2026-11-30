@@ -10,7 +10,7 @@ const ROLES: { role: Role; text: string }[] = [
 ];
 
 export function Users() {
-  const { user: me } = useAuth();
+  const { user: me, setUser } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [error, setError] = useState("");
   const [form, setForm] = useState({ email: "", name: "", role: "editor" as Role, password: "" });
@@ -20,15 +20,24 @@ export function Users() {
     load().catch((e) => setError(errorText(e)));
   }, []);
 
+  /** Run an action, then reload the list (unless the action returns false). */
   const act = async (fn: () => Promise<unknown>) => {
     setError("");
     try {
-      await fn();
-      await load();
+      if ((await fn()) !== false) await load();
     } catch (e) {
       setError(errorText(e));
     }
   };
+
+  /** PATCH a user. A change to your own account (e.g. demoting yourself) updates the top bar and routes at once. */
+  const patch = (u: User, body: Record<string, unknown>) =>
+    act(async () => {
+      const updated = await api<User>("PATCH", `/api/users/${u.id}`, body);
+      if (updated.id !== me?.id) return;
+      setUser(updated);
+      return updated.role === "admin"; // not admin any more: this page is gone, the route sends you to Surveys
+    });
 
   const add = (e: FormEvent) => {
     e.preventDefault();
@@ -49,7 +58,7 @@ export function Users() {
           {error}
         </p>
       )}
-      <table className="table" aria-label="Users">
+      <table className="table scroll-sm" aria-label="Users">
         <thead>
           <tr>
             <th>Name</th>
@@ -66,7 +75,7 @@ export function Users() {
               <td>{u.name || <span className="muted">–</span>}</td>
               <td>{u.email}</td>
               <td>
-                <select aria-label={`Role of ${u.email}`} value={u.role} onChange={(e) => act(() => api("PATCH", `/api/users/${u.id}`, { role: e.target.value }))}>
+                <select aria-label={`Role of ${u.email}`} value={u.role} onChange={(e) => patch(u, { role: e.target.value })}>
                   {ROLES.map((r) => (
                     <option key={r.role} value={r.role}>
                       {r.role}
@@ -81,14 +90,14 @@ export function Users() {
                   className="ghost"
                   onClick={() => {
                     const pw = prompt(`New password for ${u.email} (8+ characters)`);
-                    if (pw) void act(() => api("PATCH", `/api/users/${u.id}`, { password: pw }));
+                    if (pw) void patch(u, { password: pw });
                   }}
                 >
                   Reset password
                 </button>
                 {u.id !== me?.id && (
                   <>
-                    <button className="ghost" onClick={() => act(() => api("PATCH", `/api/users/${u.id}`, { disabled: !u.disabled }))}>
+                    <button className="ghost" onClick={() => patch(u, { disabled: !u.disabled })}>
                       {u.disabled ? "Enable" : "Disable"}
                     </button>
                     <button className="ghost danger" onClick={() => confirm(`Delete ${u.email}?`) && act(() => api("DELETE", `/api/users/${u.id}`))}>
