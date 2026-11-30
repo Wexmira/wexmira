@@ -100,3 +100,31 @@ test("dynamic panel entries export one block of columns per entry slot", () => {
   const csv = toCsv(s, [resp({ name: "Ann", kids: [{ age: 7, sport: ["rugby"] }] })], { meta: false, bom: false });
   assert.equal(csv.split("\r\n")[1], "Ann,1,7,0,1,,,");
 });
+
+test("CSV and XLSX neutralise text a spreadsheet would run as a formula (QA 1 Dec 2026)", async () => {
+  const s: Survey = {
+    schemaVersion: 1,
+    title: "T",
+    pages: [{ id: "p1", questions: [{ id: "txt", type: "open_text", title: "=cmd|' /C calc'!A0" }] }],
+  };
+  const payloads = ['=HYPERLINK("http://evil","x")', "+1+cmd", "-2+3", "@SUM(A1)", "\t=1", "＝1", "plain"];
+  const rows = payloads.map((p, i) => resp({ txt: p }, { id: `r${i}` }));
+  const csv = toCsv(s, rows, { meta: false, bom: false, header: "labels" });
+  const lines = csv.split("\r\n");
+  assert.equal(lines[0], "'=cmd|' /C calc'!A0", "a formula-like question title in the header");
+  assert.deepEqual(lines.slice(1, -1), ['"\'=HYPERLINK(""http://evil"",""x"")"', "'+1+cmd", "'-2+3", "'@SUM(A1)", "'\t=1", "'＝1", "plain"]);
+  const ExcelJS = (await import("exceljs")).default;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load((await toXlsx(s, rows, { meta: false })) as never);
+  const cells = wb.getWorksheet("Responses")!.getColumn(1).values.slice(2);
+  assert.deepEqual(cells, payloads.map((p) => (p === "plain" ? p : `'${p}`)));
+  assert.equal(wb.getWorksheet("Variables")!.getCell("B2").value, "'=cmd|' /C calc'!A0");
+});
+
+test("numbers are never prefixed, and missing fields export as empty cells, not 'undefined' (QA 1 Dec 2026)", () => {
+  const s: Survey = { schemaVersion: 1, title: "T", pages: [{ id: "p1", questions: [{ id: "nps", type: "nps", title: "NPS" }] }] };
+  const r = { id: "r1", status: "partial", startedAt: "2026-11-30T10:00:00Z", answers: { nps: -0 } } as unknown as ExportResponse;
+  const csv = toCsv(s, [r, resp({ nps: 7 })], { bom: false });
+  assert.ok(!csv.includes("undefined"), csv);
+  assert.equal(csv.split("\r\n")[1], "r1,partial,2026-11-30T10:00:00Z,,,0");
+});

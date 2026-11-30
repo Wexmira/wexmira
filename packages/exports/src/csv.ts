@@ -1,5 +1,5 @@
 import type { Survey } from "@wexmira/schema";
-import { buildColumns, displayCell, type ExportOptions, type ExportResponse } from "./columns.js";
+import { buildColumns, displayCell, safeText, type ExportOptions, type ExportResponse } from "./columns.js";
 
 function cell(v: string | number | null): string {
   if (v === null) return "";
@@ -13,7 +13,7 @@ function cell(v: string | number | null): string {
  */
 export function toCsv(survey: Survey, responses: ExportResponse[], opts: ExportOptions & { bom?: boolean; header?: "names" | "labels" } = {}): string {
   const cols = buildColumns(survey, opts);
-  const lines = [cols.map((c) => cell(opts.header === "labels" ? c.label : c.name)).join(",")];
+  const lines = [cols.map((c) => cell(safeText(opts.header === "labels" ? c.label : c.name))).join(",")];
   for (const r of responses) lines.push(cols.map((c) => cell(displayCell(c, r, opts.labels ?? false))).join(","));
   return (opts.bom === false ? "" : "﻿") + lines.join("\r\n") + "\r\n";
 }

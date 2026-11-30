@@ -390,9 +390,22 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
   return cols;
 }
 
-/** Cell for CSV/XLSX: codes, or value labels when opts.labels is set. */
+/**
+ * Text a spreadsheet would read as a formula (= + - @, tab or CR first, also
+ * the full-width ＝ ＋ － ＠) gets a leading apostrophe, so a respondent can't
+ * plant =HYPERLINK(...) or a DDE payload in a CSV/XLSX export (OWASP CSV
+ * injection). Numbers are never changed.
+ */
+export function safeText(s: string): string {
+  return /^[=+\-@\t\r＝＋－＠]/.test(s) ? `'${s}` : s;
+}
+
+/** Cell for CSV/XLSX: codes, or value labels when opts.labels is set. Text is formula-safe (safeText). */
 export function displayCell(col: Column, r: ExportResponse, labels: boolean): string | number | null {
-  const v = col.get(r);
-  if (labels && typeof v === "number" && col.valueLabels) return col.valueLabels.find((l) => l.value === v)?.label ?? v;
-  return v;
+  const v = col.get(r) ?? null; // a missing field (no language, no completedAt) is an empty cell, not "undefined"
+  if (labels && typeof v === "number" && col.valueLabels) {
+    const label = col.valueLabels.find((l) => l.value === v)?.label;
+    return label === undefined ? v : safeText(label);
+  }
+  return typeof v === "string" ? safeText(v) : v;
 }

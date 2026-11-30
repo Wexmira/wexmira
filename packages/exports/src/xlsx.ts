@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import type { Survey } from "@wexmira/schema";
-import { buildColumns, displayCell, type ExportOptions, type ExportResponse } from "./columns.js";
+import { buildColumns, displayCell, safeText, type ExportOptions, type ExportResponse } from "./columns.js";
 
 /**
  * Excel workbook: "Responses" (one row per response, codes or labels),
@@ -35,7 +35,7 @@ export async function toXlsx(survey: Survey, responses: ExportResponse[], opts: 
     { header: "Measure", key: "measure", width: 10 },
   ];
   vars.getRow(1).font = { bold: true };
-  for (const c of cols) vars.addRow({ name: c.name, label: c.label, type: c.type, measure: c.measure });
+  for (const c of cols) vars.addRow({ name: c.name, label: safeText(c.label), type: c.type, measure: c.measure });
 
   const labels = wb.addWorksheet("Value labels");
   labels.columns = [
@@ -44,7 +44,7 @@ export async function toXlsx(survey: Survey, responses: ExportResponse[], opts: 
     { header: "Label", key: "label", width: 60 },
   ];
   labels.getRow(1).font = { bold: true };
-  for (const c of cols) for (const l of c.valueLabels ?? []) labels.addRow({ name: c.name, value: l.value, label: l.label });
+  for (const c of cols) for (const l of c.valueLabels ?? []) labels.addRow({ name: c.name, value: l.value, label: safeText(l.label) });
 
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
