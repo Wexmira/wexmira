@@ -55,3 +55,6 @@ export function createServer(ctx: Ctx, version = "0.0.1"): Server {
   });
   return server;
 }
+
+export { ToolError, edit, type Ctx, type EditResult } from "./context.js";
+export type { ToolDef } from "./registry.js";

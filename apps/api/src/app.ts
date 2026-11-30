@@ -8,26 +8,50 @@
  *   GET  /u/:token                          unsubscribe confirmation page
  *   POST /u/:token                          RFC 8058 one-click unsubscribe (and the page's button)
  *   GET  /s/:id                             respondent page (placeholder until the web runner, M3)
- * Admin (Authorization: Bearer $WEXMIRA_API_KEY):
+ * Admin (Authorization: Bearer $WEXMIRA_API_KEY, or a signed-in web user):
  *   GET  /api/surveys                       list
  *   GET  /api/surveys/:id                   draft + meta
  *   GET  /api/surveys/:id/responses         list (?status=complete,partial)
  *   GET  /api/surveys/:id/export?format=csv|xlsx|sav&labels=1
+ * Web UI (session cookie, see web.ts): /api/auth/*, /api/me, /api/users, /api/tools/:name
+ * Everything else under GET / serves the web app (apps/web/dist) when webDir is set.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
-import { StoreError, type ResponseStatus, type Store } from "@wexmira/db";
+import { StoreError, type ResponseStatus, type Store, type UserRole, type UserRow } from "@wexmira/db";
 import { ResponseInput } from "@wexmira/schema";
 import { toCsv, toSav, toXlsx } from "@wexmira/exports";
+import { webRoutes } from "./web.js";
 
 export interface AppOptions {
   store: Store;
   apiKey?: string;
+  /** Built web app (apps/web/dist) to serve at /. */
+  webDir?: string;
+  /** Public URL, used in links returned by tools (publish_survey). */
+  baseUrl?: string;
+  /** Mark the session cookie Secure (serve over HTTPS). Default: baseUrl starts with https. */
+  secureCookies?: boolean;
 }
 
-type Handler = (req: IncomingMessage, res: ServerResponse, params: string[], url: URL) => Promise<void> | void;
+/** The caller of a request: a signed-in web user, or the API key (acts as admin). */
+export interface Caller {
+  user: UserRow | null;
+  role: UserRole;
+  /** For the audit log. */
+  actor: string;
+}
 
-class HttpError extends Error {
+export type Handler = (req: IncomingMessage, res: ServerResponse, params: string[], url: URL, caller: Caller | null) => Promise<void> | void;
+/** false: public. "key": API key only. A role: a signed-in user with at least that role, or the API key. */
+export type Access = false | "key" | UserRole;
+export type Route = (method: string, path: string, h: Handler, access?: Access) => void;
+
+export const ROLE_RANK: Record<UserRole, number> = { viewer: 1, editor: 2, admin: 3 };
+
+export class HttpError extends Error {
   constructor(
     public status: number,
     message: string,
@@ -37,12 +61,12 @@ class HttpError extends Error {
   }
 }
 
-const send = (res: ServerResponse, status: number, body: unknown, type = "application/json; charset=utf-8") => {
+export const send = (res: ServerResponse, status: number, body: unknown, type = "application/json; charset=utf-8") => {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store" });
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
 
-async function readJson(req: IncomingMessage, limit = 1_000_000): Promise<unknown> {
+export async function readJson(req: IncomingMessage, limit = 1_000_000): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
@@ -62,10 +86,11 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const page = (title: string, body: string) =>
   `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><body style="font-family:system-ui,sans-serif;max-width:560px;margin:10vh auto;padding:0 20px;color:#1b1f24">${body}</body></html>`;
 
-export function createApp({ store, apiKey }: AppOptions) {
-  const routes: { method: string; re: RegExp; admin: boolean; h: Handler }[] = [];
-  const route = (method: string, path: string, h: Handler, admin = false) =>
-    routes.push({ method, re: new RegExp(`^${path.replace(/:\w+/g, "([^/]+)")}$`), admin, h });
+export function createApp(opts: AppOptions) {
+  const { store, apiKey } = opts;
+  const routes: { method: string; re: RegExp; access: Access; h: Handler }[] = [];
+  const route: Route = (method, path, h, access = false) => routes.push({ method, re: new RegExp(`^${path.replace(/:\w+/g, "([^/]+)")}$`), access, h });
+  const web = webRoutes(route, opts);
 
   const authorised = (req: IncomingMessage) => {
     if (!apiKey) return false;
@@ -150,13 +175,13 @@ export function createApp({ store, apiKey }: AppOptions) {
     send(res, 200, page(row.title, `<h1>${esc(row.title)}</h1><p>The respondent app (apps/web) is not built yet. Survey JSON: <code>/api/public/surveys/${esc(id!)}</code></p>`), "text/html; charset=utf-8");
   });
 
-  route("GET", "/api/surveys", async (_q, res) => send(res, 200, await store.listSurveys()), true);
-  route("GET", "/api/surveys/:id", async (_q, res, [id]) => send(res, 200, await store.getDraft(id!)), true);
+  route("GET", "/api/surveys", async (_q, res) => send(res, 200, await store.listSurveys()), "viewer");
+  route("GET", "/api/surveys/:id", async (_q, res, [id]) => send(res, 200, await store.getDraft(id!)), "viewer");
   route(
     "GET",
     "/api/surveys/:id/responses",
     async (_q, res, [id], url) => send(res, 200, await store.listResponses(id!, { status: (url.searchParams.get("status")?.split(",") ?? ["complete"]) as ResponseStatus[] })),
-    true,
+    "viewer",
   );
   route(
     "GET",
@@ -173,8 +198,15 @@ export function createApp({ store, apiKey }: AppOptions) {
       if (format === "sav") return send(res, 200, toSav(survey, responses).buffer, "application/x-spss-sav");
       throw new HttpError(400, "format must be csv, xlsx or sav");
     },
-    true,
+    "viewer",
   );
+
+  /** Who is calling: the API key (admin) or the session cookie's user. */
+  const callerOf = async (req: IncomingMessage): Promise<Caller | null> => {
+    if (req.headers.authorization) return authorised(req) ? { user: null, role: "admin", actor: "api" } : null;
+    const user = await web.sessionUser(req);
+    return user ? { user, role: user.role, actor: `web:${user.email}` } : null;
+  };
 
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -183,10 +215,21 @@ export function createApp({ store, apiKey }: AppOptions) {
         if (r.method !== req.method) continue;
         const m = r.re.exec(url.pathname);
         if (!m) continue;
-        if (r.admin && !authorised(req)) throw new HttpError(401, apiKey ? "Bad or missing API key" : "Set WEXMIRA_API_KEY to use the admin API");
-        await r.h(req, res, m.slice(1).map(decodeURIComponent), url);
+        let caller: Caller | null = null;
+        if (r.access === "key") {
+          if (!authorised(req)) throw new HttpError(401, apiKey ? "Bad or missing API key" : "Set WEXMIRA_API_KEY to use the admin API");
+          caller = { user: null, role: "admin", actor: "api" };
+        } else if (r.access) {
+          caller = await callerOf(req);
+          if (!caller) throw new HttpError(401, req.headers.authorization ? "Bad API key" : "Sign in first");
+          if (ROLE_RANK[caller.role] < ROLE_RANK[r.access]) throw new HttpError(403, `This needs the ${r.access} role`);
+          // Cookie-authenticated writes must be JSON from our own origin (CSRF guard).
+          if (caller.user && req.method !== "GET") web.checkSameOrigin(req);
+        }
+        await r.h(req, res, m.slice(1).map(decodeURIComponent), url, caller);
         return;
       }
+      if (req.method === "GET" && opts.webDir && serveStatic(opts.webDir, url.pathname, res)) return;
       throw new HttpError(404, "Not found");
     } catch (e) {
       if (e instanceof HttpError) return send(res, e.status, { error: e.message, ...(e.details ? { details: e.details } : {}) });
@@ -199,3 +242,34 @@ export function createApp({ store, apiKey }: AppOptions) {
     }
   });
 }
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".json": "application/json; charset=utf-8",
+  ".woff2": "font/woff2",
+};
+
+/** Serve a file from the built web app; unknown paths get index.html (client-side routes). */
+function serveStatic(dir: string, pathname: string, res: ServerResponse): boolean {
+  if (pathname.startsWith("/api/")) return false;
+  const root = resolve(dir);
+  let file = normalize(join(root, decodeURIComponent(pathname)));
+  if (file !== root && !file.startsWith(root + sep)) return false;
+  if (!existsSync(file) || !statSync(file).isFile()) file = join(root, "index.html");
+  if (!existsSync(file)) return false;
+  const hashed = file.includes(`${sep}assets${sep}`);
+  res.writeHead(200, {
+    "content-type": MIME[extname(file)] ?? "application/octet-stream",
+    "cache-control": hashed ? "public, max-age=31536000, immutable" : "no-cache",
+    "x-content-type-options": "nosniff",
+    ...(file.endsWith("index.html") ? { "content-security-policy": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" } : {}),
+  });
+  res.end(readFileSync(file));
+  return true;
+}
+
