@@ -264,6 +264,13 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       assert.notEqual(copy.id, "qs");
       assert.equal((await store.getDraft(copy.id)).survey.id, copy.id);
       assert.equal((await store.duplicateSurvey("qs", { newId: "qs-two", title: "Two" })).id, "qs-two");
+      // QA retest 1 Dec: a title at the 1000-character limit could not be duplicated (" (copy)" pushed it over)
+      await store.createSurvey({ ...quotaSurvey, id: "long", title: "t".repeat(991) + "😀" + "t".repeat(7) });
+      const longCopy = await store.duplicateSurvey("long");
+      assert.ok(longCopy.title.length <= 1000 && longCopy.title.endsWith("t… (copy)"), longCopy.title.slice(-20));
+      assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(longCopy.title), "no broken surrogate pair");
+      assert.ok((await store.duplicateSurvey(longCopy.id)).title.length <= 1000);
+      await store.deleteSurvey("long");
       await store.publish("qs");
       assert.equal((await store.submitResponse("qs", { answers: { role: "buyer" } })).response!.status, "complete");
       await store.setStatus("qs-two", "archived");

@@ -129,6 +129,18 @@ export const USER_LIMITS = { email: 254, name: 200, password: 256 } as const;
 /** Survey titles longer than this are refused (question texts have no limit beyond the request size). */
 export const MAX_SURVEY_TITLE = 1000;
 
+/** "<title> (copy)", shortening the title (never mid surrogate pair) so the copy still fits MAX_SURVEY_TITLE. */
+export const copyTitle = (title: string): string => {
+  const suffix = " (copy)";
+  let base = title;
+  if (base.length + suffix.length > MAX_SURVEY_TITLE) {
+    base = base.slice(0, MAX_SURVEY_TITLE - suffix.length - 1);
+    if (/[\uD800-\uDBFF]$/.test(base)) base = base.slice(0, -1);
+    base = `${base.trimEnd()}…`;
+  }
+  return base + suffix;
+};
+
 const normEmail = (e: string, strict = true) => {
   const email = e.trim().toLowerCase();
   if (strict && (email.length > USER_LIMITS.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new StoreError(`Invalid email '${e.slice(0, 80)}'`);
@@ -360,7 +372,7 @@ export class Store {
   /** A new draft with the same content (not its versions or responses), titled "<title> (copy)" unless a title is given. */
   async duplicateSurvey(id: string, opts: { newId?: string; title?: string | Record<string, string> } = {}): Promise<SurveyRow> {
     const { survey } = await this.getDraft(id);
-    const title = opts.title ?? (typeof survey.title === "string" ? `${survey.title} (copy)` : Object.fromEntries(Object.entries(survey.title).map(([k, v]) => [k, `${v} (copy)`])));
+    const title = opts.title ?? (typeof survey.title === "string" ? copyTitle(survey.title) : Object.fromEntries(Object.entries(survey.title).map(([k, v]) => [k, copyTitle(v)])));
     const { id: _old, ...rest } = survey;
     return this.createSurvey({ ...rest, title, ...(opts.newId ? { id: opts.newId } : {}) } as Survey);
   }
