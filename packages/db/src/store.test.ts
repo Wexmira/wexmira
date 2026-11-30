@@ -33,3 +33,20 @@ test("store keeps comments and saves the engine's accepted answers", () => {
   assert.deepEqual(response!.comments, { score: "Great service" });
   store.close();
 });
+
+test("store records quiz score, seed and timings in meta", () => {
+  const store = new Store(":memory:");
+  store.createSurvey({
+    schemaVersion: 1,
+    id: "qz",
+    title: "Quiz",
+    pages: [{ id: "p1", timeLimitSeconds: 20, questions: [{ id: "two", type: "open_text", inputType: "number", title: "1 + 1?", required: true, correctAnswer: 2 }] }],
+  });
+  store.publish("qz");
+  const right = store.submitResponse("qz", { answers: { two: "2" }, seed: "abc", timings: { p1: 4 } }).response!;
+  assert.deepEqual(right.meta, { quiz: { score: 1, maxScore: 1, percent: 100 }, seed: "abc", timings: { p1: 4 } });
+  const late = store.submitResponse("qz", { answers: {}, timings: { p1: 25 } }).response!;
+  assert.equal(late.status, "complete");
+  assert.equal(late.meta.timedOut, "page");
+  store.close();
+});

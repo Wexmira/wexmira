@@ -147,6 +147,7 @@ export const Option = z
     value: z.union([z.string(), z.number()]).optional().describe("Export/code value, defaults to the id."),
     exclusive: z.boolean().optional().describe("Multiple choice: selecting this clears the others (e.g. 'None of these')."),
     showIf: Condition.optional().describe("Offer this option only when true (hidden options can't be chosen)."),
+    fixed: z.boolean().optional().describe("Keep this option in place when options are randomised (e.g. 'None of these' last)."),
   })
   .strict();
 export type Option = z.infer<typeof Option>;
@@ -170,6 +171,8 @@ const base = {
   defaultValue: AnswerValue.optional().describe("Pre-filled answer, same shape as the answer."),
   allowComment: z.boolean().optional().describe("Show a free-text comment box under the question (exported as <id>_comment)."),
   commentLabel: LocalizedText.optional(),
+  correctAnswer: AnswerValue.optional().describe("Quiz: the right answer (same shape as the answer). Lists match in any order, except ranking."),
+  points: z.number().min(0).optional().describe("Quiz: points for a correct answer. Default 1."),
 };
 
 export const OptionsFrom = z
@@ -572,6 +575,11 @@ export const Page = z
     showIf: Condition.optional(),
     questions: z.array(Question).min(1),
     logic: z.array(LogicRule).optional(),
+    randomizeQuestions: z.boolean().optional().describe("Show this page's questions in random order (per respondent)."),
+    randomGroup: Id.optional().describe(
+      "Neighbouring pages with the same randomGroup are shown in random order (per respondent). Rules on them can't jump; a jump into the group goes to its first page.",
+    ),
+    timeLimitSeconds: z.number().int().min(5).optional().describe("Time allowed on this page; when it runs out the page is submitted as it is."),
   })
   .strict();
 export type Page = z.infer<typeof Page>;
@@ -666,6 +674,16 @@ export const Settings = z
     responseLimit: z.number().int().min(1).optional(),
     closeAt: z.string().datetime({ offset: true }).optional(),
     savePartial: z.boolean().optional().describe("Store unfinished responses page by page. Default true."),
+    timeLimitSeconds: z.number().int().min(10).optional().describe("Time allowed for the whole survey; when it runs out the survey completes."),
+    showTimer: z.enum(["none", "page", "survey", "both"]).optional().describe("Default: shown when a time limit is set."),
+    quiz: z
+      .object({
+        passPercent: z.number().min(0).max(100).optional().describe("Pass mark for {quiz.passed}."),
+        showCorrectAnswers: z.boolean().optional().describe("Show the right answers at the end."),
+      })
+      .strict()
+      .optional()
+      .describe("Quiz options. A survey is a quiz when questions have correctAnswer."),
   })
   .strict();
 
@@ -704,6 +722,8 @@ export const ResponseInput = z
     hidden: z.record(z.string(), z.string()).optional(),
     language: LanguageCode.optional(),
     finished: z.boolean().optional().describe("Default true. false = partial save."),
+    seed: z.string().max(64).optional().describe("Randomisation seed the runner used (page groups, question and option order)."),
+    timings: z.record(z.string(), z.number().min(0)).optional().describe("Seconds spent per page id. Pages that ran out of time skip their required checks."),
   })
   .strict();
 export type ResponseInput = z.infer<typeof ResponseInput>;

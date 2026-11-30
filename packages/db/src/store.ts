@@ -33,6 +33,8 @@ export interface StoredResponse {
   answers: Record<string, unknown>;
   otherText: Record<string, string>;
   comments: Record<string, string>;
+  /** Quiz score, randomisation seed, page timings, time-out. */
+  meta: { quiz?: { score: number; maxScore: number; percent: number; passed?: boolean }; seed?: string; timings?: Record<string, number>; timedOut?: string };
   hidden: Record<string, string>;
   variables: Record<string, unknown>;
   quotas: string[];
@@ -262,6 +264,12 @@ export class Store {
 
       // Store what the engine accepted: no answers to unseen or read-only questions, defaults applied.
       const answers = result.answers;
+      const meta = {
+        ...(result.quiz ? { quiz: { score: result.quiz.score, maxScore: result.quiz.maxScore, percent: result.quiz.percent, ...(result.quiz.passed !== undefined ? { passed: result.quiz.passed } : {}) } } : {}),
+        ...(input.seed ? { seed: input.seed } : {}),
+        ...(input.timings ? { timings: input.timings } : {}),
+        ...(result.timedOut ? { timedOut: result.timedOut } : {}),
+      };
       const comments = Object.fromEntries(Object.entries(input.comments ?? {}).filter(([id]) => !result.unreachable.includes(id)));
       const status: ResponseStatus = !result.finished
         ? "partial"
@@ -277,6 +285,7 @@ export class Store {
         JSON.stringify(answers),
         json(input.otherText),
         json(Object.keys(comments).length ? comments : undefined),
+        json(meta),
         json(input.hidden),
         json(result.variables),
         json(result.quotas),
@@ -287,12 +296,12 @@ export class Store {
       ];
       if (existing) {
         this.db
-          .prepare("UPDATE responses SET status=?, answers_json=?, other_json=?, comments_json=?, hidden_json=?, variables_json=?, quotas_json=?, ending=?, language=?, updated_at=?, completed_at=? WHERE id=?")
+          .prepare("UPDATE responses SET status=?, answers_json=?, other_json=?, comments_json=?, meta_json=?, hidden_json=?, variables_json=?, quotas_json=?, ending=?, language=?, updated_at=?, completed_at=? WHERE id=?")
           .run(...values, id);
       } else {
         this.db
           .prepare(
-            "INSERT INTO responses (status, answers_json, other_json, comments_json, hidden_json, variables_json, quotas_json, ending, language, updated_at, completed_at, id, survey_id, version, contact_id, invite_id, started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO responses (status, answers_json, other_json, comments_json, meta_json, hidden_json, variables_json, quotas_json, ending, language, updated_at, completed_at, id, survey_id, version, contact_id, invite_id, started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           )
           .run(...values, id, surveyId, version, opts.contactId ?? null, opts.inviteId ?? null, t);
       }
@@ -315,6 +324,7 @@ export class Store {
       answers: parse(r.answers_json, {}),
       otherText: parse(r.other_json, {}),
       comments: parse(r.comments_json, {}),
+      meta: parse(r.meta_json, {}),
       hidden: parse(r.hidden_json, {}),
       variables: parse(r.variables_json, {}),
       quotas: parse(r.quotas_json, []),

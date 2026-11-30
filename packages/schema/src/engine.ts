@@ -13,6 +13,8 @@ import {
   type Survey,
 } from "./survey.js";
 import { evalExpr, isEmptyValue, truthy, type ExprScope } from "./expression.js";
+import { scoreQuiz, type QuizResult } from "./quiz.js";
+import { shuffle } from "./random.js";
 
 export type Answers = Record<string, AnswerValue>;
 
@@ -25,6 +27,8 @@ export interface RunContext {
   language: string;
   /** Clock for today()/age() in expressions; default the real time. */
   now?: Date;
+  /** Quiz score so far, readable as {quiz.score} etc. */
+  quiz?: QuizResult;
 }
 
 /** Questions that have a value (everything except statement, image and panel blocks). */
@@ -115,7 +119,8 @@ export function newContext(survey: Survey, init: Partial<RunContext> = {}): RunC
 /** What expressions can read in this run: answers, variables, hidden fields. */
 export function exprScope(ctx: RunContext): ExprScope {
   return {
-    get: (kind, id) => (kind === "q" ? ctx.answers[id] : kind === "var" ? ctx.variables[id] : kind === "hidden" ? ctx.hidden[id] : undefined),
+    get: (kind, id) =>
+      kind === "q" ? ctx.answers[id] : kind === "var" ? ctx.variables[id] : kind === "hidden" ? ctx.hidden[id] : ctx.quiz?.[id as keyof QuizResult],
     getAuto: (id) => (id in ctx.answers ? ctx.answers[id] : id in ctx.variables ? ctx.variables[id] : ctx.hidden[id]),
     ...(ctx.now ? { now: ctx.now } : {}),
   };
@@ -141,11 +146,11 @@ export function refreshCalculated(survey: Survey, ctx: RunContext): void {
 // Piping
 // ---------------------------------------------------------------------------
 
-const PIPE_RE = /\{\{\s*(q|var|hidden)\.([A-Za-z][A-Za-z0-9_-]*)\s*\}\}/g;
+const PIPE_RE = /\{\{\s*(q|var|hidden|quiz)\.([A-Za-z][A-Za-z0-9_-]*)\s*\}\}/g;
 
 /** Every piping reference in a string, e.g. [{ kind: "q", id: "name" }]. */
-export function pipingRefs(s: string): { kind: "q" | "var" | "hidden"; id: string }[] {
-  return [...s.matchAll(PIPE_RE)].map((m) => ({ kind: m[1] as "q" | "var" | "hidden", id: m[2]! }));
+export function pipingRefs(s: string): { kind: "q" | "var" | "hidden" | "quiz"; id: string }[] {
+  return [...s.matchAll(PIPE_RE)].map((m) => ({ kind: m[1] as "q" | "var" | "hidden" | "quiz", id: m[2]! }));
 }
 
 /** Human-readable form of an answer (option labels instead of ids). */
@@ -170,6 +175,7 @@ export function pipe(survey: Survey, s: string, ctx: RunContext): string {
       return q ? displayAnswer(survey, q, ctx.answers[id], ctx.language) : "";
     }
     if (kind === "var") return String(ctx.variables[id] ?? "");
+    if (kind === "quiz") return String(ctx.quiz?.[id as keyof QuizResult] ?? "");
     return ctx.hidden[id] ?? "";
   });
 }
@@ -536,6 +542,34 @@ function checkShape(q: Question, value: AnswerValue | undefined, otherText: stri
 }
 
 // ---------------------------------------------------------------------------
+// Randomisation (the runner shows this order; the server replays it with the same seed)
+// ---------------------------------------------------------------------------
+
+/** Pages in the order this respondent sees them: neighbouring pages that share a randomGroup are shuffled. */
+export function pageOrder(survey: Survey, seed?: string): Page[] {
+  if (!seed) return survey.pages;
+  const out: Page[] = [];
+  for (let i = 0; i < survey.pages.length; ) {
+    const group = survey.pages[i]!.randomGroup;
+    let j = i + 1;
+    while (group && j < survey.pages.length && survey.pages[j]!.randomGroup === group) j++;
+    out.push(...(group ? shuffle(survey.pages.slice(i, j), `${seed}:${group}`) : [survey.pages[i]!]));
+    i = j;
+  }
+  return out;
+}
+
+/** A page's questions in display order (randomizeQuestions). */
+export function questionOrder(page: Page, seed?: string): Question[] {
+  return page.randomizeQuestions && seed ? shuffle(page.questions, `${seed}:${page.id}`) : page.questions;
+}
+
+/** Options in display order: randomize shuffles all but the fixed ones. */
+export function optionOrder<T extends { fixed?: boolean | undefined }>(q: { id: string; randomize?: boolean | undefined }, options: T[], seed?: string): T[] {
+  return q.randomize && seed ? shuffle(options, `${seed}:${q.id}`, (o) => o.fixed === true) : options;
+}
+
+// ---------------------------------------------------------------------------
 // Navigation
 // ---------------------------------------------------------------------------
 
@@ -587,7 +621,9 @@ export function nextStep(survey: Survey, pageId: string, ctx: RunContext): Step 
         refreshCalculated(survey, ctx);
       } else if (target === null && action.type === "jumpTo") {
         const to = survey.pages.findIndex((p) => p.id === action.page);
-        target = visibleFrom(survey, to, ctx);
+        // Pages of a random group are neighbours in any order: a jump into the group starts at its first page.
+        const group = survey.pages[to]?.randomGroup;
+        target = visibleFrom(survey, group ? survey.pages.findIndex((p) => p.randomGroup === group) : to, ctx);
       } else if (target === null && action.type === "end") {
         target = { kind: "end", endingId: action.ending ?? defaultEnding(survey) };
       }
@@ -603,11 +639,13 @@ export interface PageIssue {
 }
 
 /** Validate the visible questions of one page. */
-export function validatePage(page: Page, ctx: RunContext, otherText: Record<string, string> = {}, survey?: Survey): PageIssue[] {
+/** With timedOut, unanswered questions are let through (the time ran out); given answers are still checked. */
+export function validatePage(page: Page, ctx: RunContext, otherText: Record<string, string> = {}, survey?: Survey, timedOut = false): PageIssue[] {
   const issues: PageIssue[] = [];
   for (const item of pageItems(page)) {
     const q = item.q;
     if (!itemVisible(item, ctx) || !itemEnabled(item, ctx)) continue;
+    if (timedOut && isEmpty(ctx.answers[q.id])) continue;
     const msg = validateAnswer(q, ctx.answers[q.id], otherText[q.id], ctx, survey);
     if (msg) issues.push({ pageId: page.id, questionId: q.id, message: msg });
   }
@@ -628,6 +666,10 @@ export interface RunResult {
   quotas: string[];
   /** Set when a full quota ended the run. */
   quotaFull?: string;
+  /** Quiz score over the questions this respondent saw (when the survey has correct answers). */
+  quiz?: QuizResult;
+  /** Set when a time limit ran out (survey limit: the run completed there). */
+  timedOut?: "page" | "survey";
 }
 
 export interface RunInput {
@@ -639,6 +681,10 @@ export interface RunInput {
   quotaCounts?: Record<string, number>;
   /** Clock for date expressions (tests, replays). */
   now?: Date;
+  /** Randomisation seed the respondent's runner used (page groups). */
+  seed?: string;
+  /** Seconds spent per page id, for time limits. */
+  timings?: Record<string, number>;
 }
 
 /**
@@ -679,12 +725,13 @@ function absorbEntry(q: DynamicPanel, entry: Record<string, AnswerValue>, ctx: R
   return out;
 }
 
-/** Returns the ids whose sent answer was replaced (read-only defaults, computed values). */
-function absorbPage(survey: Survey, page: Page, given: Answers, ctx: RunContext): string[] {
+/** Returns the ids whose sent answer was replaced (read-only defaults, computed values). seen collects the visible questions. */
+function absorbPage(survey: Survey, page: Page, given: Answers, ctx: RunContext, seen: Question[] = []): string[] {
   const replaced: string[] = [];
   for (const item of pageItems(page)) {
     const q = item.q;
     if (!isAnswerable(q) || !itemVisible(item, ctx)) continue;
+    seen.push(q);
     const enabled = itemEnabled(item, ctx);
     const value = acceptedValue(q, given[q.id], enabled, ctx);
     // Dynamic panel entries are cleaned, not replaced, while the panel is enabled.
@@ -704,11 +751,18 @@ function absorbPage(survey: Survey, page: Page, given: Answers, ctx: RunContext)
  * With finished=false it stops quietly at the first page whose required
  * answers are missing (a partial response).
  */
-export function run(survey: Survey, input: RunInput, finished = true): RunResult {
+export function run(declared: Survey, input: RunInput, finished = true): RunResult {
+  // Navigation follows the respondent's page order; it only differs inside random groups.
+  const survey = input.seed ? { ...declared, pages: pageOrder(declared, input.seed) } : declared;
   const ctx = newContext(survey, { ...input, answers: {} });
   const path: string[] = [];
   const replaced = new Set<string>();
   const issues: PageIssue[] = [];
+  const seen: Question[] = [];
+  const passPercent = survey.settings?.quiz?.passPercent;
+  const surveyLimit = survey.settings?.timeLimitSeconds;
+  let spent = 0;
+  let timedOut: RunResult["timedOut"];
   const done = (ending: string | null, ok: boolean, quotaFull?: string): RunResult => ({
     path,
     ending,
@@ -719,6 +773,8 @@ export function run(survey: Survey, input: RunInput, finished = true): RunResult
     unreachable: Object.keys(input.answers).filter((id) => !(id in ctx.answers) || replaced.has(id)),
     quotas: ok && quotaFull === undefined ? matchingQuotas(survey, ctx) : [],
     ...(quotaFull !== undefined ? { quotaFull } : {}),
+    ...(ctx.quiz ? { quiz: ctx.quiz } : {}),
+    ...(timedOut ? { timedOut } : {}),
   });
   let step = firstStep(survey, ctx);
   let guard = 0;
@@ -726,8 +782,13 @@ export function run(survey: Survey, input: RunInput, finished = true): RunResult
     const pageId = step.pageId;
     const page = survey.pages.find((p) => p.id === pageId)!;
     path.push(page.id);
-    for (const id of absorbPage(survey, page, input.answers, ctx)) replaced.add(id);
-    const pageIssues = validatePage(page, ctx, input.otherText, survey);
+    for (const id of absorbPage(survey, page, input.answers, ctx, seen)) replaced.add(id);
+    ctx.quiz = scoreQuiz(seen, ctx.answers, passPercent);
+    spent += input.timings?.[page.id] ?? 0;
+    const pageOut = page.timeLimitSeconds !== undefined && (input.timings?.[page.id] ?? 0) >= page.timeLimitSeconds;
+    const surveyOut = surveyLimit !== undefined && spent >= surveyLimit;
+    if (pageOut || surveyOut) timedOut = surveyOut ? "survey" : "page";
+    const pageIssues = validatePage(page, ctx, input.otherText, survey, pageOut || surveyOut);
     if (pageIssues.length) {
       if (finished) issues.push(...pageIssues);
       return done(null, false);
@@ -736,6 +797,8 @@ export function run(survey: Survey, input: RunInput, finished = true): RunResult
       const full = fullQuota(survey, ctx, input.quotaCounts, page.id);
       if (full) return done(full.ending, true, full.quota);
     }
+    // The survey's time is up: it completes here, as the runner did.
+    if (surveyOut) return done(defaultEnding(survey), true);
     step = nextStep(survey, page.id, ctx);
   }
   if (input.quotaCounts) {

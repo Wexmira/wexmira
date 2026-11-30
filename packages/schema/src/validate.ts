@@ -6,6 +6,7 @@
  */
 import { choiceOptions, isAnswerable, pipingRefs, validateAnswer } from "./engine.js";
 import { ExprError, exprRefs, parseExpr } from "./expression.js";
+import { QUIZ_FIELDS } from "./quiz.js";
 import { Survey, type Condition, type Question } from "./survey.js";
 
 export interface Issue {
@@ -129,6 +130,14 @@ export function validateSurvey(input: unknown): ValidationResult {
     return null;
   };
 
+  // ---- quiz -------------------------------------------------------------
+  const isQuiz = [...places.values()].some((p) => "correctAnswer" in p.q && p.q.correctAnswer !== undefined);
+  const checkQuizRef = (id: string, path: string) => {
+    if (!(QUIZ_FIELDS as readonly string[]).includes(id)) errors.push({ path, message: `Unknown quiz field '${id}'. Use ${QUIZ_FIELDS.join(", ")}.` });
+    else if (!isQuiz) warnings.push({ path, message: `quiz.${id} is used but no question has a correctAnswer, so it stays empty.` });
+    else if (id === "passed" && survey.settings?.quiz?.passPercent === undefined) warnings.push({ path, message: "quiz.passed needs settings.quiz.passPercent." });
+  };
+
   // ---- expressions ------------------------------------------------------
   const calculated = new Map((survey.variables ?? []).flatMap((v, i) => (v.expression !== undefined ? [[v.id, i] as const] : [])));
   const checkExpr = (src: string, path: string, at: At, inVariable?: number) => {
@@ -156,6 +165,7 @@ export function validateSurvey(input: unknown): ValidationResult {
           warnings.push({ path, message: `Calculated values are computed in declaration order; move '${ref.id}' above this variable or it will use the previous value.` });
         }
       } else if (kind === "hidden" && !hidden.has(ref.id)) errors.push({ path, message: `Expression uses unknown hidden field {hidden.${ref.id}}.` });
+      else if (kind === "quiz") checkQuizRef(ref.id, path);
     }
   };
   const end: At = { page: survey.pages.length, upto: Infinity };
@@ -240,6 +250,36 @@ export function validateSurvey(input: unknown): ValidationResult {
     });
   });
 
+  // ---- random page groups ----------------------------------------------
+  const groupSpan = new Map<string, { first: number; last: number }>();
+  survey.pages.forEach((page, pi) => {
+    if (!page.randomGroup) return;
+    const span = groupSpan.get(page.randomGroup);
+    if (span && span.last !== pi - 1) {
+      errors.push({ path: `$.pages[${pi}].randomGroup`, message: `Pages in random group '${page.randomGroup}' must be next to each other (page '${page.id}' is separated from the others).` });
+    }
+    groupSpan.set(page.randomGroup, { first: span?.first ?? pi, last: pi });
+  });
+  survey.pages.forEach((page, pi) =>
+    page.logic?.forEach((rule, ri) =>
+      rule.then.forEach((a, ai) => {
+        if (a.type !== "jumpTo") return;
+        const to = pageIndex.get(a.page);
+        if (to === undefined) return;
+        const at = `$.pages[${pi}].logic[${ri}].then[${ai}]`;
+        const own = page.randomGroup ? groupSpan.get(page.randomGroup)! : undefined;
+        if (own && to <= own.last) {
+          errors.push({ path: at, message: `Page '${page.id}' is in random group '${page.randomGroup}', so its rules can only jump past the group's last page (the order inside the group differs per respondent).` });
+          return;
+        }
+        const group = survey.pages[to]!.randomGroup;
+        if (group && groupSpan.get(group)!.first !== to) {
+          warnings.push({ path: at, message: `'${a.page}' is in random group '${group}'; the jump goes to the start of the group.` });
+        }
+      }),
+    ),
+  );
+
   const ruleIds = new Set<string>();
   survey.pages.forEach((page, pi) =>
     page.logic?.forEach((rule, ri) => {
@@ -275,6 +315,8 @@ export function validateSurvey(input: unknown): ValidationResult {
           errors.push({ path, message: `Piping {{var.${ref.id}}}: unknown variable.` });
         } else if (ref.kind === "hidden" && !hidden.has(ref.id)) {
           errors.push({ path, message: `Piping {{hidden.${ref.id}}}: unknown hidden field.` });
+        } else if (ref.kind === "quiz") {
+          checkQuizRef(ref.id, path);
         }
       }
     }
@@ -395,6 +437,10 @@ function checkQuestion(survey: Survey, q: Question, path: string, errors: Issue[
     case "date":
       if (q.minDate && q.maxDate && q.minDate > q.maxDate) errors.push({ path, message: "minDate is after maxDate." });
       break;
+  }
+  if ("correctAnswer" in q && q.correctAnswer !== undefined) {
+    const msg = validateAnswer({ ...q, required: false } as Question, q.correctAnswer, "x", undefined, survey);
+    if (msg) errors.push({ path: `${path}.correctAnswer`, message: `correctAnswer doesn't fit '${q.id}': ${msg}.` });
   }
   if ("defaultValue" in q && q.defaultValue !== undefined) {
     const msg = validateAnswer(q, q.defaultValue, undefined, undefined, survey);

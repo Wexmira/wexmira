@@ -40,6 +40,7 @@ export interface ExportResponse {
   answers: Record<string, unknown>;
   otherText?: Record<string, string>;
   comments?: Record<string, string>;
+  meta?: { quiz?: { score: number; percent: number; passed?: boolean } };
   hidden?: Record<string, string>;
   variables?: Record<string, unknown>;
 }
@@ -362,6 +363,16 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
       continue;
     }
     emit(q, q.id, t(q.title), (r) => r.answers[q.id]);
+  }
+
+  if (allQuestions(survey).some((q) => "correctAnswer" in q && q.correctAnswer !== undefined)) {
+    cols.push(
+      { name: "quiz_score", label: "Quiz score", type: "number", measure: "scale", get: (r) => r.meta?.quiz?.score ?? null },
+      { name: "quiz_percent", label: "Quiz score (%)", type: "number", measure: "scale", get: (r) => r.meta?.quiz?.percent ?? null },
+    );
+    if (survey.settings?.quiz?.passPercent !== undefined) {
+      cols.push({ name: "quiz_passed", label: "Quiz passed", type: "number", measure: "nominal", valueLabels: yesNo("Passed", "Failed"), get: (r) => (r.meta?.quiz?.passed === undefined ? null : r.meta.quiz.passed ? 1 : 0) });
+    }
   }
 
   for (const v of survey.variables ?? []) {
