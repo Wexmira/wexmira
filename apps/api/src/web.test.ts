@@ -117,6 +117,66 @@ test("CSRF guard: cookie writes must be JSON from the same origin", async () => 
   assert.equal(cross.status, 403);
 });
 
+test("bad encodings and odd headers are 4xx, not 500 (QA bugs 2-4)", async () => {
+  const bad = browser();
+  assert.equal((await bad("GET", "/api/surveys", undefined, { cookie: "wx_session=%E0%A4%A" })).status, 401, "malformed cookie = not signed in");
+  assert.equal((await bad("GET", "/api/auth/state", undefined, { cookie: "wx_session=%E0%A4%A" })).body.user, null);
+  assert.equal((await editor("GET", "/api/surveys/%E0%A4%A")).status, 400);
+  assert.equal((await fetch(`${base}/%E0%A4%A`)).status, 400);
+  assert.equal((await editor("POST", "/api/tools/list_surveys", {}, { origin: "null" })).status, 403);
+  assert.equal((await editor("POST", "/api/tools/list_surveys", {}, { origin: "not a url" })).status, 403);
+});
+
+test("a body over 1 MB is refused with 413 and the connection keeps working (QA bug 5)", async () => {
+  const { request, Agent } = await import("node:http");
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const call = (method: string, path: string, data?: string) =>
+    new Promise<number>((ok, fail) => {
+      const r = request(`${base}${path}`, { method, agent, headers: { authorization: "Bearer k-test", "content-type": "application/json" }, timeout: 5000 }, (res) => {
+        res.resume();
+        res.on("end", () => ok(res.statusCode!));
+      });
+      r.on("timeout", () => r.destroy(new Error(`${method} ${path} hung`)));
+      r.on("error", fail);
+      r.end(data);
+    });
+  try {
+    assert.equal(await call("POST", "/api/tools/create_survey", JSON.stringify({ title: "x".repeat(2_000_000) })), 413);
+    for (let i = 0; i < 4; i++) assert.equal(await call("GET", "/api/surveys"), 200, `request ${i} after the 413`);
+  } finally {
+    agent.destroy();
+  }
+});
+
+test("user fields are type-checked and length-limited (QA bugs 6-7)", async () => {
+  const u = (await admin("POST", "/api/users", { email: "strict@example.com", role: "viewer", password: "password-123" })).body;
+  assert.equal((await admin("PATCH", `/api/users/${u.id}`, { disabled: "false" })).status, 400);
+  assert.equal((await admin("PATCH", `/api/users/${u.id}`, { name: 42 })).status, 400);
+  assert.equal((await admin("PATCH", `/api/users/${u.id}`, { password: ["password-123"] })).status, 400);
+  assert.equal((await admin("POST", "/api/users", { email: "n@example.com", role: "viewer", password: "password-123", name: { x: 1 } })).status, 400);
+  assert.equal((await admin("PATCH", `/api/users/${u.id}`, { name: null })).status, 200);
+  const users = (await admin("GET", "/api/users")).body as { email: string; disabled: boolean }[];
+  assert.equal(users.find((x) => x.email === "strict@example.com")!.disabled, false);
+  assert.equal((await admin("POST", "/api/users", { email: "a".repeat(250) + "@x.com", role: "viewer", password: "password-123" })).status, 400);
+  assert.equal((await admin("POST", "/api/users", { email: "n1@example.com", role: "viewer", password: "password-123", name: "n".repeat(201) })).status, 400);
+  assert.equal((await admin("POST", "/api/users", { email: "n2@example.com", role: "viewer", password: "p".repeat(257) })).status, 400);
+  assert.equal((await admin("POST", "/api/users", { email: "n3@example.com", role: "viewer", password: "p".repeat(256), name: "n".repeat(200) })).status, 201);
+  assert.equal((await browser()("POST", "/api/auth/login", { email: "n3@example.com", password: "p".repeat(100_000) })).status, 401);
+  assert.equal((await editor("POST", "/api/tools/create_survey", { title: "t".repeat(1001) })).status, 400);
+  assert.equal((await editor("PATCH", "/api/me", { name: 5 })).status, 400);
+});
+
+test("sign-in limit counts per account, so one person's typos don't lock out others on the same address (QA bug 9)", async () => {
+  await admin("POST", "/api/users", { email: "typo@example.com", role: "viewer", password: "password-123" });
+  await admin("POST", "/api/users", { email: "other@example.com", role: "viewer", password: "password-123" });
+  const typo = browser();
+  let last = 0;
+  for (let i = 0; i < 11; i++) last = (await typo("POST", "/api/auth/login", { email: "typo@example.com", password: `bad-${i}` })).status;
+  assert.equal(last, 429);
+  assert.equal((await typo("POST", "/api/auth/login", { email: "TYPO@example.com", password: "password-123" })).status, 429, "the locked account stays locked, whatever the case");
+  assert.equal((await browser()("POST", "/api/auth/login", { email: "other@example.com", password: "password-123" })).status, 200, "others on the same address can still sign in");
+});
+
 test("password change, disabled users and sign-out end sessions", async () => {
   assert.equal((await viewer("PATCH", "/api/me", { password: "new-password-1", currentPassword: "wrong" })).status, 403);
   assert.equal((await viewer("PATCH", "/api/me", { password: "new-password-1", currentPassword: "password-123" })).status, 200);

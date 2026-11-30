@@ -45,7 +45,12 @@ function cookies(req: IncomingMessage): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of (req.headers.cookie ?? "").split(";")) {
     const i = part.indexOf("=");
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try {
+      out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      // Malformed %-encoding: ignore the cookie (for wx_session that means "not signed in").
+    }
   }
   return out;
 }
@@ -55,6 +60,15 @@ const str = (v: unknown, name: string): string => {
   return v;
 };
 
+/** An optional field that must have one JSON type when present (no String()/Boolean() coercion). */
+function opt<T>(b: Record<string, unknown>, name: string, type: "string" | "boolean", nullable = false): { [k: string]: T } {
+  const v = b[name];
+  if (v === undefined) return {};
+  if (v === null && nullable) return { [name]: null as T };
+  if (typeof v !== type) throw new HttpError(400, `${name} must be a ${type}${nullable ? " or null" : ""}`);
+  return { [name]: v as T };
+}
+
 export function webRoutes(route: Route, opts: AppOptions) {
   const { store } = opts;
   const baseUrl = opts.baseUrl ?? "http://localhost:8787";
@@ -63,16 +77,22 @@ export function webRoutes(route: Route, opts: AppOptions) {
   const setCookie = (token: string, maxAgeSeconds: number) =>
     `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${secure ? "; Secure" : ""}`;
 
-  // Failed sign-ins per client address: 10 per 15 minutes.
+  // Failed sign-ins in a 15-minute window: 10 per account from one address, 100 per address. Counting per
+  // account keeps one person's typos from locking out everyone behind the same proxy or office NAT.
   const failures = new Map<string, { n: number; until: number }>();
-  const limited = (ip: string) => {
-    const f = failures.get(ip);
-    return !!f && f.until > Date.now() && f.n >= 10;
+  const LIMITS = { account: 10, address: 100 };
+  const over = (key: string, max: number) => {
+    const f = failures.get(key);
+    return !!f && f.until > Date.now() && f.n >= max;
   };
-  const failed = (ip: string) => {
-    const f = failures.get(ip);
-    if (!f || f.until < Date.now()) failures.set(ip, { n: 1, until: Date.now() + 15 * 60_000 });
-    else f.n++;
+  const limited = (ip: string, email: string) => over(`a:${ip}:${email}`, LIMITS.account) || over(`ip:${ip}`, LIMITS.address);
+  const failed = (ip: string, email: string) => {
+    for (const key of [`a:${ip}:${email}`, `ip:${ip}`]) {
+      const f = failures.get(key);
+      if (!f || f.until < Date.now()) failures.set(key, { n: 1, until: Date.now() + 15 * 60_000 });
+      else f.n++;
+    }
+    if (failures.size > 10_000) for (const [k, f] of failures) if (f.until < Date.now()) failures.delete(k);
   };
 
   const startSession = async (res: Parameters<typeof send>[0], user: UserRow) => {
@@ -95,7 +115,7 @@ export function webRoutes(route: Route, opts: AppOptions) {
     checkSameOrigin(req);
     if ((await store.countUsers()) > 0) throw new HttpError(409, "Setup is done; sign in instead");
     const b = await body(req);
-    const user = await store.createUser({ email: str(b.email, "email"), ...(typeof b.name === "string" ? { name: b.name } : {}), role: "admin", password: str(b.password, "password") });
+    const user = await store.createUser({ email: str(b.email, "email"), ...opt<string>(b, "name", "string"), role: "admin", password: str(b.password, "password") });
     await store.audit(`web:${user.email}`, "setup_admin", user.id);
     await startSession(res, user);
     send(res, 200, { user: publicUser(user) });
@@ -104,14 +124,15 @@ export function webRoutes(route: Route, opts: AppOptions) {
   route("POST", "/api/auth/login", async (req, res) => {
     checkSameOrigin(req);
     const ip = req.socket.remoteAddress ?? "?";
-    if (limited(ip)) throw new HttpError(429, "Too many failed sign-ins; try again in 15 minutes");
     const b = await body(req);
-    const user = await store.verifyLogin(str(b.email, "email"), str(b.password, "password"));
+    const email = str(b.email, "email").trim().toLowerCase();
+    if (limited(ip, email)) throw new HttpError(429, "Too many failed sign-ins; try again in 15 minutes");
+    const user = await store.verifyLogin(email, str(b.password, "password"));
     if (!user) {
-      failed(ip);
+      failed(ip, email);
       throw new HttpError(401, "Wrong email or password");
     }
-    failures.delete(ip);
+    failures.delete(`a:${ip}:${email}`);
     await startSession(res, user);
     send(res, 200, { user: publicUser(user) });
   });
@@ -130,10 +151,11 @@ export function webRoutes(route: Route, opts: AppOptions) {
       const me = caller!.user;
       if (!me) throw new HttpError(400, "The API key has no profile");
       const b = await body(req);
-      if (b.password !== undefined) {
-        if (!(await store.verifyLogin(me.email, String(b.currentPassword ?? "")))) throw new HttpError(403, "Current password is wrong");
+      const patch = { ...opt<string | null>(b, "name", "string", true), ...opt<string>(b, "password", "string") };
+      if (patch.password !== undefined) {
+        if (typeof b.currentPassword !== "string" || !(await store.verifyLogin(me.email, b.currentPassword))) throw new HttpError(403, "Current password is wrong");
       }
-      const user = await store.updateUser(me.id, { ...(b.name !== undefined ? { name: b.name === null ? null : String(b.name) } : {}), ...(b.password !== undefined ? { password: String(b.password) } : {}) });
+      const user = await store.updateUser(me.id, patch);
       // A new password ends every session, including this one: start a fresh one.
       if (b.password !== undefined) await startSession(res, user);
       send(res, 200, { user: publicUser(user) });
@@ -150,7 +172,7 @@ export function webRoutes(route: Route, opts: AppOptions) {
       const b = await body(req);
       const role = b.role as UserRole;
       if (!USER_ROLES.includes(role)) throw new HttpError(400, `role must be one of ${USER_ROLES.join(", ")}`);
-      const user = await store.createUser({ email: str(b.email, "email"), ...(typeof b.name === "string" ? { name: b.name } : {}), role, password: str(b.password, "password") });
+      const user = await store.createUser({ email: str(b.email, "email"), ...opt<string>(b, "name", "string"), role, password: str(b.password, "password") });
       await store.audit(caller!.actor, "create_user", user.email, { role });
       send(res, 201, publicUser(user));
     },
@@ -164,11 +186,11 @@ export function webRoutes(route: Route, opts: AppOptions) {
       const b = await body(req);
       if (b.role !== undefined && !USER_ROLES.includes(b.role as UserRole)) throw new HttpError(400, `role must be one of ${USER_ROLES.join(", ")}`);
       const user = await store.updateUser(id!, {
-        ...(b.name !== undefined ? { name: b.name === null ? null : String(b.name) } : {}),
-        ...(b.email !== undefined ? { email: String(b.email) } : {}),
+        ...opt<string | null>(b, "name", "string", true),
+        ...opt<string>(b, "email", "string"),
         ...(b.role !== undefined ? { role: b.role as UserRole } : {}),
-        ...(b.disabled !== undefined ? { disabled: Boolean(b.disabled) } : {}),
-        ...(b.password !== undefined ? { password: String(b.password) } : {}),
+        ...opt<boolean>(b, "disabled", "boolean"),
+        ...opt<string>(b, "password", "string"),
       });
       await store.audit(caller!.actor, "update_user", user.email, { ...b, password: b.password !== undefined ? "(changed)" : undefined });
       send(res, 200, publicUser(user));
@@ -239,7 +261,7 @@ export function webRoutes(route: Route, opts: AppOptions) {
     const type = String(req.headers["content-type"] ?? "");
     if (req.method !== "DELETE" && !type.startsWith("application/json")) throw new HttpError(415, "Send JSON (content-type: application/json)");
     const origin = req.headers.origin;
-    if (origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, "Cross-site request refused");
+    if (origin && URL.parse(origin)?.host !== req.headers.host) throw new HttpError(403, "Cross-site request refused"); // "null" (sandboxed iframe, file://) parses to null
   }
 
   return { sessionUser, checkSameOrigin };
