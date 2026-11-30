@@ -3,7 +3,21 @@
   "version": "0.0.0",
   "description": "Wexmira: a free, open-source survey builder with an MCP server for coding agents. Coming soon.",
   "license": "Apache-2.0",
-  "keywords": ["survey", "survey-builder", "questionnaire", "mcp", "forms"],
-  "files": ["README.md", "LICENSE", "index.js"],
-  "main": "index.js"
+  "keywords": [
+    "survey",
+    "survey-builder",
+    "questionnaire",
+    "mcp",
+    "forms"
+  ],
+  "files": [
+    "README.md",
+    "LICENSE",
+    "index.js"
+  ],
+  "main": "index.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wexmira/wexmira.git"
+  }
 }
