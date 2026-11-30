@@ -36,6 +36,7 @@ pre { background: #f6f7fb; border: 1px solid var(--line); border-radius: 6px; pa
 .stack { display: flex; flex-direction: column; gap: 10px; }
 .error { color: var(--red); background: #fff5f5; border: 1px solid #ffc9c9; padding: 8px 12px; border-radius: 8px; }
 .success { color: #087f5b; background: #e6fcf5; border: 1px solid #96f2d7; padding: 8px 12px; border-radius: 8px; }
+.notice { color: #1864ab; background: #e7f5ff; border: 1px solid #a5d8ff; padding: 8px 12px; border-radius: 8px; margin: 0; }
 .ok { color: var(--green); }
 .warn { color: var(--amber); }
 .bad { color: var(--red); }
@@ -244,9 +245,31 @@ h1 .inline-input { font-size: 22px; font-weight: 700; }
 .samples { margin: 6px 0 0; padding-left: 18px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
 .chart-card { min-height: 160px; }
 
+/* Long words (ids, titles without spaces) wrap instead of widening the page. */
+h1, h2, h3, .title-link, .table td, .q-title, .crumbs, .share, .answers dd, .screen { overflow-wrap: anywhere; }
+
 @media (max-width: 800px) {
   .preview-layout { grid-template-columns: 1fr; }
   .survey-head { flex-direction: column; }
   main { padding: 14px; }
   .topbar { gap: 10px; padding: 10px 12px; }
+}
+
+/* Phones: nothing may be wider than the screen; wide tables scroll inside themselves. */
+@media (max-width: 600px) {
+  .topbar { flex-wrap: wrap; row-gap: 6px; }
+  .topbar .me { margin-left: 0; flex: 1; justify-content: flex-end; min-width: 0; }
+  .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .page-head { flex-wrap: wrap; }
+  .search { width: 100%; margin-left: 0; }
+  .tabs { overflow-x: auto; scrollbar-width: thin; }
+  .tab { white-space: nowrap; flex-shrink: 0; }
+  .hide-sm { display: none; }
+  .table .actions { white-space: normal; text-align: left; }
+  .table.compact, .table.scroll-sm, .matrix { display: block; overflow-x: auto; }
+  .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .hbar-row { grid-template-columns: minmax(60px, 34%) minmax(0, 1fr) 70px; }
+  .login-card { width: calc(100vw - 24px); padding: 22px; }
+  .drawer { padding: 14px; }
+  .row { flex-wrap: wrap; }
 }

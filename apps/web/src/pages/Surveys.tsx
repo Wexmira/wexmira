@@ -86,9 +86,9 @@ export function Surveys() {
           <tr>
             <th>Title</th>
             <th>Status</th>
-            <th>Revision</th>
-            <th>Published</th>
-            <th>Updated</th>
+            <th className="hide-sm">Revision</th>
+            <th className="hide-sm">Published</th>
+            <th className="hide-sm">Updated</th>
             <th />
           </tr>
         </thead>
@@ -104,9 +104,9 @@ export function Surveys() {
               <td>
                 <span className={`pill pill-${r.status}`}>{r.status}</span>
               </td>
-              <td>{r.revision}</td>
-              <td>{r.publishedVersion ? `v${r.publishedVersion}` : <span className="muted">–</span>}</td>
-              <td>{fmtDate(r.updatedAt)}</td>
+              <td className="hide-sm">{r.revision}</td>
+              <td className="hide-sm">{r.publishedVersion ? `v${r.publishedVersion}` : <span className="muted">–</span>}</td>
+              <td className="hide-sm">{fmtDate(r.updatedAt)}</td>
               <td className="actions">
                 {canEdit && (
                   <button className="ghost" onClick={() => act(() => tool("duplicate_survey", { surveyId: r.id }))}>
