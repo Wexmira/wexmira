@@ -3,7 +3,8 @@
  * playwright-core) against the real server (apps/api + the built web app)
  * on a temporary SQLite file. Covers first-run setup, the surveys list,
  * editing, logic and quota views, the engine preview, publishing,
- * responses, results, user management and the viewer role.
+ * responses, results, user management, the viewer role, session expiry,
+ * phone width and self-demotion.
  *
  * Run: npm run test:ui (builds first). Set WEXMIRA_CHROME to pick a browser.
  * With WEXMIRA_SHOTS=<dir> (npm run screenshots) it also saves screenshots.
@@ -314,4 +315,80 @@ test("users page: add people, change roles; viewers can only look", { skip }, as
   await page.getByLabel("Password", { exact: true }).fill("reset-password-1");
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("heading", { name: "Surveys" }).waitFor();
+});
+
+/** A second, API-only session (its own cookie jar), e.g. an admin acting while the page is open. */
+async function apiSession(email, password) {
+  const ctx = await browser.newContext({ baseURL: base });
+  const r = await ctx.request.post("/api/auth/login", { data: { email, password } });
+  assert.equal(r.status(), 200, `sign in ${email}`);
+  return ctx.request;
+}
+const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
+test("a session that ends while the page is open sends the user to sign-in, then back to the same page", { skip }, async () => {
+  // The editor from the last test is signed in on the page.
+  await page.goto(`${base}/surveys`);
+  await page.getByRole("heading", { name: "Surveys" }).waitFor();
+  const admin = await apiSession("dinuka@example.com", "wexmira-admin-1");
+  const editor = (await (await admin.get("/api/users")).json()).find((u) => u.email === "editor@example.com");
+  assert.equal((await admin.patch(`/api/users/${editor.id}`, { data: { disabled: true } })).status(), 200);
+  await page.getByRole("button", { name: "Duplicate" }).first().click();
+  await page.getByRole("heading", { name: "Sign in" }).waitFor({ timeout: 5000 });
+  await page.getByText("Your session has ended. Sign in again to continue.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Sign out" }).count(), 0, "no app shell left behind");
+
+  assert.equal((await admin.patch(`/api/users/${editor.id}`, { data: { disabled: false } })).status(), 200);
+  await page.getByLabel("Email", { exact: true }).fill("editor@example.com");
+  await page.getByLabel("Password", { exact: true }).fill("reset-password-1");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("heading", { name: "Surveys" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/surveys");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("heading", { name: "Sign in" }).waitFor();
+  assert.equal(await page.getByText("Your session has ended").count(), 0, "a normal sign-out shows no notice");
+});
+
+test("phone width (375px): sign-in, admin's surveys and users pages and every survey tab fit the screen", { skip }, async () => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  try {
+    await page.goto(base);
+    await page.getByRole("heading", { name: "Sign in" }).waitFor();
+    assert.equal(await overflow(), 0, "sign-in");
+    await page.getByLabel("Email", { exact: true }).fill("dinuka@example.com");
+    await page.getByLabel("Password", { exact: true }).fill("wexmira-admin-1");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("heading", { name: "Surveys" }).waitFor();
+    await inPage("POST", "/api/tools/create_survey", { title: "W".repeat(400), id: "very-long-title" });
+    await page.reload();
+    await page.getByRole("heading", { name: "Surveys" }).waitFor();
+    assert.equal(await overflow(), 0, "surveys list (with a 400-character title)");
+    await page.goto(`${base}/users`);
+    await page.getByRole("heading", { name: "Users" }).waitFor();
+    assert.equal(await overflow(), 0, "users");
+    for (const tab of ["design", "logic", "preview", "responses", "results"]) {
+      await page.goto(`${base}/surveys/cx-nps-2027q1/${tab}`);
+      await page.waitForTimeout(500);
+      assert.equal(await overflow(), 0, tab);
+    }
+    await inPage("POST", "/api/tools/delete_survey", { surveyId: "very-long-title", confirm: true });
+  } finally {
+    await page.setViewportSize({ width: 1360, height: 860 });
+  }
+});
+
+test("an admin who demotes themselves sees the new role at once (no Users page, no stale top bar)", { skip }, async () => {
+  const admin = await apiSession("dinuka@example.com", "wexmira-admin-1");
+  assert.equal((await admin.post("/api/users", { data: { email: "admin2@example.com", role: "admin", password: "admin2-pass-1" } })).status(), 201);
+  await page.goto(`${base}/users`);
+  await page.getByRole("heading", { name: "Users" }).waitFor();
+  await page.getByLabel("Role of dinuka@example.com").selectOption("editor");
+  await page.getByRole("heading", { name: "Surveys" }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Users" }).count(), 0);
+  assert.match(await page.locator(".who").innerText(), /editor/i);
+  assert.equal(await page.getByRole("alert").count(), 0, "no error banner");
+  // The other admin restores the role.
+  const admin2 = await apiSession("admin2@example.com", "admin2-pass-1");
+  const me = (await (await admin2.get("/api/users")).json()).find((u) => u.email === "dinuka@example.com");
+  assert.equal((await admin2.patch(`/api/users/${me.id}`, { data: { role: "admin" } })).status(), 200);
 });
