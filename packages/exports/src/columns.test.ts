@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Survey } from "@wexmira/schema";
-import { buildColumns, toCsv, type ExportResponse } from "./index.js";
+import { buildColumns, toCsv, toSav, toXlsx, type ExportResponse } from "./index.js";
 
 const resp = (answers: Record<string, unknown>, extra: Partial<ExportResponse> = {}): ExportResponse => ({
   id: "r1",
@@ -27,4 +27,47 @@ test("carried-forward options keep the source codes; comments get a column", () 
   assert.deepEqual(cols[2]!.valueLabels!.map((v) => v.value), [10, 20, 3]);
   const csv = toCsv(s, [resp({ aware: ["b"], fav: "b" }, { comments: { fav: "nice" } })], { meta: false, bom: false });
   assert.equal(csv.split("\r\n")[1], "0,1,20,nice");
+});
+
+test("columns for the M1 question types, and a .sav that opens", async () => {
+  const s: Survey = {
+    schemaVersion: 1,
+    title: "T",
+    pages: [
+      {
+        id: "p1",
+        questions: [
+          { id: "img", type: "image", imageUrl: "https://img.test/a.png", alt: "A" },
+          { id: "contact", type: "multiple_text", title: "Contact", items: [{ id: "name", label: "Name" }, { id: "age", label: "Age", inputType: "number" }] },
+          { id: "tools", type: "tagbox", title: "Tools", options: [{ id: "x", label: "X" }, { id: "y", label: "Y" }] },
+          { id: "pic", type: "image_picker", title: "Pic", options: [{ id: "red", label: "Red", imageUrl: "https://img.test/r.png" }, { id: "blue", label: "Blue", imageUrl: "https://img.test/b.png" }] },
+          { id: "budget", type: "slider", title: "Budget", range: true },
+          { id: "sign", type: "signature", title: "Sign" },
+          { id: "total", type: "expression", title: "Total", expression: "1" },
+          { id: "m", type: "matrix_dropdown", title: "M", rows: [{ id: "r1", label: "R1" }], cellOptions: [{ id: "a", label: "A" }, { id: "b", label: "B" }], columns: [{ id: "pick", label: "Pick", cellType: "dropdown" }, { id: "multi", label: "Multi", cellType: "multiple_choice" }, { id: "ok", label: "OK", cellType: "boolean" }] },
+          { id: "d", type: "matrix_dynamic", title: "D", maxRows: 2, columns: [{ id: "what", label: "What", cellType: "text" }, { id: "n", label: "N", cellType: "number" }] },
+        ],
+      },
+    ],
+  };
+  const cols = buildColumns(s, { meta: false });
+  assert.deepEqual(cols.map((c) => c.name), [
+    "contact_name", "contact_age", "tools_x", "tools_y", "pic", "budget_low", "budget_high", "sign", "total",
+    "m_r1_pick", "m_r1_multi_a", "m_r1_multi_b", "m_r1_ok", "d_1_what", "d_1_n", "d_2_what", "d_2_n",
+  ]);
+  const r = resp({
+    contact: { name: "Ann", age: "41" },
+    tools: ["y"],
+    pic: "blue",
+    budget: [10, 90],
+    sign: "data:image/png;base64,AAAA",
+    total: 7,
+    m: { r1: { pick: "b", multi: ["a"], ok: false } },
+    d: [{ what: "Rice", n: 2 }],
+  });
+  const csv = toCsv(s, [r], { meta: false, bom: false });
+  assert.equal(csv.split("\r\n")[1], "Ann,41,0,1,2,10,90,1,7,2,1,0,0,Rice,2,,");
+  const sav = toSav(s, [r]);
+  assert.equal(sav.buffer.subarray(0, 4).toString(), "$FL2");
+  assert.ok((await toXlsx(s, [r])).length > 1000);
 });

@@ -4,7 +4,7 @@
  * jumps). Messages are written for agents: each has a JSON path and says
  * how to fix it.
  */
-import { choiceOptions, pipingRefs, validateAnswer } from "./engine.js";
+import { choiceOptions, isAnswerable, pipingRefs, validateAnswer } from "./engine.js";
 import { ExprError, exprRefs, parseExpr } from "./expression.js";
 import { Survey, type Condition, type Question } from "./survey.js";
 
@@ -106,7 +106,7 @@ export function validateSurvey(input: unknown): ValidationResult {
       else if (kind === "q") {
         const qp = questionPage.get(ref.id);
         if (qp === undefined) errors.push({ path, message: `Expression uses unknown question {q.${ref.id}}.` });
-        else if (questions.get(ref.id)!.type === "statement") errors.push({ path, message: `'${ref.id}' is a statement and has no answer.` });
+        else if (!isAnswerable(questions.get(ref.id)!)) errors.push({ path, message: `'${ref.id}' is a ${questions.get(ref.id)!.type} block and has no answer.` });
         else if (notYet(ref.id, atPage, upto)) {
           errors.push({ path, message: `Expression uses {q.${ref.id}}, which is not answered yet at this point. Use questions from ${where(upto)}.` });
         }
@@ -136,7 +136,7 @@ export function validateSurvey(input: unknown): ValidationResult {
     if ("question" in cond) {
       const q = questions.get(cond.question);
       if (!q) return errors.push({ path, message: `Unknown question '${cond.question}'.` });
-      if (q.type === "statement") errors.push({ path, message: `'${q.id}' is a statement and has no answer.` });
+      if (!isAnswerable(q)) errors.push({ path, message: `'${q.id}' is a ${q.type} block and has no answer.` });
       if (notYet(cond.question, atPage, upto)) {
         errors.push({ path, message: `'${cond.question}' is not answered yet at this point. Conditions can only use questions from ${where(upto)}.` });
       }
@@ -146,8 +146,10 @@ export function validateSurvey(input: unknown): ValidationResult {
           errors.push({ path, message: `'${cond.value}' is not an option id of '${q.id}' (options: ${options.map((o) => o.id).join(", ")}).` });
         }
       }
-      if (cond.row !== undefined && (q.type !== "matrix" || !q.rows.some((r) => r.id === cond.row))) {
-        errors.push({ path, message: `row '${cond.row}' is not a row of matrix '${q.id}'.` });
+      if (cond.row !== undefined) {
+        const rows = q.type === "matrix" ? q.rows : q.type === "multiple_text" ? q.items : null;
+        if (!rows) errors.push({ path, message: `row only works with matrix and multiple_text questions; for '${q.id}' use an expression such as {q.${q.id}.rowId.columnId}.` });
+        else if (!rows.some((r) => r.id === cond.row)) errors.push({ path, message: `'${cond.row}' is not a row/item of '${q.id}' (${rows.map((r) => r.id).join(", ")}).` });
       }
     } else if ("variable" in cond) {
       if (!variables.has(cond.variable)) errors.push({ path, message: `Unknown variable '${cond.variable}'. Declare it in $.variables.` });
@@ -161,6 +163,7 @@ export function validateSurvey(input: unknown): ValidationResult {
     page.questions.forEach((q, qi) => {
       if (q.showIf) checkCondition(q.showIf, `$.pages[${pi}].questions[${qi}].showIf`, pi, qi - 1);
       const qPath = `$.pages[${pi}].questions[${qi}]`;
+      if (q.type === "expression") checkExpr(q.expression, `${qPath}.expression`, pi, qi - 1);
       if ("validators" in q) q.validators?.forEach((v, vi) => checkExpr(v.expr, `${qPath}.validators[${vi}].expr`, pi, qi));
       if ("requiredIf" in q && q.requiredIf) checkCondition(q.requiredIf, `${qPath}.requiredIf`, pi, qi - 1);
       if ("enableIf" in q && q.enableIf) checkCondition(q.enableIf, `${qPath}.enableIf`, pi, qi - 1);
@@ -293,12 +296,38 @@ function checkQuestion(survey: Survey, q: Question, path: string, errors: Issue[
   }
   switch (q.type) {
     case "multiple_choice":
-      if (q.maxSelect !== undefined && q.maxSelect > options.length + (q.allowOther ? 1 : 0)) {
+    case "tagbox":
+    case "image_picker":
+      if (q.type === "image_picker" && !q.multiple && (q.minSelect !== undefined || q.maxSelect !== undefined)) {
+        warnings.push({ path, message: "minSelect/maxSelect only apply when multiple is true." });
+      }
+      if (q.maxSelect !== undefined && q.maxSelect > options.length + ("allowOther" in q && q.allowOther ? 1 : 0)) {
         errors.push({ path, message: "maxSelect is larger than the number of options." });
       }
       if (q.minSelect !== undefined && q.maxSelect !== undefined && q.minSelect > q.maxSelect) {
         errors.push({ path, message: "minSelect is larger than maxSelect." });
       }
+      break;
+    case "multiple_text":
+      uniq(q.items.map((i) => i.id), "item");
+      break;
+    case "slider": {
+      const [min, max, step] = [q.min ?? 0, q.max ?? 100, q.step ?? 1];
+      if (min >= max) errors.push({ path, message: "slider min must be below max." });
+      else if ((max - min) / step > 10_000) errors.push({ path, message: "slider has more than 10,000 steps; use a bigger step." });
+      break;
+    }
+    case "matrix_dropdown":
+    case "matrix_dynamic":
+      if (q.type === "matrix_dropdown") uniq(q.rows.map((r) => r.id), "row");
+      uniq(q.columns.map((c) => c.id), "column");
+      if (q.type === "matrix_dynamic" && q.minRows !== undefined && q.minRows > (q.maxRows ?? 10)) errors.push({ path, message: "minRows is larger than maxRows." });
+      q.columns.forEach((c, ci) => {
+        if (!["dropdown", "single_choice", "multiple_choice"].includes(c.cellType)) return;
+        const opts = c.options ?? q.cellOptions;
+        if (!opts?.length) errors.push({ path: `${path}.columns[${ci}]`, message: `Column '${c.id}' (${c.cellType}) needs options, or set cellOptions on the question.` });
+        else uniq(opts.map((o) => o.id), `option (column ${c.id})`);
+      });
       break;
     case "rating":
       if ((q.min ?? 1) >= (q.max ?? 5)) errors.push({ path, message: "rating min must be below max." });

@@ -129,15 +129,16 @@ export type LogicRule = z.infer<typeof LogicRule>;
  * multiple_choice: option ids; ranking: option ids in rank order
  * rating / nps / csat / ces: number; open_text: string (number for inputType number)
  * date: "YYYY-MM-DD"; file_upload: file ids; matrix: { rowId: columnId | columnId[] }
+ * tagbox: option ids; image_picker: option id, or ids when multiple
+ * multiple_text: { itemId: text | number }; slider: number, or [low, high] when range
+ * signature: PNG data URL or uploaded file id; expression: computed by the engine
+ * matrix_dropdown: { rowId: { columnId: cell } }; matrix_dynamic: [{ columnId: cell }, ...]
+ * dynamic_panel: [{ questionId: answer }, ...]
  */
-export const AnswerValue = z.union([
-  z.string(),
-  z.number(),
-  z.boolean(),
-  z.array(z.string()),
-  z.record(z.string(), z.union([z.string(), z.array(z.string())])),
-]);
-export type AnswerValue = z.infer<typeof AnswerValue>;
+export type AnswerValue = string | number | boolean | null | AnswerValue[] | { [key: string]: AnswerValue };
+export const AnswerValue: z.ZodType<AnswerValue> = z.lazy(() =>
+  z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(AnswerValue), z.record(z.string(), AnswerValue)]),
+);
 
 export const Option = z
   .object({
@@ -347,6 +348,154 @@ export const StatementBlock = z
   .strict()
   .describe("Text only, no answer (intro, consent notice, section header).");
 
+export const TagboxQuestion = z
+  .object({
+    ...base,
+    type: z.literal("tagbox"),
+    options: z.array(Option).describe("At least 2, counting carried-forward options."),
+    optionsFrom: OptionsFrom.optional(),
+    allowOther: z.boolean().optional(),
+    otherLabel: LocalizedText.optional(),
+    randomize: z.boolean().optional(),
+    minSelect: z.number().int().min(0).optional(),
+    maxSelect: z.number().int().min(1).optional(),
+    placeholder: LocalizedText.optional(),
+  })
+  .strict()
+  .describe("Multi-select dropdown with search (tags). Answer: option ids, coded like multiple_choice.");
+
+export const ImageOption = Option.extend({ imageUrl: z.string().url() }).strict();
+
+export const ImagePickerQuestion = z
+  .object({
+    ...base,
+    type: z.literal("image_picker"),
+    options: z.array(ImageOption).describe("At least 2. label is the alt text and the export label."),
+    optionsFrom: OptionsFrom.optional(),
+    multiple: z.boolean().optional().describe("Allow several pictures. Default false."),
+    minSelect: z.number().int().min(0).optional(),
+    maxSelect: z.number().int().min(1).optional(),
+    showLabels: z.boolean().optional(),
+    randomize: z.boolean().optional(),
+  })
+  .strict()
+  .describe("Choose one (or several) pictures.");
+
+export const ImageBlock = z
+  .object({
+    id: Id,
+    type: z.literal("image"),
+    imageUrl: z.string().url(),
+    alt: LocalizedText.describe("Alternative text for screen readers."),
+    title: LocalizedText.optional(),
+    description: LocalizedText.optional(),
+    width: z.number().int().min(16).max(2000).optional().describe("Display width in px."),
+    showIf: Condition.optional(),
+  })
+  .strict()
+  .describe("A picture, no answer.");
+
+export const TextItem = z
+  .object({
+    id: Id,
+    label: LocalizedText,
+    inputType: z.enum(["text", "email", "number", "phone", "url"]).optional(),
+    placeholder: LocalizedText.optional(),
+    required: z.boolean().optional(),
+  })
+  .strict();
+
+export const MultipleTextQuestion = z
+  .object({
+    ...base,
+    type: z.literal("multiple_text"),
+    items: z.array(TextItem).min(1),
+    columns: z.number().int().min(1).max(4).optional().describe("Layout columns. Default 1."),
+  })
+  .strict()
+  .describe("Several labelled text boxes in one question (e.g. name, email, phone). Answer: { itemId: value }.");
+
+export const SliderQuestion = z
+  .object({
+    ...base,
+    type: z.literal("slider"),
+    min: z.number().optional().describe("Default 0."),
+    max: z.number().optional().describe("Default 100."),
+    step: z.number().positive().optional().describe("Default 1."),
+    range: z.boolean().optional().describe("Two handles: answer is [low, high]."),
+    ...ScaleLabels,
+  })
+  .strict();
+
+export const SignatureQuestion = z
+  .object({
+    ...base,
+    type: z.literal("signature"),
+    width: z.number().int().min(100).max(2000).optional(),
+    height: z.number().int().min(50).max(1000).optional(),
+    penColor: HexColor.optional(),
+  })
+  .strict()
+  .describe("Signature pad. Answer: PNG data URL or uploaded file id. Exported as signed 1/0.");
+
+export const ExpressionBlock = z
+  .object({
+    id: Id,
+    type: z.literal("expression"),
+    title: LocalizedText,
+    description: LocalizedText.optional(),
+    showIf: Condition.optional(),
+    expression: z.string().min(1).describe("Uses answers above it, e.g. \"{q.price} * {q.qty}\"."),
+    format: z.enum(["number", "currency", "percent", "text"]).optional().describe("Default number."),
+    currency: z.string().regex(/^[A-Z]{3}$/).optional().describe("ISO 4217, e.g. LKR, USD."),
+    decimals: z.number().int().min(0).max(10).optional(),
+  })
+  .strict()
+  .describe("Shows a calculated value (total, score). The engine computes and stores it; respondents can't edit it.");
+
+export const CellOption = z.object({ id: Id, label: LocalizedText, value: z.union([z.string(), z.number()]).optional() }).strict();
+
+export const MatrixCellColumn = z
+  .object({
+    id: Id,
+    label: LocalizedText,
+    cellType: z
+      .enum(["dropdown", "single_choice", "multiple_choice", "text", "number", "boolean", "rating"])
+      .describe("dropdown/single_choice: option id; multiple_choice: option ids; text; number; boolean; rating (1..max)."),
+    options: z.array(CellOption).optional().describe("Choice cells. Default: the question's cellOptions."),
+    max: z.number().int().min(2).max(10).optional().describe("rating cells: top of the 1..max scale (default 5); number cells: maximum."),
+    min: z.number().optional().describe("number cells: minimum."),
+    required: z.boolean().optional().describe("Every row must fill this column."),
+  })
+  .strict();
+
+const matrixCells = {
+  columns: z.array(MatrixCellColumn).min(1),
+  cellOptions: z.array(CellOption).optional().describe("Shared options for choice columns without their own."),
+};
+
+export const MatrixDropdownQuestion = z
+  .object({
+    ...base,
+    type: z.literal("matrix_dropdown"),
+    rows: z.array(z.object({ id: Id, label: LocalizedText }).strict()).min(1),
+    ...matrixCells,
+  })
+  .strict()
+  .describe("Matrix where each column has its own input (dropdown, text, number, checkbox...). Answer: { rowId: { columnId: cell } }.");
+
+export const MatrixDynamicQuestion = z
+  .object({
+    ...base,
+    type: z.literal("matrix_dynamic"),
+    ...matrixCells,
+    minRows: z.number().int().min(0).optional(),
+    maxRows: z.number().int().min(1).max(100).optional().describe("Default 10 (also the number of row slots in exports)."),
+    addRowLabel: LocalizedText.optional(),
+  })
+  .strict()
+  .describe("Table where respondents add rows (e.g. one row per household member). Answer: [{ columnId: cell }, ...].");
+
 export const Question = z.discriminatedUnion("type", [
   SingleChoiceQuestion,
   MultipleChoiceQuestion,
@@ -362,6 +511,15 @@ export const Question = z.discriminatedUnion("type", [
   FileUploadQuestion,
   BooleanQuestion,
   StatementBlock,
+  TagboxQuestion,
+  ImagePickerQuestion,
+  ImageBlock,
+  MultipleTextQuestion,
+  SliderQuestion,
+  SignatureQuestion,
+  ExpressionBlock,
+  MatrixDropdownQuestion,
+  MatrixDynamicQuestion,
 ]);
 export type Question = z.infer<typeof Question>;
 export type QuestionType = Question["type"];

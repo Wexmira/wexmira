@@ -10,8 +10,13 @@
  * matrix: one column per row (name_rowId), column value (or 1..n); multiple = 0/1 per row x column
  * rating / nps / csat / ces / number: numeric; boolean: 1/0 labelled Yes/No
  * open_text / date / file_upload: string
+ * tagbox, image_picker (multiple): like multiple_choice; image_picker (single): like single_choice
+ * multiple_text: one column per item (name_itemId); slider: numeric, range = name_low / name_high
+ * signature: 1/0 signed (the image stays in the JSON export); expression: number or string
+ * matrix_dropdown: one column per row x column (name_rowId_colId; multiple_choice cells 0/1 per option)
+ * matrix_dynamic: the same per row slot 1..maxRows (name_1_colId)
  */
-import { allQuestions, choiceOptions, defaultLanguage, isAnswerable, text, type Survey } from "@wexmira/schema";
+import { allQuestions, choiceOptions, defaultLanguage, isAnswerable, text, type Question, type Survey } from "@wexmira/schema";
 
 export type Measure = "nominal" | "ordinal" | "scale";
 
@@ -47,6 +52,58 @@ export interface ExportOptions {
 }
 
 const code = (value: unknown, i: number) => (typeof value === "number" ? value : i + 1);
+const selected01 = [
+  { value: 0, label: "Not selected" },
+  { value: 1, label: "Selected" },
+];
+const yesNo = (yes: string, no: string) => [
+  { value: 1, label: yes },
+  { value: 0, label: no },
+];
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+type CellColumn = Extract<Question, { type: "matrix_dropdown" }>["columns"][number];
+
+/** Columns for one matrix cell (one column, or one 0/1 column per option for multiple_choice cells). */
+function cellColumns(name: string, label: string, col: CellColumn, shared: CellColumn["options"], t: (v: Parameters<typeof text>[0]) => string, get: (r: ExportResponse) => unknown): Column[] {
+  const opts = col.options ?? shared ?? [];
+  switch (col.cellType) {
+    case "dropdown":
+    case "single_choice":
+      return [
+        {
+          name,
+          label,
+          type: "number",
+          measure: "nominal",
+          valueLabels: opts.map((o, i) => ({ value: code(o.value, i), label: t(o.label) })),
+          get: (r) => {
+            const i = opts.findIndex((o) => o.id === get(r));
+            return i < 0 ? null : code(opts[i]!.value, i);
+          },
+        },
+      ];
+    case "multiple_choice":
+      return opts.map((o) => ({
+        name: `${name}_${o.id}`,
+        label: `${label} - ${t(o.label)}`,
+        type: "number" as const,
+        measure: "nominal" as const,
+        valueLabels: selected01,
+        get: (r: ExportResponse) => {
+          const v = get(r);
+          return Array.isArray(v) ? (v.includes(o.id) ? 1 : 0) : null;
+        },
+      }));
+    case "boolean":
+      return [{ name, label, type: "number", measure: "nominal", valueLabels: yesNo("Yes", "No"), get: (r) => (get(r) === true ? 1 : get(r) === false ? 0 : null) }];
+    case "number":
+    case "rating":
+      return [{ name, label, type: "number", measure: col.cellType === "rating" ? "ordinal" : "scale", get: (r) => (typeof get(r) === "number" ? (get(r) as number) : get(r) === undefined || get(r) === "" ? null : Number(get(r))) }];
+    case "text":
+      return [{ name, label, type: "string", measure: "nominal", get: (r) => (get(r) === undefined || get(r) === null ? null : String(get(r))) }];
+  }
+}
 
 export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[] {
   const lang = opts.language ?? defaultLanguage(survey);
@@ -94,25 +151,41 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
         if (other) cols.push({ name: `${q.id}_other`, label: `${title} - Other (text)`, type: "string", measure: "nominal", get: (r) => r.otherText?.[q.id] ?? null });
         break;
       }
-      case "multiple_choice": {
-        const opts01 = [...options.map((o) => ({ id: o.id, label: t(o.label) })), ...(q.allowOther ? [{ id: "other", label: t(q.otherLabel ?? "Other") }] : [])];
+      case "image_picker":
+        if (!q.multiple) {
+          cols.push({
+            name: q.id,
+            label: title,
+            type: "number",
+            measure: "nominal",
+            valueLabels: options.map((o, i) => ({ value: code(o.value, i), label: t(o.label) })),
+            get: (r) => {
+              const i = options.findIndex((o) => o.id === a(r));
+              return i < 0 ? null : code(options[i]!.value, i);
+            },
+          });
+          break;
+        }
+      // falls through: multiple pictures are coded like multiple_choice
+      case "multiple_choice":
+      case "tagbox": {
+        const allowOther = "allowOther" in q && q.allowOther === true;
+        const otherLabel = "otherLabel" in q ? q.otherLabel : undefined;
+        const opts01 = [...options.map((o) => ({ id: o.id, label: t(o.label) })), ...(allowOther ? [{ id: "other", label: t(otherLabel ?? "Other") }] : [])];
         for (const o of opts01) {
           cols.push({
             name: `${q.id}_${o.id}`,
             label: `${title} - ${o.label}`,
             type: "number",
             measure: "nominal",
-            valueLabels: [
-              { value: 0, label: "Not selected" },
-              { value: 1, label: "Selected" },
-            ],
+            valueLabels: selected01,
             get: (r) => {
               const v = a(r);
               return Array.isArray(v) ? (v.includes(o.id) ? 1 : 0) : null;
             },
           });
         }
-        if (q.allowOther) cols.push({ name: `${q.id}_other_text`, label: `${title} - Other (text)`, type: "string", measure: "nominal", get: (r) => r.otherText?.[q.id] ?? null });
+        if (allowOther) cols.push({ name: `${q.id}_other_text`, label: `${title} - Other (text)`, type: "string", measure: "nominal", get: (r) => r.otherText?.[q.id] ?? null });
         break;
       }
       case "ranking":
@@ -191,10 +264,7 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
           label: title,
           type: "number",
           measure: "nominal",
-          valueLabels: [
-            { value: 1, label: t(q.trueLabel ?? "Yes") },
-            { value: 0, label: t(q.falseLabel ?? "No") },
-          ],
+          valueLabels: yesNo(t(q.trueLabel ?? "Yes"), t(q.falseLabel ?? "No")),
           get: (r) => (a(r) === true ? 1 : a(r) === false ? 0 : null),
         });
         break;
@@ -203,6 +273,65 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
           cols.push({ name: q.id, label: title, type: "number", measure: "scale", get: (r) => (a(r) === undefined || a(r) === "" ? null : Number(a(r))) });
         } else {
           cols.push({ name: q.id, label: title, type: "string", measure: "nominal", get: (r) => (a(r) === undefined ? null : String(a(r))) });
+        }
+        break;
+      case "multiple_text":
+        for (const item of q.items) {
+          const num = item.inputType === "number";
+          cols.push({
+            name: `${q.id}_${item.id}`,
+            label: `${title} - ${t(item.label)}`,
+            type: num ? "number" : "string",
+            measure: num ? "scale" : "nominal",
+            get: (r) => {
+              const v = a(r);
+              const x = isRecord(v) ? v[item.id] : undefined;
+              return x === undefined || x === null || x === "" ? null : num ? Number(x) : String(x);
+            },
+          });
+        }
+        break;
+      case "slider":
+        if (q.range) {
+          (["low", "high"] as const).forEach((end, i) =>
+            cols.push({ name: `${q.id}_${end}`, label: `${title} - ${end}`, type: "number", measure: "scale", get: (r) => (Array.isArray(a(r)) ? ((a(r) as number[])[i] ?? null) : null) }),
+          );
+        } else {
+          cols.push({ name: q.id, label: title, type: "number", measure: "scale", get: (r) => (typeof a(r) === "number" ? (a(r) as number) : null) });
+        }
+        break;
+      case "signature":
+        cols.push({ name: q.id, label: `${title} (signed)`, type: "number", measure: "nominal", valueLabels: yesNo("Signed", "Not signed"), get: (r) => (typeof a(r) === "string" && a(r) !== "" ? 1 : 0) });
+        break;
+      case "expression": {
+        const num = q.format !== "text";
+        cols.push({ name: q.id, label: title, type: num ? "number" : "string", measure: num ? "scale" : "nominal", get: (r) => (a(r) === undefined || a(r) === null ? null : num ? Number(a(r)) : String(a(r))) });
+        break;
+      }
+      case "matrix_dropdown":
+        for (const row of q.rows) {
+          for (const col of q.columns) {
+            cols.push(
+              ...cellColumns(`${q.id}_${row.id}_${col.id}`, `${title} - ${t(row.label)} - ${t(col.label)}`, col, q.cellOptions, t, (r) => {
+                const v = a(r);
+                const cells = isRecord(v) ? v[row.id] : undefined;
+                return isRecord(cells) ? cells[col.id] : undefined;
+              }),
+            );
+          }
+        }
+        break;
+      case "matrix_dynamic":
+        for (let n = 1; n <= (q.maxRows ?? 10); n++) {
+          for (const col of q.columns) {
+            cols.push(
+              ...cellColumns(`${q.id}_${n}_${col.id}`, `${title} - row ${n} - ${t(col.label)}`, col, q.cellOptions, t, (r) => {
+                const v = a(r);
+                const cells = Array.isArray(v) ? v[n - 1] : undefined;
+                return isRecord(cells) ? cells[col.id] : undefined;
+              }),
+            );
+          }
         }
         break;
       case "date":

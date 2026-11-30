@@ -173,8 +173,8 @@ export function renameId(s: Survey, from: string, to: string): Survey {
   if (usedIds(s).includes(to)) throw new OpError(`Id '${to}' is already used.`);
   const pipe = new RegExp(`\\{\\{\\s*(q|var|hidden)\\.${from.replace(/[-]/g, "\\-")}\\s*\\}\\}`, "g");
   const refKeys = new Set(["id", "question", "variable", "hidden", "page", "ending", "row", "checkAfterPage"]);
-  // Option, row and column ids live in their own namespace: never rename those.
-  const itemLists = new Set(["options", "rows", "columns"]);
+  // Option, row, column, item and cell-option ids live in their own namespace: never rename those.
+  const itemLists = new Set(["options", "rows", "columns", "items", "cellOptions"]);
   const walk = (v: unknown, key?: string, inItems = false): unknown => {
     if (typeof v === "string") {
       if (key !== undefined && refKeys.has(key) && v === from && !(inItems && key === "id")) return to;
