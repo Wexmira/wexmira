@@ -164,3 +164,40 @@ test("quotas, publish, invitations, unsubscribe and exports", async () => {
   const sav = readFileSync(join(dir, "out.sav"));
   assert.equal(sav.subarray(0, 4).toString(), "$FL2");
 });
+
+test("M1 tools: SurveyJS import, panels, expressions, quiz, randomisation, translations", async () => {
+  const imported = await call<{ id: string; ok: boolean; importWarnings: string[] }>("import_surveyjs_json", {
+    id: "sjs",
+    json: JSON.stringify({
+      title: "Imported",
+      pages: [
+        { name: "p1", elements: [{ type: "radiogroup", name: "color", title: "Colour?", isRequired: true, choices: ["red", "green", "none"], correctAnswer: "green" }] },
+        { name: "p2", visibleIf: "{color} = 'red'", elements: [{ type: "comment", name: "why_red", title: "Why red?" }] },
+      ],
+    }),
+  });
+  assert.equal(imported.id, "sjs");
+  assert.equal(imported.ok, true);
+
+  await call("add_page", { surveyId: "sjs", page: { id: "p3", questions: [{ id: "box", type: "panel", title: "Box", questions: [{ id: "qty", type: "open_text", inputType: "number", title: "Qty" }] }] } });
+  await call("add_question", { surveyId: "sjs", pageId: "box", question: { id: "price", type: "open_text", inputType: "number", title: "Price" } });
+  await call("add_question", { surveyId: "sjs", pageId: "p3", question: { id: "total", type: "expression", title: "Total", expression: "{q.qty} * {q.price}" } });
+  await call("set_randomization", { surveyId: "sjs", targetId: "color", randomize: true, fixedOptions: ["none"] });
+  await call("duplicate_page", { surveyId: "sjs", pageId: "p3", newId: "p4" });
+  const fmt = await call<{ functions: Record<string, string> }>("get_survey_format", { part: "expressions" });
+  assert.ok(fmt.functions.iif);
+
+  const sim = await call<{ path: string[]; answers: Record<string, unknown>; quiz: { score: number } }>("simulate_response", { surveyId: "sjs", answers: { color: "green", qty: 3, price: 4 } });
+  assert.deepEqual(sim.path, ["p1", "p3", "p4"]);
+  assert.equal(sim.answers.total, 12);
+  assert.equal(sim.quiz.score, 1);
+
+  const tr = await call<{ missing: number; texts: { key: string }[] }>("get_translations", { surveyId: "sjs", language: "ta", missingOnly: true });
+  assert.ok(tr.texts.some((t) => t.key === "color.options.green"));
+  const set = await call<{ ok: boolean }>("set_translation", { surveyId: "sjs", language: "ta", texts: { "color.title": "நிறம்?" } });
+  assert.equal(set.ok, true);
+  const full = await call<{ survey: { languages: string[]; pages: { questions: { id: string; options?: { id: string; fixed?: boolean }[] }[] }[] } }>("get_survey", { surveyId: "sjs" });
+  assert.deepEqual(full.survey.languages, ["en", "ta"]);
+  assert.equal(full.survey.pages[0]!.questions[0]!.options!.find((o) => o.id === "none")!.fixed, true);
+  await assert.rejects(call("set_translation", { surveyId: "sjs", language: "ta", texts: { "nope.title": "x" } }), /Unknown text keys/);
+});

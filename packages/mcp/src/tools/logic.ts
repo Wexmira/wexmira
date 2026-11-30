@@ -102,7 +102,7 @@ export function logicTools(ctx: Ctx) {
       name: "simulate_response",
       title: "Simulate a respondent",
       description:
-        "Run a set of answers through the draft without storing anything: the pages seen, the ending reached, variables, quotas matched, validation issues and answers that would be dropped. Pass quotaCounts to test full quotas. Use it to check every branch after editing logic.",
+        "Run a set of answers through the draft without storing anything: the pages seen, the ending reached, the answers kept (computed fields filled in), variables, quotas matched, quiz score, validation issues and answers that would be dropped. Pass quotaCounts to test full quotas, seed for random page order, timings for time limits. Use it to check every branch after editing logic.",
       input: z.object({
         surveyId,
         answers: z.record(z.string(), z.unknown()),
@@ -110,9 +110,11 @@ export function logicTools(ctx: Ctx) {
         otherText: z.record(z.string(), z.string()).optional(),
         quotaCounts: z.record(z.string(), z.number().int()).optional().describe("Pretend these completed counts; default: live counts."),
         language: z.string().optional(),
+        seed: z.string().optional().describe("Randomisation seed: replays one respondent's order of random page groups."),
+        timings: z.record(z.string(), z.number().min(0)).optional().describe("Seconds per page id, to test time limits."),
       }),
       readOnly: true,
-      handler: ({ surveyId, answers, hidden, otherText, quotaCounts, language }) => {
+      handler: ({ surveyId, answers, hidden, otherText, quotaCounts, language, seed, timings }) => {
         const { survey } = ctx.store.getDraft(surveyId);
         if (!survey.pages.length) throw new ToolError("Survey has no pages.");
         return run(survey, {
@@ -120,6 +122,8 @@ export function logicTools(ctx: Ctx) {
           ...(hidden ? { hidden } : {}),
           ...(otherText ? { otherText } : {}),
           ...(language ? { language } : {}),
+          ...(seed ? { seed } : {}),
+          ...(timings ? { timings } : {}),
           quotaCounts: quotaCounts ?? ctx.store.quotaCounts(surveyId),
         });
       },

@@ -14,6 +14,7 @@ import { mailTools } from "./tools/mail.js";
 
 export const INSTRUCTIONS = `Wexmira: design, run and analyse surveys.
 Workflow: create_survey -> add pages/questions -> set_welcome_page, set_ending (complete, screenout, quota_full) -> add_logic_rule / set_display_condition for skip logic and branching -> set_quota -> simulate_response for every path -> publish_survey -> import_contacts, add_mail_account, create_campaign, preview_campaign_email, send_campaign (confirm with the user first) -> response_summary, export_responses (csv, xlsx, sav).
+Existing SurveyJS surveys: import_surveyjs_json. Panels group questions (add_question with a panel id); dynamic_panel repeats a template per entry. Calculated values, custom conditions and validators use expressions (get_survey_format part 'expressions'). Quizzes: correctAnswer on questions. Translations: get_translations / set_translation.
 Every edit returns the new revision, an outline and open problems; publishing is blocked until errors are fixed. Read get_survey_format before writing survey JSON by hand.`;
 
 export function allTools(ctx: Ctx): ToolDef[] {
