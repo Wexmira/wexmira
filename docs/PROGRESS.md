@@ -29,6 +29,31 @@ M0 (the scaffold: format, engine, ops, SQLite store, email queue, exports, MCP s
 
 **Known limits (by design for now):** panels don't nest; `allowOther` / `allowComment` aren't allowed inside dynamic panel templates; matrix columns have no conditions; time limits trust the timings the runner sends; choices from a REST URL and input masks are M2.
 
+## 30 Nov 2026: more database engines, screenshots
+
+Dinuka asked for PostgreSQL, MySQL and other engines besides SQLite, tested in temporary containers that are deleted afterwards, and for screenshots.
+
+**Built (commits on `main`):**
+
+| Area | What |
+|---|---|
+| Storage layer | `packages/db` rewritten on Kysely: SQLite (`node:sqlite`, default), PostgreSQL, CockroachDB, MySQL, MariaDB, SQL Server. `WEXMIRA_DB_URL` (or `WEXMIRA_CONFIG` JSON, or the old `WEXMIRA_DB` SQLite path) picks the engine; drivers load on demand. The Store API is now async (`await Store.open(url)`); MCP tools, API, mail worker and tests were updated. |
+| Migrations | Written once with the schema builder for every engine; SQLite keeps its shipped SQL byte for byte (checked with a diff), so old SQLite files open unchanged. |
+| Portability | Per-dialect upserts for quota counts, case-insensitive email matching (lower() indexes on PostgreSQL), OFFSET/FETCH paging on SQL Server, utf8mb4 tables on MySQL/MariaDB, queue claims by conditional UPDATE (safe with several workers), strictly increasing timestamps so ordering is the same on every engine. Revision-checked draft saves are now atomic. |
+| Tests | One conformance suite (`packages/db/src/testing.ts`, 7 tests covering every Store method) runs on SQLite in `npm test` and on each server engine in `npm run test:engines`; the end-to-end MCP test can target a server (`WEXMIRA_TEST_MCP_DB_URL`). `config.test.ts` covers URL parsing. |
+| Tools | `docker/test-dbs.compose.yml`, `npm run test:engines` (`--keep`, `--only`), `npm run db:check`. |
+| Docs | [DATABASES.md](DATABASES.md) (supported and unsupported engines, settings, migrations), README databases and screenshots sections, 7 screenshots in `docs/screenshots`. |
+
+**Checked:**
+- `npm test`: 59 tests, 58 pass, 1 skipped (the server-engine suite when `WEXMIRA_TEST_DB_URLS` is unset).
+- `npm run test:engines` (run twice): storage suite 35/35 (7 per engine) and end-to-end MCP test 5/5 on each of PostgreSQL 16.16, MySQL 8.4.13, MariaDB 11.4.14, SQL Server 2022 CU28 and CockroachDB 24.3.6.
+- `db:check` connected to all six engines; a wrong password gives a clear error.
+- Afterwards the test containers, their volumes and network, and the four images pulled for the test (MySQL, MariaDB, SQL Server, CockroachDB, 4.4 GB) were removed; `postgres:16` was already on the PC and was kept. Docker's image list and `docker system df` match the state before the test.
+
+**Known limits:** Oracle, D1/libSQL and non-SQL stores are not supported; MySQL/MariaDB cannot roll back a half-applied migration (DDL auto-commits); older server versions are untested.
+
+**QA chunk 10 (databases):** run `npm run test:engines`; point the MCP server at PostgreSQL and MySQL (`WEXMIRA_DB_URL`) and repeat chunk 9 there; check Sinhala/Tamil text, email case rules and exports from each engine; try two API processes sending from one queue.
+
 ## Next: M2 (respondent runner)
 
 React runner (mobile, accessible, themes, en/si/ta UI strings) that uses the same engine in the browser, partial save and resume, embed code, Hono server, Streamable HTTP MCP at `/mcp` with API keys, file uploads, choices from REST URLs, input masks.
@@ -46,3 +71,4 @@ Each chunk can be tested on its own through the MCP server (`npm run mcp`, tools
 7. **Exports**: CSV / XLSX / SAV for every type (open in Excel and PSPP or pyreadstat), codes and labels match, Sinhala/Tamil text.
 8. **MCP ergonomics**: every tool's error messages, `expectedRevision` conflicts, translations, `get_survey_format`, outlines.
 9. **M0 regression**: publish, quotas, email queue with a fake transport, one-click unsubscribe, API responses.
+10. **Databases**: see the 30 Nov entry above (`npm run test:engines`, MCP server on PostgreSQL and MySQL, text encoding, email case rules, two queue workers).

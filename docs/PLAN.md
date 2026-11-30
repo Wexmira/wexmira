@@ -18,7 +18,7 @@ A free, open-source **survey builder**: you design a survey, send it, collect th
 5. **Answer collection**: hosted survey links, invite links with hidden fields, partial save and resume, server-side checking of every response against the logic.
 6. **Exports**: CSV (UTF-8), Excel `.xlsx` (with variables and value-label sheets), SPSS `.sav` (own writer: variable labels, value labels, measure levels, long names, UTF-8). All three from one shared codebook, so the codes always match.
 7. **SurveyJS feature parity** (free Form Library + paid Creator, Dashboard and PDF Generator) as **our own implementation** (section 4 and docs/CLEAN-ROOM.md).
-8. **Light self-hosting**: one Node process + one SQLite file, or Docker. Postgres for bigger installs.
+8. **Light self-hosting**: one Node process + one SQLite file, or Docker. PostgreSQL, MySQL/MariaDB, SQL Server or CockroachDB for bigger installs.
 
 ### Out of scope (Dinuka, 29 Nov: "only a survey builder, not an entire platform")
 Panels and panel management, CRM, incentives and payouts, ticketing, in-app/website intercept SDKs, workflow automation, multi-tenant SaaS billing, AI text analytics as a product. (Webhooks let people connect these themselves.)
@@ -31,7 +31,7 @@ Panels and panel management, CRM, incentives and payouts, ticketing, in-app/webs
 |---|---|---|
 | Language | **TypeScript** everywhere, Node 22+ (24 LTS in 2027), npm workspaces | One language for engine, server, UI and MCP; the engine runs unchanged in the browser |
 | Survey format | **Zod 4** types → generated **JSON Schema** (`packages/schema/survey.schema.json`) | One source of truth; agents get exact schemas in MCP tool inputs |
-| Storage | **SQLite via `node:sqlite`** (no native build) by default; **Postgres** adapter in M7 | Self-host is one file; Postgres for teams |
+| Storage | **SQLite via `node:sqlite`** (no native build) by default; **PostgreSQL, MySQL, MariaDB, SQL Server, CockroachDB** through Kysely (done 30 Nov 2026, [DATABASES.md](DATABASES.md)) | Self-host is one file; a database server for teams |
 | API | `node:http` now → **Hono** in M2 (auth, uploads, Streamable HTTP MCP) | Small, fast, runs on Node/Bun/edge |
 | MCP | `@modelcontextprotocol/sdk` (low-level `Server`), **stdio** now, **Streamable HTTP** at `/mcp` with API keys in M2, OAuth 2.1 in M7 | Works in every MCP client |
 | Web (runner, Creator, Dashboard) | **React 19 + Vite**, dnd-kit (drag and drop), CodeMirror 6 (JSON editor), CSS variables for themes | Common, well-supported, MIT |
@@ -192,7 +192,7 @@ Pace assumption: Dinuka part-time (1–2 h a day) with Claude Code doing most of
 | **M4** | 22 Feb – 14 Mar | Distribution complete: campaign UI, scheduling, automatic reminders, bounce/complaint handling (IMAP + provider webhooks), Gmail OAuth, domain check. Exports complete: long strings and compression in SAV, missing values, SPSS syntax file | A 1,000-contact Gmail/SES campaign runs end to end with reminders |
 | **M5** | 15 Mar – 18 Apr | Dashboard: charts per question, cross-filters, NPS/CSAT/CES with CIs, cross-tabs with significance, text table, saved views; MCP analysis tools | A CX wave report can be produced from MCP alone |
 | **M6** | 19 Apr – 9 May | PDF generator: blank, filled, fillable | Paper version of the example survey prints correctly in English and Sinhala |
-| **M7** | 10 May – 6 Jun | v1.0: users and roles (light), Postgres, Docker image, backups, OAuth for MCP, security review, WCAG audit, docs site; publish to npm and the MCP Registry | Public release |
+| **M7** | 10 May – 6 Jun | v1.0: users and roles (light), Docker image, backups, OAuth for MCP, security review, WCAG audit, docs site; publish to npm and the MCP Registry | Public release |
 
 ---
 

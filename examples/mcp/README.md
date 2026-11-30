@@ -8,6 +8,7 @@ Environment variables:
 | Variable | Meaning |
 |---|---|
 | `WEXMIRA_DB` | SQLite file shared with the API server (default `./wexmira.db`) |
+| `WEXMIRA_DB_URL` | Use a database server instead: `postgres://`, `mysql://`, `mariadb://`, `mssql://` or `cockroachdb://` URL ([docs/DATABASES.md](../../docs/DATABASES.md)) |
 | `WEXMIRA_SECRET` | 16+ character key that encrypts mail passwords. Keep it secret and keep it the same |
 | `WEXMIRA_BASE_URL` | Public URL of the API server, used in survey and unsubscribe links |
 | `WEXMIRA_EXPORT_DIR` | Where `export_responses` writes files |
