@@ -1,6 +1,6 @@
 # Wexmira: plan (v1, 30 Nov 2026)
 
-**For:** Dinuka · **By:** Coder · **Status:** scaffold done (M0), next is M1
+**For:** Dinuka · **By:** Coder · **Status:** M0 scaffold and M1 format/engine done (30 Nov 2026, see docs/PROGRESS.md), next is M2
 **Name:** Wexmira (chosen by Dinuka, 30 Nov 2026; npm/GitHub names to be claimed by Dinuka (placeholders/npm-wexmira, see placeholders/CLAIM-NAMES.md); wexmira.com to be registered by Dinuka)
 **Earlier research:** Scout, "Open-source survey platform: build, layer, or skip?" (29 Nov 2026, agent-os documents). Scout advised building only an agent layer on top of Formbricks. Dinuka decided to build our own survey builder anyway, narrowed to a *builder* (not a platform). This plan follows that decision and keeps the scope tight so it stays maintainable.
 
@@ -53,7 +53,7 @@ Panels and panel management, CRM, incentives and payouts, ticketing, in-app/webs
                                ▼
  ┌──────────────┐     ┌──────────────────────┐      ┌───────────────────────┐
  │ apps/web     │     │ packages/mcp         │      │ apps/api              │
- │ Creator      │     │ 52 tools, one per    │      │ public: survey JSON,  │
+ │ Creator      │     │ 58 tools, one per    │      │ public: survey JSON,  │
  │ Runner       │◄───►│ edit operation       │      │ responses, /u/ unsub  │
  │ Dashboard    │ HTTP└──────────┬───────────┘      │ admin: exports, CRUD  │
  └──────┬───────┘                │                  │ + mail worker         │
@@ -87,7 +87,7 @@ Panels and panel management, CRM, incentives and payouts, ticketing, in-app/webs
 
 ## 4. SurveyJS parity map (our own implementation)
 
-Legend: ✅ done in scaffold · M1–M7 = milestone
+Legend: ✅ done (M0 scaffold or M1) · M2–M7 = milestone
 
 ### Form Library (their free, MIT part)
 | Feature | Ours |
@@ -96,20 +96,21 @@ Legend: ✅ done in scaffold · M1–M7 = milestone
 | Start page | ✅ `welcome` |
 | Complete page, conditional complete pages, redirect on complete | ✅ `endings` (complete/screenout/quota_full, redirectUrl) |
 | Text (input types), comment, radiogroup, checkbox, dropdown, rating, ranking, boolean, file, matrix (single), statement/html | ✅ open_text, single/multiple_choice, dropdown, rating, NPS, CSAT, CES, ranking, boolean, file_upload, matrix, statement |
-| Tag box (multi-select dropdown), image picker, image, multiple text, slider/range, signature pad, expression (calculated) | M1 |
-| Matrix dropdown (multi-column), dynamic matrix (add rows), panel, dynamic panel (repeating sections) | M1 |
-| "Other", "None" (exclusive), select all, comment area | ✅ other + exclusive · M1 select all, comment area |
+| Tag box (multi-select dropdown), image picker, image, multiple text, slider/range, signature pad, expression (calculated) | ✅ M1 `tagbox`, `image_picker`, `image`, `multiple_text`, `slider` (range), `signature`, `expression` |
+| Matrix dropdown (multi-column), dynamic matrix (add rows), panel, dynamic panel (repeating sections) | ✅ M1 `matrix_dropdown`, `matrix_dynamic`, `panel`, `dynamic_panel` (panels don't nest) |
+| "Other", "None" (exclusive), select all, comment area | ✅ other + exclusive · M1 `selectAll`, `allowComment` |
 | visibleIf | ✅ `showIf` |
-| enableIf, requiredIf, choicesVisibleIf, choicesEnableIf | M1 |
-| Expressions and functions (arithmetic, `age()`, `sum`, `iif`, date maths), calculated values | M1 (own expression parser; conditions stay JSON for agents) |
-| Triggers (complete, setvalue, copyvalue, skip, runexpression) | ✅ logic actions jumpTo/end/setVariable · M1 copyValue, runExpression |
+| enableIf, requiredIf, choicesVisibleIf, choicesEnableIf | ✅ M1 `enableIf`, `requiredIf`, option `showIf` / `enableIf`, `defaultValue` |
+| Expressions and functions (arithmetic, `age()`, `sum`, `iif`, date maths), calculated values | ✅ M1 own parser (expression.ts, 32 functions), `{expr}` conditions, calculated `variables[].expression` (simple conditions stay JSON) |
+| Triggers (complete, setvalue, copyvalue, skip, runexpression) | ✅ logic actions jumpTo / end / setVariable (value, add, expr) / M1 `setAnswer` (copy or set a later answer) |
 | Piping `{question}` | ✅ `{{q.id}}`, `{{var.id}}`, `{{hidden.id}}` |
-| Carry-forward choices (choicesFromQuestion) | M1 |
+| Carry-forward choices (choicesFromQuestion) | ✅ M1 `optionsFrom` (selected / unselected / all) |
 | Choices from a REST URL | M2 |
-| Validators: required, numeric range, text length, regex, email, answer count, expression | ✅ except expression validator (M1) |
+| Validators: required, numeric range, text length, regex, email, answer count, expression | ✅ (M1 expression `validators`) |
 | Input masks (phone, date, currency, pattern) | M2 |
-| Randomise choices / rows / questions / pages, keep last option fixed | ✅ format for choices + rows (applied by the runner, M2) · M1 questions, pages, anchors |
-| Quiz mode (correct answers, score), timers (per page/survey) | M1 |
+| Randomise choices / rows / questions / pages, keep last option fixed | ✅ M1 seeded shuffles: options (`fixed` anchors), rows, `randomizeQuestions`, page `randomGroup`; server replays the respondent's seed |
+| Quiz mode (correct answers, score), timers (per page/survey) | ✅ M1 `correctAnswer` + `points`, `{quiz.score}`, pass mark; `timeLimitSeconds` per page and survey |
+| Import SurveyJS JSON | ✅ M1 `import_surveyjs_json` (reads their public format; warnings for anything unmapped) |
 | Preview answers before completing, read-only/display mode | M2 |
 | Multi-language surveys, translated UI strings | ✅ format · M2 runner UI strings (en, si, ta first) |
 | Themes | ✅ format (preset, colours, font, radius, logo) · M2 runner |
@@ -130,7 +131,7 @@ Legend: ✅ done in scaffold · M1–M7 = milestone
 | Preview / test survey | M3 (+ `simulate_response` paths view) |
 | Undo/redo | M3 (ops are pure, so undo = keep previous docs) |
 | Embed code | M2 |
-| Everything above through MCP | ✅ 52 tools today, grows with each milestone |
+| Everything above through MCP | ✅ 58 tools today, grows with each milestone |
 
 ### Dashboard (their paid analytics)
 | Feature | Ours |
@@ -156,14 +157,14 @@ Legend: ✅ done in scaffold · M1–M7 = milestone
 
 ## 5. MCP tools
 
-The current list (52 tools) is generated from code in **docs/MCP-TOOLS.md** (`npm run docs:tools`). Summary:
+The current list (58 tools) is generated from code in **docs/MCP-TOOLS.md** (`npm run docs:tools`). Summary:
 
-- **Survey design (21):** list_surveys, get_survey, get_survey_format, create_survey (title or full JSON), replace_survey, validate_survey, update_survey_settings, set_welcome_page, add_page, update_page, remove_page, move_page, add_question, update_question, remove_question, move_question, rename_id (updates every reference), set_ending (complete / screenout / quota-full pages), remove_ending, set_variable, set_hidden_field.
+- **Survey design (27):** import_surveyjs_json, duplicate_page, duplicate_question, set_randomization, get_translations, set_translation, plus list_surveys, get_survey, get_survey_format, create_survey (title or full JSON), replace_survey, validate_survey, update_survey_settings, set_welcome_page, add_page, update_page, remove_page, move_page, add_question, update_question, remove_question, move_question, rename_id (updates every reference), set_ending (complete / screenout / quota-full pages), remove_ending, set_variable, set_hidden_field.
 - **Routing and quotas (10):** list_logic, add_logic_rule, update_logic_rule, move_logic_rule, remove_logic_rule, set_display_condition, list_quotas (with live progress), set_quota, remove_quota, simulate_response.
 - **Publish, responses, exports (7):** publish_survey, set_survey_status, list_versions, response_summary, list_responses, delete_response, export_responses (csv / xlsx / sav).
 - **Email (14):** list_mail_providers, add_mail_account, list_mail_accounts, test_mail_account, import_contacts, create_campaign, preview_campaign_email, send_campaign (needs `confirm: true`), process_email_queue, email_queue_status, control_campaign (pause/resume/cancel), send_reminders, list_suppressions, suppress_email.
 
-**Planned:** M1 `import_surveyjs_json`, `set_translation`, `duplicate_page/question`, `set_randomization`, `set_expression`; M2 `get_share_links`, `get_embed_code`, `upload_file`; M4 `check_sending_domain` (SPF/DKIM/DMARC), `schedule_campaign`, `connect_gmail_oauth`; M5 `analyze_question`, `crosstab`, `nps_by_segment`, `open_text_table`, `create_dashboard`; M6 `export_pdf`.
+**Planned:** M2 `get_share_links`, `get_embed_code`, `upload_file`; M4 `check_sending_domain` (SPF/DKIM/DMARC), `schedule_campaign`, `connect_gmail_oauth`; M5 `analyze_question`, `crosstab`, `nps_by_segment`, `open_text_table`, `create_dashboard`; M6 `export_pdf`.
 
 **Safety rules for agents:** tools carry `readOnlyHint` / `destructiveHint`; sending needs `confirm: true` after showing the preview; credentials are write-only; every write goes to the audit log.
 
@@ -185,7 +186,7 @@ Pace assumption: Dinuka part-time (1–2 h a day) with Claude Code doing most of
 | # | When | Deliverable | Done when |
 |---|---|---|---|
 | **M0** | **30 Nov 2026 ✅** | Scaffold: format v1, engine (branching, piping, quotas with early checks), edit ops, SQLite store, email queue + worker + one-click unsubscribe, CSV/XLSX/SAV exports, 52-tool MCP server (stdio), HTTP API | `npm test` green (17 tests, incl. a real stdio MCP session); .sav verified with pyreadstat |
-| **M1** | 1–20 Dec | Format complete: remaining question types, panels and dynamic panels, expressions and calculated values, enableIf/requiredIf, carry-forward, randomisation, quiz/timers, SurveyJS JSON import | Every Form Library feature in section 4 has a format field, engine support, a test and an MCP tool |
+| **M1** | **30 Nov 2026 ✅** (planned 1–20 Dec) | Format complete: remaining question types, panels and dynamic panels, expressions and calculated values, enableIf/requiredIf, carry-forward, randomisation, quiz/timers, SurveyJS JSON import | Every Form Library feature in section 4 has a format field, engine support, a test and an MCP tool |
 | **M2** | 21 Dec – 17 Jan | Respondent runner (React): mobile, accessible, themes, multi-language (en/si/ta), partial save/resume, embed; Hono; Streamable HTTP MCP with API keys; file uploads | A real survey can be emailed, answered on a phone and exported |
 | **M3** | 18 Jan – 21 Feb | Creator UI: drag and drop, property panel, logic and quota editors, translations, theme editor, preview/test, JSON editor, undo/redo | Anything built in the UI round-trips through MCP and back |
 | **M4** | 22 Feb – 14 Mar | Distribution complete: campaign UI, scheduling, automatic reminders, bounce/complaint handling (IMAP + provider webhooks), Gmail OAuth, domain check. Exports complete: long strings and compression in SAV, missing values, SPSS syntax file | A 1,000-contact Gmail/SES campaign runs end to end with reminders |
@@ -218,17 +219,18 @@ Pace assumption: Dinuka part-time (1–2 h a day) with Claude Code doing most of
 
 ---
 
-## 10. What exists now (M0)
+## 10. What exists now (M0 + M1)
 
 ```
 Wexmira/
   docs/PLAN.md · docs/MCP-TOOLS.md (generated) · docs/CLEAN-ROOM.md
   examples/mcp/ (Claude Code, Antigravity, Codex CLI configs)
-  packages/schema   format v1 (Zod → survey.schema.json), validate, engine, ops, example cx-nps.json
+  packages/schema   format v1 (Zod → survey.schema.json), validate, engine, ops, expressions, quiz, seeded random,
+                    SurveyJS importer, example cx-nps.json
   packages/db       SQLite store: surveys/versions, responses, quotas, contacts, lists, suppressions, mail accounts, campaigns, queue, audit
   packages/exports  codebook → CSV, XLSX, SAV
   packages/mail     provider presets, templates (merge tags), queue worker, RFC 8058 headers
-  packages/mcp      MCP server (stdio), 52 tools
+  packages/mcp      MCP server (stdio), 58 tools
   apps/api          HTTP API (public responses, unsubscribe, admin exports) + mail worker
   apps/web          placeholder (M2/M3)
   scripts/          tool-docs.mjs, sample-exports.mjs
