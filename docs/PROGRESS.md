@@ -54,9 +54,38 @@ Dinuka asked for PostgreSQL, MySQL and other engines besides SQLite, tested in t
 
 **QA chunk 10 (databases):** run `npm run test:engines`; point the MCP server at PostgreSQL and MySQL (`WEXMIRA_DB_URL`) and repeat chunk 9 there; check Sinhala/Tamil text, email case rules and exports from each engine; try two API processes sending from one queue.
 
+## 1 Dec 2026: first web UI (sign-in, users, surveys, design, preview, responses, results)
+
+Dinuka asked (WhatsApp, 1 Dec) for a web UI to see and manage surveys, users, responses and so on, not only MCP. This is the first working UI milestone, pulled forward from M3/M5/M7; the full drag-and-drop Creator and Dashboard stay in those milestones.
+
+**Design rule kept: no duplicate logic.** The UI calls `POST /api/tools/<name>`, which runs the MCP server's own tool handlers (same Zod input checks, same `ops.ts` edits, same revision checks, same results). The preview runs the shared engine in the browser. The audit log records `web:<email>` for UI actions and `mcp` for agents.
+
+**Built (commits on `main`):**
+
+| Area | What |
+|---|---|
+| Storage | Migration 3: `users` (email stored lower-case, role admin/editor/viewer, scrypt password hash, disabled) and `sessions` (only a SHA-256 of the token is stored, 7-day expiry). Store: users CRUD with a last-active-admin guard, `verifyLogin` (constant work for unknown emails), sessions (a password change or disabling signs the user out everywhere), `duplicateSurvey`, `deleteSurvey` (versions, responses, quota counts, campaigns and their queue), `listSurveys({ includeArchived })`. Covered by the conformance suite on every engine. |
+| Engine | `runnerState(survey, input, submittedPages)`: where a page-by-page runner stands (same routing, display conditions, required checks, quotas and endings as `run()`), used by the preview and later by the M2 runner. `displayAnswer` now shows yes/no labels, matrix rows ("Ease of use: Satisfied; ...") and multiple-text items. |
+| Results | `summarize()` in `@wexmira/exports`: per question counts per option, scale distribution and mean, NPS (promoters/passives/detractors), CSAT top-two-box %, CES mean, matrix row x column counts, latest text answers. |
+| MCP | 61 tools (was 58): `duplicate_survey`, `delete_survey` (needs `confirm: true`), `response_stats`; `list_surveys` takes `includeArchived`; `set_survey_status` can return a never-published archived survey to `draft`. |
+| API | `apps/api/src/web.ts`: `/api/auth/state|setup|login|logout`, `/api/me`, `/api/users` (admin), `/api/tools` and `/api/tools/:name` with role checks (viewer = read-only tools; editor = design, publish, responses, campaigns; admin = also `delete_survey`, mail accounts, `suppress_email`, `process_email_queue`; `export_responses` writes server files so it is MCP-only, the UI downloads from `/api/surveys/:id/export`). HttpOnly SameSite=Strict cookie (Secure on https), JSON-only + same-origin check on cookie writes, 10 failed sign-ins per 15 min per address. The old admin routes accept the API key or a session. The server serves `apps/web/dist` with client-side routes and a CSP. |
+| Web | `apps/web` (React 19, React Router 7, Vite 7; no chart library: own SVG/CSS bars). Pages: first-run admin setup, sign-in, Surveys (filters, search, create from title or JSON, duplicate, archive/unarchive, delete), survey Design (welcome page, pages, questions, options, end pages; click-to-edit titles, texts and option labels; add/move/duplicate/remove questions and pages; required flags; add/remove options; add end pages), Logic & quotas (rules in plain words, display conditions, quotas with progress, editable limit, count-only switch, variables, hidden fields), Preview (engine run with hidden fields, language, live quota counts; path, variables and kept answers), Responses (status chips, updated-since, search, paging, detail drawer, delete, CSV/Excel/SPSS), Results (KPIs, completion rate, quota bars, chart per question), Users (add, role, reset password, disable, delete), Account (name, password). |
+| Run | `npm start` = build everything and start on http://localhost:8787 (SQLite `./wexmira.db` by default). `npm run dev:web` for Vite. |
+| Tests | `apps/api/src/web.test.ts` (6: setup, users and roles, tool endpoint and audit actor, CSRF, sessions, static files), store suite +2 (users/sessions, duplicate/delete), `runner.test.ts` (3), `stats.test.ts` (1), MCP e2e +1. Browser tests `apps/web/tests/ui.test.mjs` (7, playwright-core driving the installed Chrome against the real server on a temp SQLite file): setup, surveys list, editing incl. a conflicting MCP edit, logic/quotas, preview branching and screen-out, publish + 40 responses + filters + results, users and the viewer role. |
+| Docs | README (run, roles, 8 new screenshots `docs/screenshots/web-*.png` from `npm run screenshots`), `apps/web/README.md`, `docs/MCP-TOOLS.md` regenerated. |
+
+**Checked:**
+- `npm test`: 72 of my tests pass + 1 skipped (server-engine suite without Docker). The run also picks up the QA agent's uncommitted `packages/mcp/src/qa-flow.test.ts` (7 tests incl. one `# TODO` known bug: spreadsheet formula injection in CSV/XLSX exports), so the full count on this PC was 79: 77 pass, 1 skipped, 1 todo, 0 failed.
+- `npm run test:ui`: 7/7 in headless Chrome, three runs in a row.
+- `npm run test:engines -- --only postgres,mysql`: storage suite 18/18 (9 per engine, incl. users and sessions) and the MCP end-to-end test 6/6 on PostgreSQL 16 and MySQL 8.4. Afterwards the containers, volumes and network were gone and the `mysql:8.4` image pulled for the run was deleted (`postgres:16` was already on the PC and kept). MariaDB, SQL Server and CockroachDB were not re-run this time (no schema-builder features beyond what they passed on 30 Nov).
+
+**Known limits:** no adding/editing of routing rules, conditions or quotas beyond limit/active in the UI yet (MCP can; the logic editors are M3); the preview can't fill signature, file upload, matrix dropdown/dynamic and dynamic panel questions; no password-reset email (an admin resets passwords); one language edited at a time (the survey's default); the respondent page `/s/:id` is still the M2 placeholder; sessions live in the database, sign-in rate limits in memory.
+
+**QA chunk 11 (web UI):** `npm start`, open http://localhost:8787. Check: first-run setup only once; sign-in errors and the 10-tries limit; each role's buttons and that the API refuses what a role can't do (`POST /api/tools/<name>` with the cookie); surveys list filters, duplicate, archive/unarchive, delete; editing titles, options, required, add/move/duplicate/remove questions and pages, end pages, welcome page; conflicting edits (edit the same survey over MCP while the page is open); logic and quota views against `list_logic` / `list_quotas`; preview paths against `simulate_response` for the same answers (incl. quotas full, hidden fields, piping, random order, Sinhala/Tamil text); publish/open/close; responses filters, paging, detail, delete, the three downloads; results numbers against `response_summary` / `response_stats`; users page (last-admin guard, disable, reset, delete); account page; repeat a short pass with `WEXMIRA_DB_URL` on PostgreSQL. Also try narrow (phone) widths.
+
 ## Next: M2 (respondent runner)
 
-React runner (mobile, accessible, themes, en/si/ta UI strings) that uses the same engine in the browser, partial save and resume, embed code, Hono server, Streamable HTTP MCP at `/mcp` with API keys, file uploads, choices from REST URLs, input masks.
+React runner at `/s/:id` (mobile, accessible, themes, en/si/ta UI strings) built on `runnerState` and the preview's question components, partial save and resume, embed code, Hono server, Streamable HTTP MCP at `/mcp` with API keys, file uploads, choices from REST URLs, input masks.
 
 ## Work split for the QA agent (Sonnet 5.5)
 
@@ -72,3 +101,4 @@ Each chunk can be tested on its own through the MCP server (`npm run mcp`, tools
 8. **MCP ergonomics**: every tool's error messages, `expectedRevision` conflicts, translations, `get_survey_format`, outlines.
 9. **M0 regression**: publish, quotas, email queue with a fake transport, one-click unsubscribe, API responses.
 10. **Databases**: see the 30 Nov entry above (`npm run test:engines`, MCP server on PostgreSQL and MySQL, text encoding, email case rules, two queue workers).
+11. **Web UI**: see QA chunk 11 in the 1 Dec entry above.
