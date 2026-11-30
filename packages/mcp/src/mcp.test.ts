@@ -3,6 +3,9 @@
  * Code, Antigravity or Codex would), designs a survey with routing and
  * quotas, publishes it, sends invitations through a fake transport and
  * exports the answers.
+ *
+ * Runs on a temporary SQLite file, or on the server engine in
+ * WEXMIRA_TEST_MCP_DB_URL (npm run test:engines sets it per engine).
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -13,10 +16,11 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Secrets, Store } from "@wexmira/db";
+import { dropAll, ensureDatabase } from "@wexmira/db/testing";
 import { MailWorker } from "@wexmira/mail";
 
 const dir = mkdtempSync(join(tmpdir(), "sb-mcp-"));
-const db = join(dir, "test.db");
+const db = process.env.WEXMIRA_TEST_MCP_DB_URL ?? join(dir, "test.db");
 const secret = "test-secret-0123456789";
 const example = readFileSync(fileURLToPath(new URL("../../schema/examples/cx-nps.json", import.meta.url)), "utf8");
 let client: Client;
@@ -29,12 +33,16 @@ async function call<T = Record<string, unknown>>(name: string, args: Record<stri
 }
 
 before(async () => {
+  if (process.env.WEXMIRA_TEST_MCP_DB_URL) {
+    await ensureDatabase(db);
+    await dropAll(db);
+  }
   client = new Client({ name: "test", version: "1" });
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
       args: ["--experimental-sqlite", "--no-warnings", fileURLToPath(new URL("./index.js", import.meta.url))],
-      env: { ...(process.env as Record<string, string>), WEXMIRA_DB: db, WEXMIRA_SECRET: secret, WEXMIRA_EXPORT_DIR: dir, WEXMIRA_BASE_URL: "https://surveys.test" },
+      env: { ...(process.env as Record<string, string>), WEXMIRA_DB_URL: db, WEXMIRA_SECRET: secret, WEXMIRA_EXPORT_DIR: dir, WEXMIRA_BASE_URL: "https://surveys.test" },
       stderr: "ignore",
     }),
   );

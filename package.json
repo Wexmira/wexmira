@@ -18,6 +18,8 @@
     "dev:api": "tsc -b && node --experimental-sqlite apps/api/dist/server.js",
     "mcp": "node --experimental-sqlite --no-warnings packages/mcp/dist/index.js",
     "sample:exports": "tsc -b && node scripts/sample-exports.mjs",
+    "test:engines": "tsc -b && node scripts/test-engines.mjs",
+    "db:check": "tsc -b && node --experimental-sqlite --no-warnings scripts/db-check.mjs",
     "docs:tools": "tsc -b && node --experimental-sqlite --no-warnings scripts/tool-docs.mjs"
   },
   "engines": {
