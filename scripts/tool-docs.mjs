@@ -5,7 +5,7 @@ import { allTools, INSTRUCTIONS } from "../packages/mcp/dist/server.js";
 import { jsonSchemaFor } from "../packages/mcp/dist/registry.js";
 import { Store } from "../packages/db/dist/index.js";
 
-const store = new Store(":memory:");
+const store = await Store.open(":memory:");
 const tools = allTools({ store, baseUrl: "http://localhost:8787", exportDir: "exports" });
 // Group boundaries: the first tool of each group, in registry order.
 const starts = [
@@ -42,4 +42,4 @@ for (const [title, from, to] of groups) {
 lines.push("Bold arguments are required.", "");
 writeFileSync(new URL("../docs/MCP-TOOLS.md", import.meta.url), lines.join("\n"));
 console.log(`Wrote docs/MCP-TOOLS.md (${tools.length} tools)`);
-store.close();
+await store.close();

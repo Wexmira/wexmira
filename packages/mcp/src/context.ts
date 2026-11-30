@@ -6,7 +6,7 @@
  * page it creates next). Every reply lists the open problems, and
  * publish_survey refuses while any remain.
  */
-import { Secrets, Store } from "@wexmira/db";
+import { dbConfigFromEnv, Secrets, Store } from "@wexmira/db";
 import { ops, OpError, Survey, validateSurvey, type Issue } from "@wexmira/schema";
 
 export interface Ctx {
@@ -15,9 +15,10 @@ export interface Ctx {
   exportDir: string;
 }
 
-export function openContext(env = process.env): Ctx {
+/** Opens the database named by WEXMIRA_DB_URL (or the SQLite file WEXMIRA_DB) and runs migrations. */
+export async function openContext(env = process.env): Promise<Ctx> {
   const secret = env.WEXMIRA_SECRET;
-  const store = new Store(env.WEXMIRA_DB ?? "wexmira.db", secret ? new Secrets(secret) : undefined);
+  const store = await Store.open(dbConfigFromEnv(env), secret ? new Secrets(secret) : undefined);
   return {
     store,
     baseUrl: env.WEXMIRA_BASE_URL ?? "http://localhost:8787",
@@ -44,8 +45,8 @@ export interface EditResult {
 }
 
 /** Apply one edit to a draft and save it. */
-export function edit(ctx: Ctx, surveyId: string, fn: (s: Survey) => Survey, expectedRevision?: number): EditResult {
-  const { survey, row } = ctx.store.getDraft(surveyId);
+export async function edit(ctx: Ctx, surveyId: string, fn: (s: Survey) => Survey, expectedRevision?: number): Promise<EditResult> {
+  const { survey, row } = await ctx.store.getDraft(surveyId);
   let next: Survey;
   try {
     next = fn(survey);
@@ -60,7 +61,7 @@ export function edit(ctx: Ctx, surveyId: string, fn: (s: Survey) => Survey, expe
       shape.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
     );
   }
-  const saved = ctx.store.saveDraft(surveyId, shape.data, expectedRevision ?? row.revision);
+  const saved = await ctx.store.saveDraft(surveyId, shape.data, expectedRevision ?? row.revision);
   const check = validateSurvey(shape.data);
   return { surveyId, revision: saved.revision, ok: check.ok, errors: check.errors, warnings: check.warnings, outline: ops.outline(shape.data) };
 }

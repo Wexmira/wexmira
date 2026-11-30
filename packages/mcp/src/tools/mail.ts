@@ -21,7 +21,7 @@ export function mailTools(ctx: Ctx) {
       description: "Supported sending providers (Gmail, Google Workspace, Outlook, any SMTP, SES, SendGrid, Mailgun, Postmark, Resend, Brevo, Zoho) with default host/port and setup notes.",
       input: z.object({}),
       readOnly: true,
-      handler: () => PROVIDER_PRESETS,
+      handler: async () => PROVIDER_PRESETS,
     }),
     tool({
       name: "add_mail_account",
@@ -44,9 +44,9 @@ export function mailTools(ctx: Ctx) {
         dailyLimit: z.number().int().min(1).optional(),
         isDefault: z.boolean().optional(),
       }),
-      handler: (a) => {
+      handler: async (a) => {
         const config: SmtpConfig = { user: a.user, ...(a.pass ? { pass: a.pass } : {}), ...(a.oauth2 ? { oauth2: a.oauth2 } : {}), ...(a.host ? { host: a.host } : {}), ...(a.port ? { port: a.port } : {}), ...(a.secure !== undefined ? { secure: a.secure } : {}) };
-        const id = ctx.store.addMailAccount({
+        const id = await ctx.store.addMailAccount({
           name: a.name,
           provider: a.provider,
           fromEmail: a.fromEmail,
@@ -57,7 +57,7 @@ export function mailTools(ctx: Ctx) {
           ...(a.dailyLimit ? { dailyLimit: a.dailyLimit } : {}),
           ...(a.isDefault ? { isDefault: true } : {}),
         });
-        ctx.store.audit("mcp", "add_mail_account", id, { provider: a.provider, fromEmail: a.fromEmail });
+        await ctx.store.audit("mcp", "add_mail_account", id, { provider: a.provider, fromEmail: a.fromEmail });
         return { id, next: "Run test_mail_account to check the login." };
       },
     }),
@@ -67,7 +67,7 @@ export function mailTools(ctx: Ctx) {
       description: "Connected sending accounts (no credentials).",
       input: z.object({}),
       readOnly: true,
-      handler: () => ctx.store.listMailAccounts(),
+      handler: async () => await ctx.store.listMailAccounts(),
     }),
     tool({
       name: "test_mail_account",
@@ -75,11 +75,11 @@ export function mailTools(ctx: Ctx) {
       description: "Log in to the account's server to check the settings. With sendTo, also sends one test email to that address.",
       input: z.object({ accountId: z.string(), sendTo: z.string().email().optional() }),
       handler: async ({ accountId, sendTo }) => {
-        const acct = ctx.store.getMailAccountSecret(accountId);
+        const acct = await ctx.store.getMailAccountSecret(accountId);
         const t = createTransport(acct.provider, acct.config as unknown as SmtpConfig);
         try {
           await t.verify();
-          ctx.store.markMailAccountVerified(accountId);
+          await ctx.store.markMailAccountVerified(accountId);
           if (sendTo) {
             const r = await t.send({ from: acct.fromEmail, to: sendTo, subject: "Wexmira test email", html: "<p>Your mail settings work.</p>", text: "Your mail settings work." });
             return { verified: true, testMessageId: r.messageId };
@@ -103,19 +103,21 @@ export function mailTools(ctx: Ctx) {
         listId: z.string().optional(),
         listName: z.string().optional().describe("Create a new list with this name."),
       }),
-      handler: ({ contacts, consentSource, listId, listName }) => {
-        const list = listId ?? (listName ? ctx.store.createList(listName) : undefined);
+      handler: async ({ contacts, consentSource, listId, listName }) => {
+        const list = listId ?? (listName ? await ctx.store.createList(listName) : undefined);
         const ids: string[] = [];
         const rejected: { email: string; reason: string }[] = [];
         for (const c of contacts) {
           try {
-            ids.push(ctx.store.upsertContact({ ...c, consentSource, consentAt: new Date().toISOString() }));
+            ids.push(await ctx.store.upsertContact({ ...c, consentSource, consentAt: new Date().toISOString() }));
           } catch (e) {
             rejected.push({ email: c.email, reason: e instanceof Error ? e.message : String(e) });
           }
         }
-        if (list) ctx.store.addToList(list, ids);
-        return { listId: list ?? null, imported: ids.length, rejected, suppressed: contacts.filter((c) => ctx.store.isSuppressed(c.email)).length };
+        if (list) await ctx.store.addToList(list, ids);
+        let suppressed = 0;
+        for (const c of contacts) if (await ctx.store.isSuppressed(c.email)) suppressed++;
+        return { listId: list ?? null, imported: ids.length, rejected, suppressed };
       },
     }),
     tool({
@@ -133,14 +135,15 @@ export function mailTools(ctx: Ctx) {
         sendAt: z.string().datetime({ offset: true }).optional().describe("Schedule; default as soon as sent."),
         reminders: z.array(z.object({ afterDays: z.number().min(1), subject: z.string().optional() })).max(3).optional(),
       }),
-      handler: (c) => {
+      handler: async (c) => {
         if (!c.bodyHtml.includes("survey_link")) throw new ToolError("The body must contain {{survey_link}}.");
         const bad = unknownTags(`${c.subject} ${c.bodyHtml} ${c.bodyText ?? ""}`);
         if (bad.length) throw new ToolError(`Unknown merge tags: ${bad.join(", ")}`);
-        const accountId = c.accountId ?? ctx.store.listMailAccounts().find((a) => a.isDefault)?.id ?? ctx.store.listMailAccounts()[0]?.id;
+        const accounts = await ctx.store.listMailAccounts();
+        const accountId = c.accountId ?? accounts.find((a) => a.isDefault)?.id ?? accounts[0]?.id;
         if (!accountId) throw new ToolError("No mail account. Add one with add_mail_account.");
-        if (ctx.store.getSurveyRow(c.surveyId).status !== "open") throw new ToolError("Publish the survey (publish_survey) before creating a campaign.");
-        const id = ctx.store.createCampaign({ ...c, accountId } as Parameters<typeof ctx.store.createCampaign>[0]);
+        if ((await ctx.store.getSurveyRow(c.surveyId)).status !== "open") throw new ToolError("Publish the survey (publish_survey) before creating a campaign.");
+        const id = await ctx.store.createCampaign({ ...c, accountId } as Parameters<typeof ctx.store.createCampaign>[0]);
         return { campaignId: id, next: "Show preview_campaign_email to the user, then send_campaign with confirm: true." };
       },
     }),
@@ -150,11 +153,11 @@ export function mailTools(ctx: Ctx) {
       description: "Render the campaign email for one contact (or a sample) exactly as it will be sent, with links.",
       input: z.object({ campaignId: z.string(), email: z.string().optional() }),
       readOnly: true,
-      handler: ({ campaignId, email }) => {
-        const c = ctx.store.db.prepare("SELECT * FROM campaigns WHERE id = ?").get(campaignId) as Record<string, string> | undefined;
+      handler: async ({ campaignId, email }) => {
+        const c = await ctx.store.getCampaign(campaignId);
         if (!c) throw new ToolError(`No campaign '${campaignId}'`);
-        const l = links(ctx.baseUrl, { token: "PREVIEW" }, c.survey_id!);
-        return renderEmail({ subject: c.subject!, html: c.body_html!, text: c.body_text ?? null }, { ...l, email: email ?? "sample@example.com", name: "Sample Person" });
+        const l = links(ctx.baseUrl, { token: "PREVIEW" }, c.surveyId);
+        return renderEmail({ subject: c.subject, html: c.bodyHtml, text: c.bodyText }, { ...l, email: email ?? "sample@example.com", name: "Sample Person" });
       },
     }),
     tool({
@@ -164,9 +167,9 @@ export function mailTools(ctx: Ctx) {
         "Queue one invitation per list member (skipping suppressed and already-invited contacts). Emails go out through the queue at the account's rate limit. Requires confirm: true after the user approved the preview and the recipient count.",
       input: z.object({ campaignId: z.string(), confirm: z.literal(true) }),
       destructive: true,
-      handler: ({ campaignId }) => {
-        const r = ctx.store.enqueueCampaign(campaignId);
-        ctx.store.audit("mcp", "send_campaign", campaignId, r);
+      handler: async ({ campaignId }) => {
+        const r = await ctx.store.enqueueCampaign(campaignId);
+        await ctx.store.audit("mcp", "send_campaign", campaignId, r);
         return { ...r, next: "The API server's worker sends them; or call process_email_queue." };
       },
     }),
@@ -175,7 +178,7 @@ export function mailTools(ctx: Ctx) {
       title: "Process email queue now",
       description: "Run one pass of the email worker (sends due emails within rate limits). Useful when no API server is running.",
       input: z.object({}),
-      handler: () => worker.tick(),
+      handler: async () => worker.tick(),
     }),
     tool({
       name: "email_queue_status",
@@ -183,13 +186,11 @@ export function mailTools(ctx: Ctx) {
       description: "Counts by status (queued, sending, sent, failed, suppressed, cancelled) and responded, overall or for one campaign; with list, the latest rows and errors.",
       input: z.object({ campaignId: z.string().optional(), list: z.enum(["queued", "sent", "failed", "suppressed", "cancelled"]).optional(), limit: z.number().int().max(500).optional() }),
       readOnly: true,
-      handler: ({ campaignId, list, limit }) => ({
-        stats: ctx.store.queueStats(campaignId),
+      handler: async ({ campaignId, list, limit }) => ({
+        stats: await ctx.store.queueStats(campaignId),
         ...(list
           ? {
-              rows: ctx.store
-                .listQueue({ ...(campaignId ? { campaignId } : {}), status: list, limit: limit ?? 50 })
-                .map((r) => ({ id: r.id, to: r.toEmail, kind: r.kind, status: r.status, attempts: r.attempts, lastError: r.lastError, nextAttemptAt: r.nextAttemptAt })),
+              rows: (await ctx.store.listQueue({ ...(campaignId ? { campaignId } : {}), status: list, limit: limit ?? 50 })).map((r) => ({ id: r.id, to: r.toEmail, kind: r.kind, status: r.status, attempts: r.attempts, lastError: r.lastError, nextAttemptAt: r.nextAttemptAt })),
             }
           : {}),
       }),
@@ -199,9 +200,9 @@ export function mailTools(ctx: Ctx) {
       title: "Pause, resume or cancel",
       description: "pause: stop sending (queued emails wait). resume: continue. cancel: drop every queued email.",
       input: z.object({ campaignId: z.string(), action: z.enum(["pause", "resume", "cancel"]) }),
-      handler: ({ campaignId, action }) => {
-        ctx.store.setCampaignStatus(campaignId, action === "pause" ? "paused" : action === "resume" ? "sending" : "cancelled");
-        return { campaignId, action, stats: ctx.store.queueStats(campaignId) };
+      handler: async ({ campaignId, action }) => {
+        await ctx.store.setCampaignStatus(campaignId, action === "pause" ? "paused" : action === "resume" ? "sending" : "cancelled");
+        return { campaignId, action, stats: await ctx.store.queueStats(campaignId) };
       },
     }),
     tool({
@@ -209,7 +210,7 @@ export function mailTools(ctx: Ctx) {
       title: "Send reminders",
       description: "Queue a reminder for invitees who have not responded or unsubscribed and were invited at least afterDays ago. Requires confirm: true.",
       input: z.object({ campaignId: z.string(), afterDays: z.number().min(1), subject: z.string().optional(), confirm: z.literal(true) }),
-      handler: ({ campaignId, afterDays, subject }) => ({ queued: ctx.store.enqueueReminders(campaignId, afterDays, subject) }),
+      handler: async ({ campaignId, afterDays, subject }) => ({ queued: await ctx.store.enqueueReminders(campaignId, afterDays, subject) }),
     }),
     tool({
       name: "list_suppressions",
@@ -217,15 +218,15 @@ export function mailTools(ctx: Ctx) {
       description: "Addresses that will never be emailed again (unsubscribed, bounced, complained or added manually).",
       input: z.object({}),
       readOnly: true,
-      handler: () => ctx.store.listSuppressions(),
+      handler: async () => await ctx.store.listSuppressions(),
     }),
     tool({
       name: "suppress_email",
       title: "Suppress address",
       description: "Stop all future email to an address (e.g. the person asked by phone). Queued emails to it are dropped.",
       input: z.object({ email: z.string().email(), reason: z.enum(["unsubscribe", "manual", "bounce", "complaint"]).optional() }),
-      handler: ({ email, reason }) => {
-        ctx.store.suppress(email, reason ?? "manual");
+      handler: async ({ email, reason }) => {
+        await ctx.store.suppress(email, reason ?? "manual");
         return { suppressed: email };
       },
     }),

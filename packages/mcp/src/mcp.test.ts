@@ -127,7 +127,7 @@ test("quotas, publish, invitations, unsubscribe and exports", async () => {
   assert.deepEqual([sent.queued, sent.skippedSuppressed], [2, 1]);
 
   // The worker runs in this process with a fake transport (no real SMTP in tests).
-  const store = new Store(db, new Secrets(secret));
+  const store = await Store.open(db, new Secrets(secret));
   const outbox: { to: string; subject: string; headers?: Record<string, string>; html: string }[] = [];
   const worker = new MailWorker(store, {
     baseUrl: "https://surveys.test",
@@ -140,13 +140,13 @@ test("quotas, publish, invitations, unsubscribe and exports", async () => {
   assert.ok(!outbox.some((m) => m.to === "c@example.com"));
 
   // Two respondents answer; the second buyer hits the full quota.
-  const [ann] = store.listQueue({ campaignId: camp.campaignId, status: "sent" }).filter((r) => r.toEmail === "a@example.com");
-  store.submitResponse("cx-nps-2027q1", { answers: { role: "buyer", nps: 9, promoter_why: "Fast, “friendly” support ✓", attributes: { ease: "c5", speed: "c4", support: "c5" }, contact_ok: true }, hidden: { segment: "smb", customer_id: "C1" } }, { inviteId: ann!.token });
-  const second = store.submitResponse("cx-nps-2027q1", { answers: { role: "buyer", nps: 3 } });
+  const [ann] = (await store.listQueue({ campaignId: camp.campaignId, status: "sent" })).filter((r) => r.toEmail === "a@example.com");
+  await store.submitResponse("cx-nps-2027q1", { answers: { role: "buyer", nps: 9, promoter_why: "Fast, “friendly” support ✓", attributes: { ease: "c5", speed: "c4", support: "c5" }, contact_ok: true }, hidden: { segment: "smb", customer_id: "C1" } }, { inviteId: ann!.token });
+  const second = await store.submitResponse("cx-nps-2027q1", { answers: { role: "buyer", nps: 3 } });
   assert.equal(second.response!.status, "quota_full");
-  store.submitResponse("cx-nps-2027q1", { answers: { role: "user", nps: 4, detractor_why: ["price", "other"], attributes: { ease: "c2", speed: "c1", support: "c3" }, contact_ok: false }, otherText: { detractor_why: "Billing errors" } });
-  assert.equal(store.queueStats(camp.campaignId).responded, 1);
-  store.close();
+  await store.submitResponse("cx-nps-2027q1", { answers: { role: "user", nps: 4, detractor_why: ["price", "other"], attributes: { ease: "c2", speed: "c1", support: "c3" }, contact_ok: false }, otherText: { detractor_why: "Billing errors" } });
+  assert.equal((await store.queueStats(camp.campaignId)).responded, 1);
+  await store.close();
 
   const summary = await call<{ counts: Record<string, number>; quotas: Record<string, number> }>("response_summary", { surveyId: "cx-nps-2027q1" });
   assert.deepEqual(summary.counts, { partial: 0, complete: 2, screenout: 0, quota_full: 1 });

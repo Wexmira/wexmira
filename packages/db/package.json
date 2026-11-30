@@ -12,8 +12,18 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "dependencies": {
-    "@wexmira/schema": "0.0.1"
+    "@wexmira/schema": "0.0.1",
+    "kysely": "^0.29.9",
+    "mysql2": "^3.26.0",
+    "pg": "^8.23.1",
+    "tarn": "^3.1.2",
+    "tedious": "^20.4.3"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
   }
 }

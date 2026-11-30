@@ -75,12 +75,12 @@ export function createApp({ store, apiKey }: AppOptions) {
   };
 
   /** Hidden-field values from an invitation token: the contact's attributes that the survey declares. */
-  const inviteContext = (surveyId: string, token: string | null) => {
+  const inviteContext = async (surveyId: string, token: string | null) => {
     if (!token) return null;
-    const row = store.findByToken(token);
+    const row = await store.findByToken(token);
     if (!row) return null;
-    const contact = row.contactId ? store.getContact(row.contactId) : null;
-    const { survey } = store.getPublished(surveyId);
+    const contact = row.contactId ? await store.getContact(row.contactId) : null;
+    const { survey } = await store.getPublished(surveyId);
     const hidden: Record<string, string> = {};
     for (const h of survey.hiddenFields ?? []) {
       const v = contact?.attributes[h.id] ?? (h.id === "email" ? contact?.email : undefined);
@@ -89,13 +89,13 @@ export function createApp({ store, apiKey }: AppOptions) {
     return { row, contact, hidden };
   };
 
-  route("GET", "/health", (_q, res) => send(res, 200, { ok: true }));
+  route("GET", "/health", async (_q, res) => send(res, 200, { ok: true }));
 
-  route("GET", "/api/public/surveys/:id", (_q, res, [id], url) => {
-    const row = store.getSurveyRow(id!);
+  route("GET", "/api/public/surveys/:id", async (_q, res, [id], url) => {
+    const row = await store.getSurveyRow(id!);
     if (row.status !== "open") throw new HttpError(410, `This survey is ${row.status}`);
-    const { version, survey } = store.getPublished(id!);
-    const invite = inviteContext(id!, url.searchParams.get("t"));
+    const { version, survey } = await store.getPublished(id!);
+    const invite = await inviteContext(id!, url.searchParams.get("t"));
     send(res, 200, { version, survey, hidden: invite?.hidden ?? {} });
   });
 
@@ -104,8 +104,8 @@ export function createApp({ store, apiKey }: AppOptions) {
     const { responseId, token, ...rest } = body;
     const input = ResponseInput.safeParse(rest);
     if (!input.success) throw new HttpError(400, "Invalid response", input.error.issues);
-    const invite = inviteContext(id!, typeof token === "string" ? token : null);
-    const r = store.submitResponse(
+    const invite = await inviteContext(id!, typeof token === "string" ? token : null);
+    const r = await store.submitResponse(
       id!,
       { ...input.data, hidden: { ...(input.data.hidden ?? {}), ...(invite?.hidden ?? {}) } },
       {
@@ -118,10 +118,10 @@ export function createApp({ store, apiKey }: AppOptions) {
     send(res, 200, { responseId: r.response!.id, status: r.response!.status, ending: r.response!.ending });
   });
 
-  route("GET", "/u/:token", (_q, res, [token]) => {
-    const row = store.findByToken(token!);
+  route("GET", "/u/:token", async (_q, res, [token]) => {
+    const row = await store.findByToken(token!);
     if (!row) return send(res, 404, page("Link not found", "<h1>Link not found</h1><p>This unsubscribe link is not valid.</p>"), "text/html; charset=utf-8");
-    const done = store.isSuppressed(row.toEmail);
+    const done = await store.isSuppressed(row.toEmail);
     send(
       res,
       200,
@@ -138,24 +138,24 @@ export function createApp({ store, apiKey }: AppOptions) {
   // RFC 8058: mail clients POST "List-Unsubscribe=One-Click" here without user interaction.
   route("POST", "/u/:token", async (req, res, [token]) => {
     for await (const _ of req); // drain the form body
-    const row = store.findByToken(token!);
+    const row = await store.findByToken(token!);
     if (!row) throw new HttpError(404, "Unknown token");
-    store.suppress(row.toEmail, "unsubscribe", `token ${token}`);
-    store.audit("respondent", "unsubscribe", row.toEmail);
+    await store.suppress(row.toEmail, "unsubscribe", `token ${token}`);
+    await store.audit("respondent", "unsubscribe", row.toEmail);
     send(res, 200, page("Unsubscribed", `<h1>You're unsubscribed</h1><p>${esc(row.toEmail)} will not get more survey emails from this sender.</p>`), "text/html; charset=utf-8");
   });
 
-  route("GET", "/s/:id", (_q, res, [id]) => {
-    const row = store.getSurveyRow(id!);
+  route("GET", "/s/:id", async (_q, res, [id]) => {
+    const row = await store.getSurveyRow(id!);
     send(res, 200, page(row.title, `<h1>${esc(row.title)}</h1><p>The respondent app (apps/web) is not built yet. Survey JSON: <code>/api/public/surveys/${esc(id!)}</code></p>`), "text/html; charset=utf-8");
   });
 
-  route("GET", "/api/surveys", (_q, res) => send(res, 200, store.listSurveys()), true);
-  route("GET", "/api/surveys/:id", (_q, res, [id]) => send(res, 200, store.getDraft(id!)), true);
+  route("GET", "/api/surveys", async (_q, res) => send(res, 200, await store.listSurveys()), true);
+  route("GET", "/api/surveys/:id", async (_q, res, [id]) => send(res, 200, await store.getDraft(id!)), true);
   route(
     "GET",
     "/api/surveys/:id/responses",
-    (_q, res, [id], url) => send(res, 200, store.listResponses(id!, { status: (url.searchParams.get("status")?.split(",") ?? ["complete"]) as ResponseStatus[] })),
+    async (_q, res, [id], url) => send(res, 200, await store.listResponses(id!, { status: (url.searchParams.get("status")?.split(",") ?? ["complete"]) as ResponseStatus[] })),
     true,
   );
   route(
@@ -164,8 +164,8 @@ export function createApp({ store, apiKey }: AppOptions) {
     async (_q, res, [id], url) => {
       const format = url.searchParams.get("format") ?? "csv";
       const labels = url.searchParams.get("labels") === "1";
-      const { survey } = store.getPublished(id!);
-      const responses = store.listResponses(id!, { status: (url.searchParams.get("status")?.split(",") ?? ["complete"]) as ResponseStatus[] });
+      const { survey } = await store.getPublished(id!);
+      const responses = await store.listResponses(id!, { status: (url.searchParams.get("status")?.split(",") ?? ["complete"]) as ResponseStatus[] });
       const name = `${id}-${new Date().toISOString().slice(0, 10)}.${format}`;
       res.setHeader("content-disposition", `attachment; filename="${name}"`);
       if (format === "csv") return send(res, 200, toCsv(survey, responses, { labels }), "text/csv; charset=utf-8");

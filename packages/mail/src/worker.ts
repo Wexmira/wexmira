@@ -34,9 +34,9 @@ export class MailWorker {
     private opts: WorkerOptions,
   ) {}
 
-  private transport(accountId: string) {
+  private async transport(accountId: string) {
     let t = this.transports.get(accountId);
-    const acct = this.store.getMailAccountSecret(accountId);
+    const acct = await this.store.getMailAccountSecret(accountId);
     if (!t) {
       t = (this.opts.transportFactory ?? createTransport)(acct.provider, acct.config as unknown as SmtpConfig);
       this.transports.set(accountId, t);
@@ -44,48 +44,45 @@ export class MailWorker {
     return { t, acct };
   }
 
-  private surveyFor(row: QueueRow): string {
-    const r = this.store.db.prepare("SELECT survey_id FROM campaigns WHERE id = ?").get(row.campaignId ?? "") as { survey_id?: string } | undefined;
-    return r?.survey_id ?? "";
+  private async surveyFor(row: QueueRow): Promise<string> {
+    return row.campaignId ? ((await this.store.getCampaign(row.campaignId))?.surveyId ?? "") : "";
   }
 
   /** How many more emails this account may send right now. */
-  private allowance(accountId: string, ratePerMinute: number, dailyLimit: number | null): number {
-    const minute = ratePerMinute - this.store.sentSince(accountId, new Date(Date.now() - 60_000).toISOString());
-    const day = dailyLimit === null ? Infinity : dailyLimit - this.store.sentSince(accountId, new Date(Date.now() - 86_400_000).toISOString());
+  private async allowance(accountId: string, ratePerMinute: number, dailyLimit: number | null): Promise<number> {
+    const minute = ratePerMinute - await this.store.sentSince(accountId, new Date(Date.now() - 60_000).toISOString());
+    const day = dailyLimit === null ? Infinity : dailyLimit - await this.store.sentSince(accountId, new Date(Date.now() - 86_400_000).toISOString());
     return Math.max(0, Math.min(minute, day));
   }
 
   /** One pass over the queue. Returns counts for logging and tests. */
   async tick(): Promise<{ sent: number; failed: number; deferred: number; suppressed: number }> {
     const out = { sent: 0, failed: 0, deferred: 0, suppressed: 0 };
-    const rows = this.store.claimDue(this.opts.batchSize ?? 50);
+    const rows = await this.store.claimDue(this.opts.batchSize ?? 50);
     const budget = new Map<string, number>();
     for (const row of rows) {
       if (!row.accountId) {
-        this.store.markFailed(row.id, "No mail account set", { permanent: true });
+        await this.store.markFailed(row.id, "No mail account set", { permanent: true });
         out.failed++;
         continue;
       }
-      if (row.kind !== "test" && this.store.isSuppressed(row.toEmail)) {
-        this.store.db.prepare("UPDATE email_queue SET status = 'suppressed', locked_until = NULL WHERE id = ?").run(row.id);
+      if (row.kind !== "test" && await this.store.isSuppressed(row.toEmail)) {
+        await this.store.markQueueSuppressed(row.id);
         out.suppressed++;
         continue;
       }
-      const { t, acct } = this.transport(row.accountId);
-      if (!budget.has(acct.id)) budget.set(acct.id, this.allowance(acct.id, acct.ratePerMinute, acct.dailyLimit));
+      const { t, acct } = await this.transport(row.accountId);
+      if (!budget.has(acct.id)) budget.set(acct.id, await this.allowance(acct.id, acct.ratePerMinute, acct.dailyLimit));
       if (budget.get(acct.id)! <= 0) {
         // Over the rate limit: release the row untouched for the next minute.
-        this.store.db
-          .prepare("UPDATE email_queue SET status = 'queued', attempts = attempts - 1, locked_until = NULL, next_attempt_at = ? WHERE id = ?")
-          .run(new Date(Date.now() + 60_000).toISOString(), row.id);
+        await this.store.deferQueued(row.id, new Date(Date.now() + 60_000).toISOString());
         out.deferred++;
         continue;
       }
       budget.set(acct.id, budget.get(acct.id)! - 1);
 
-      const contact = row.contactId ? this.store.getContact(row.contactId) : null;
-      const l = links(this.opts.baseUrl, row, this.surveyFor(row));
+      const contact = row.contactId ? await this.store.getContact(row.contactId) : null;
+      const l = links(this.opts.baseUrl, row, await this.surveyFor(row));
       const msg = renderEmail({ subject: row.subject, html: row.bodyHtml, text: row.bodyText }, { ...l, email: row.toEmail, name: contact?.name, attributes: contact?.attributes });
       try {
         const res = await t.send({
@@ -101,13 +98,13 @@ export class MailWorker {
             "X-Wexmira-Token": row.token,
           },
         });
-        this.store.markSent(row.id, res.messageId);
+        await this.store.markSent(row.id, res.messageId);
         out.sent++;
       } catch (err) {
         const permanent = isPermanentError(err);
-        this.store.markFailed(row.id, err instanceof Error ? err.message : String(err), { permanent });
+        await this.store.markFailed(row.id, err instanceof Error ? err.message : String(err), { permanent });
         if (permanent && Number((err as { responseCode?: number }).responseCode) === 550) {
-          this.store.suppress(row.toEmail, "bounce", err instanceof Error ? err.message : undefined);
+          await this.store.suppress(row.toEmail, "bounce", err instanceof Error ? err.message : undefined);
         }
         out.failed++;
       }

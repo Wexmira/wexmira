@@ -1,0 +1,294 @@
+/**
+ * The storage conformance suite: the same tests run on SQLite in every
+ * `npm test` and on each server engine in `npm run test:engines`
+ * (docker/test-dbs.compose.yml). Not exported from the package.
+ */
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { sql } from "kysely";
+import type { Survey } from "@wexmira/schema";
+import { parseDbUrl, type DbConfig } from "./config.js";
+import { openKysely } from "./dialects.js";
+import { Secrets } from "./secrets.js";
+import { Store } from "./store.js";
+
+/** Child tables first, so deletes and drops never break a foreign key. */
+export const TABLES = ["audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "responses", "survey_versions", "surveys"];
+
+/** Remove every Wexmira table (test databases only). */
+export async function dropAll(target: string): Promise<void> {
+  const db = await openKysely<any>(parseDbUrl(target));
+  try {
+    for (const t of [...TABLES, "schema_migrations"]) await db.schema.dropTable(t).ifExists().execute();
+  } finally {
+    await db.destroy();
+  }
+}
+
+/** SQL Server images start without an application database: create the one named in the URL. */
+export async function ensureDatabase(target: string): Promise<void> {
+  const c: DbConfig = parseDbUrl(target);
+  if (c.dialect !== "mssql") return;
+  const u = new URL(c.url!);
+  const name = decodeURIComponent(u.pathname.replace(/^\//, ""));
+  if (!name || name === "master") return;
+  u.pathname = "/master";
+  const db = await openKysely<any>({ ...c, url: u.toString() });
+  try {
+    await sql`if db_id(${name}) is null exec('create database [' + ${name} + ']')`.execute(db);
+  } finally {
+    await db.destroy();
+  }
+}
+
+const secrets = new Secrets("conformance-test-secret-0001");
+
+const feedback: Survey = {
+  schemaVersion: 1,
+  id: "fb",
+  title: "Feedback",
+  hiddenFields: [{ id: "staff" }],
+  pages: [
+    {
+      id: "p1",
+      questions: [
+        { id: "score", type: "rating", title: "Score", required: true, allowComment: true },
+        { id: "team", type: "single_choice", title: "Team", enableIf: { hidden: "staff", op: "equals", value: "1" }, defaultValue: "sales", options: [{ id: "sales", label: "Sales" }, { id: "ops", label: "Ops" }] },
+      ],
+    },
+    { id: "p2", showIf: { question: "score", op: "lte", value: 2 }, questions: [{ id: "fix", type: "open_text", title: "What should we fix?", allowComment: true }] },
+  ],
+};
+
+const quotaSurvey: Survey = {
+  schemaVersion: 1,
+  id: "qs",
+  title: "ප්‍රශ්නාවලිය — Quota survey ✓",
+  pages: [{ id: "p1", questions: [{ id: "role", type: "single_choice", title: "Role", required: true, options: [{ id: "buyer", label: "Buyer" }, { id: "user", label: "User" }] }] }],
+  endings: [
+    { id: "thanks", title: "Thanks" },
+    { id: "full", kind: "quota_full", title: "We have enough answers" },
+  ],
+  quotas: [{ id: "buyers", name: "Buyers", limit: 2, when: { question: "role", op: "equals", value: "buyer" } }],
+};
+
+/**
+ * Register the suite. `fresh` returns an empty, migrated Store; `reopen`
+ * (when given) opens a second Store on the same database to check that
+ * migrations are not applied twice.
+ */
+export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: () => Promise<Store>): void {
+  describe(`storage on ${name}`, () => {
+    test("connects, reports its version and applies every migration once", async () => {
+      const store = await fresh();
+      const info = await store.ping();
+      assert.ok(info.version.length > 0);
+      assert.deepEqual(await store.migrations(), [1, 2]);
+      if (reopen) {
+        const again = await reopen();
+        assert.deepEqual(await again.migrations(), [1, 2]);
+        await again.close();
+      }
+      await store.close();
+    });
+
+    test("survey drafts, revisions, publishing and versions", async () => {
+      const store = await fresh();
+      const row = await store.createSurvey(quotaSurvey);
+      assert.equal(row.title, "ප්‍රශ්නාවලිය — Quota survey ✓", "unicode titles round-trip");
+      await assert.rejects(store.createSurvey(quotaSurvey), /already exists/);
+      const auto = await store.createSurvey({ ...feedback, id: undefined } as unknown as Survey);
+      assert.equal(auto.id, "feedback");
+      const auto2 = await store.createSurvey({ ...feedback, id: undefined } as unknown as Survey);
+      assert.match(auto2.id, /^feedback-[0-9a-f]{6}$/);
+
+      const { row: r1, survey } = await store.getDraft("qs");
+      const saved = await store.saveDraft("qs", { ...survey, description: "v2" } as Survey, r1.revision);
+      assert.equal(saved.revision, r1.revision + 1);
+      await assert.rejects(store.saveDraft("qs", survey, r1.revision), /changed/);
+
+      assert.equal((await store.publish("qs", "first")).version, 1);
+      assert.equal((await store.publish("qs")).version, 2);
+      assert.deepEqual(
+        (await store.listVersions("qs")).map((v) => [v.version, v.note]),
+        [
+          [1, "first"],
+          [2, null],
+        ],
+      );
+      assert.equal((await store.getPublished("qs")).version, 2);
+      assert.equal((await store.getSurveyRow("qs")).status, "open");
+      await store.setStatus("feedback", "archived");
+      assert.deepEqual((await store.listSurveys()).map((s) => s.id).sort(), [auto2.id, "qs"].sort());
+      assert.deepEqual((await store.listSurveys({ status: "archived" })).map((s) => s.id), ["feedback"]);
+      await assert.rejects(store.getDraft("nope"), /No survey/);
+      await store.close();
+    });
+
+    test("responses keep comments and save the engine's accepted answers", async () => {
+      const store = await fresh();
+      await store.createSurvey(feedback);
+      await store.publish("fb");
+      const { response } = await store.submitResponse("fb", {
+        answers: { score: 5, team: "ops", fix: "forged" },
+        comments: { score: "Great service", fix: "never shown" },
+      });
+      assert.equal(response!.status, "complete");
+      assert.deepEqual(response!.answers, { score: 5, team: "sales" }, "read-only default kept, unseen page dropped");
+      assert.deepEqual(response!.comments, { score: "Great service" });
+      const bad = await store.submitResponse("fb", { answers: {} });
+      assert.equal(bad.response, null);
+      assert.ok(bad.issues.length > 0);
+      await store.close();
+    });
+
+    test("responses record quiz score, seed and timings in meta", async () => {
+      const store = await fresh();
+      await store.createSurvey({
+        schemaVersion: 1,
+        id: "qz",
+        title: "Quiz",
+        pages: [{ id: "p1", timeLimitSeconds: 20, questions: [{ id: "two", type: "open_text", inputType: "number", title: "1 + 1?", required: true, correctAnswer: 2 }] }],
+      });
+      await store.publish("qz");
+      const right = (await store.submitResponse("qz", { answers: { two: "2" }, seed: "abc", timings: { p1: 4 } })).response!;
+      assert.deepEqual(right.meta, { quiz: { score: 1, maxScore: 1, percent: 100 }, seed: "abc", timings: { p1: 4 } });
+      const late = (await store.submitResponse("qz", { answers: {}, timings: { p1: 25 } })).response!;
+      assert.equal(late.status, "complete");
+      assert.equal(late.meta.timedOut, "page");
+      await store.close();
+    });
+
+    test("partial responses, quotas, counts, paging and erasure", async () => {
+      const store = await fresh();
+      await store.createSurvey(quotaSurvey);
+      await store.publish("qs");
+      await assert.rejects(store.submitResponse("nope", { answers: {} }), /No survey/);
+      const partial = (await store.submitResponse("qs", { answers: {}, finished: false })).response!;
+      assert.equal(partial.status, "partial");
+      const done = (await store.submitResponse("qs", { answers: { role: "buyer" } }, { responseId: partial.id })).response!;
+      assert.equal(done.id, partial.id);
+      assert.equal(done.status, "complete");
+      await assert.rejects(store.submitResponse("qs", { answers: { role: "buyer" } }, { responseId: partial.id }), /already complete/);
+      await store.submitResponse("qs", { answers: { role: "buyer" } });
+      assert.deepEqual(await store.quotaCounts("qs"), { buyers: 2 });
+      const full = (await store.submitResponse("qs", { answers: { role: "buyer" } })).response!;
+      assert.equal(full.status, "quota_full");
+      await store.submitResponse("qs", { answers: { role: "user" }, language: "si", hidden: { src: "ශ්‍රී" } });
+
+      assert.deepEqual(await store.responseCounts("qs"), { partial: 0, complete: 3, screenout: 0, quota_full: 1 });
+      const all = await store.listResponses("qs", { status: ["complete", "quota_full"] });
+      assert.equal(all.length, 4);
+      assert.deepEqual(all.map((r) => r.answers.role), ["buyer", "buyer", "buyer", "user"], "oldest first");
+      assert.equal(all[3]!.hidden.src, "ශ්‍රී");
+      const page2 = await store.listResponses("qs", { status: ["complete"], limit: 2, offset: 1 });
+      assert.deepEqual(page2.map((r) => r.id), [all[1]!.id, all[3]!.id]);
+      assert.equal((await store.listResponses("qs", { since: "2999-01-01" })).length, 0);
+
+      await store.deleteResponse(done.id);
+      assert.deepEqual(await store.quotaCounts("qs"), { buyers: 1 }, "erasure gives the quota slot back");
+      assert.equal(await store.getResponse(done.id), null);
+      await assert.rejects(store.deleteResponse(done.id), /No response/);
+      await store.close();
+    });
+
+    test("contacts, lists and suppressions ignore email case", async () => {
+      const store = await fresh();
+      const a = await store.upsertContact({ email: "Ana@Example.com", name: "Ana", attributes: { tier: "gold" } });
+      const b = await store.upsertContact({ email: "ana@example.COM", consentSource: "import" });
+      assert.equal(a, b);
+      const c = await store.getContact(a);
+      assert.deepEqual([c!.email, c!.name, c!.attributes], ["Ana@Example.com", "Ana", { tier: "gold" }]);
+      await assert.rejects(store.upsertContact({ email: "not-an-email" }), /Invalid email/);
+
+      const list = await store.createList("Customers");
+      const z = await store.upsertContact({ email: "zed@example.com" });
+      await store.addToList(list, [a, z, a]);
+      await store.addToList(list, [z]);
+
+      const q = await store.enqueueEmail({ toEmail: "ZED@example.com", subject: "s", bodyHtml: "b" });
+      await store.suppress("Zed@Example.com", "unsubscribe", "test");
+      await store.suppress("zed@example.com", "manual");
+      assert.ok(await store.isSuppressed("zed@EXAMPLE.com"));
+      assert.equal((await store.findByToken(q.token))!.status, "suppressed", "queued mail to the address is stopped");
+      assert.deepEqual((await store.listSuppressions()).map((s) => s.reason), ["unsubscribe"]);
+      assert.equal((await store.enqueueEmail({ toEmail: "zed@example.com", subject: "s", bodyHtml: "b" }).then((e) => store.findByToken(e.token)))!.status, "suppressed");
+      assert.equal((await store.enqueueEmail({ toEmail: "zed@example.com", kind: "test", subject: "s", bodyHtml: "b" }).then((e) => store.findByToken(e.token)))!.status, "queued");
+      await store.close();
+    });
+
+    test("mail accounts, campaigns, the queue and reminders", async () => {
+      const store = await fresh();
+      await store.createSurvey(feedback);
+      await store.publish("fb");
+      const acct1 = await store.addMailAccount({ name: "Gmail", provider: "gmail", fromEmail: "me@example.com", config: { user: "me", pass: "p@ss ✓" }, isDefault: true });
+      const acct2 = await store.addMailAccount({ name: "SMTP", provider: "smtp", fromEmail: "x@example.com", config: { host: "h" }, ratePerMinute: 5, dailyLimit: 100, isDefault: true });
+      const accounts = await store.listMailAccounts();
+      assert.deepEqual(accounts.map((x) => [x.id, x.isDefault]), [
+        [acct1, false],
+        [acct2, true],
+      ]);
+      assert.deepEqual((await store.getMailAccountSecret(acct1)).config, { user: "me", pass: "p@ss ✓" });
+      await store.markMailAccountVerified(acct2);
+      assert.ok((await store.listMailAccounts())[1]!.verifiedAt);
+
+      const list = await store.createList("All");
+      const ids = [];
+      for (const e of ["a@example.com", "b@example.com", "c@example.com"]) ids.push(await store.upsertContact({ email: e }));
+      await store.addToList(list, ids);
+      await store.suppress("C@example.com", "bounce");
+      const campaign = await store.createCampaign({ surveyId: "fb", listId: list, accountId: acct2, subject: "Tell us", bodyHtml: "<p>Hi</p>" });
+      assert.equal((await store.getCampaign(campaign))!.surveyId, "fb");
+      assert.deepEqual(await store.enqueueCampaign(campaign), { queued: 2, skippedSuppressed: 1, skippedDuplicate: 0 });
+      assert.deepEqual(await store.enqueueCampaign(campaign), { queued: 0, skippedSuppressed: 1, skippedDuplicate: 2 });
+
+      const claimed = await store.claimDue(10);
+      assert.equal(claimed.length, 2);
+      assert.ok(claimed.every((r) => r.status === "sending" && r.attempts === 1));
+      assert.equal((await store.claimDue(10)).length, 0, "locked rows are not claimed twice");
+      const [first, second] = claimed;
+      await store.markSent(first!.id, "msg-1");
+      await store.markFailed(second!.id, "421 try later");
+      const retry = await store.findByToken(second!.token);
+      assert.equal(retry!.status, "queued");
+      assert.equal(retry!.lastError, "421 try later");
+      assert.ok(retry!.nextAttemptAt > new Date().toISOString());
+      const later = await store.claimDue(10, 120, new Date(Date.now() + 3_600_000));
+      assert.deepEqual(later.map((r) => r.id), [second!.id]);
+      await store.deferQueued(second!.id, new Date(Date.now() + 60_000).toISOString());
+      assert.equal((await store.findByToken(second!.token))!.attempts, 1);
+      await store.markFailed(second!.id, "550 no such user", { permanent: true });
+      assert.equal((await store.findByToken(second!.token))!.status, "failed");
+
+      assert.equal(await store.sentSince(acct2, new Date(Date.now() - 60_000).toISOString()), 1);
+      await store.submitResponse("fb", { answers: { score: 4 } }, { inviteId: first!.token });
+      assert.deepEqual(await store.queueStats(campaign), { sent: 1, failed: 1, responded: 1 });
+      assert.equal((await store.listQueue({ campaignId: campaign, limit: 1 })).length, 1);
+      assert.equal((await store.listQueue({ status: "sent" }))[0]!.id, first!.id);
+
+      // Pretend invites went out a week ago: one reminder for the unresponsive, none twice.
+      const fresh2 = await store.enqueueEmail({ campaignId: campaign, accountId: acct2, contactId: ids[1], toEmail: "b@example.com", subject: "Tell us", bodyHtml: "x", kind: "invite" });
+      await store.db.updateTable("email_queue").set({ status: "sent", sent_at: new Date(Date.now() - 7 * 86_400_000).toISOString() }).where("id", "=", fresh2.id).execute();
+      assert.equal(await store.enqueueReminders(campaign, 3), 1);
+      assert.equal(await store.enqueueReminders(campaign, 3), 0);
+
+      await store.setCampaignStatus(campaign, "cancelled");
+      assert.equal((await store.queueStats(campaign)).cancelled, 1, "the queued reminder is cancelled");
+      await store.audit("test", "done", campaign, { ok: true });
+      await store.audit("test", "again");
+      const audit = await store.db.selectFrom("audit_log").select(["id", "action"]).orderBy("id").execute();
+      assert.deepEqual(audit.map((r) => r.action), ["done", "again"]);
+      assert.ok(Number(audit[1]!.id) > Number(audit[0]!.id));
+      await store.close();
+    });
+  });
+}
+
+/** An empty, migrated store on a server engine: deletes every row first. */
+export async function freshServerStore(url: string): Promise<Store> {
+  const store = await Store.open(url, secrets);
+  for (const t of TABLES) await store.db.deleteFrom(t).execute();
+  return store;
+}
+
+export const testSecrets = secrets;

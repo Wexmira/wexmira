@@ -19,9 +19,9 @@ export function dataTools(ctx: Ctx) {
       title: "Publish survey",
       description: "Freeze the draft as a new version and open it for responses. Refused while the draft has errors. Earlier responses keep pointing at the version they answered.",
       input: z.object({ surveyId, note: z.string().optional().describe("What changed, for the version history.") }),
-      handler: ({ surveyId, note }) => {
-        const r = ctx.store.publish(surveyId, note);
-        ctx.store.audit("mcp", "publish_survey", surveyId, r);
+      handler: async ({ surveyId, note }) => {
+        const r = await ctx.store.publish(surveyId, note);
+        await ctx.store.audit("mcp", "publish_survey", surveyId, r);
         return { ...r, link: `${ctx.baseUrl.replace(/\/$/, "")}/s/${surveyId}` };
       },
     }),
@@ -30,9 +30,9 @@ export function dataTools(ctx: Ctx) {
       title: "Open, close or archive",
       description: "open: accept responses (needs a published version). closed: stop accepting. archived: hide from lists.",
       input: z.object({ surveyId, status: z.enum(["open", "closed", "archived"]) }),
-      handler: ({ surveyId, status }) => {
-        if (status === "open" && ctx.store.getSurveyRow(surveyId).publishedVersion === null) throw new ToolError("Publish the survey first.");
-        return ctx.store.setStatus(surveyId, status);
+      handler: async ({ surveyId, status }) => {
+        if (status === "open" && (await ctx.store.getSurveyRow(surveyId)).publishedVersion === null) throw new ToolError("Publish the survey first.");
+        return await ctx.store.setStatus(surveyId, status);
       },
     }),
     tool({
@@ -41,7 +41,7 @@ export function dataTools(ctx: Ctx) {
       description: "Published versions of a survey with dates and notes.",
       input: z.object({ surveyId }),
       readOnly: true,
-      handler: ({ surveyId }) => ctx.store.listVersions(surveyId),
+      handler: async ({ surveyId }) => await ctx.store.listVersions(surveyId),
     }),
     tool({
       name: "response_summary",
@@ -49,10 +49,10 @@ export function dataTools(ctx: Ctx) {
       description: "Responses by status (complete, partial, screenout, quota_full), quota counts and completion rate.",
       input: z.object({ surveyId }),
       readOnly: true,
-      handler: ({ surveyId }) => {
-        const counts = ctx.store.responseCounts(surveyId);
+      handler: async ({ surveyId }) => {
+        const counts = await ctx.store.responseCounts(surveyId);
         const started = Object.values(counts).reduce((a, b) => a + b, 0);
-        return { counts, started, completionRate: started ? counts.complete / started : null, quotas: ctx.store.quotaCounts(surveyId) };
+        return { counts, started, completionRate: started ? counts.complete / started : null, quotas: await ctx.store.quotaCounts(surveyId) };
       },
     }),
     tool({
@@ -61,8 +61,8 @@ export function dataTools(ctx: Ctx) {
       description: "Stored responses (answers, hidden fields, variables, ending). Paged with limit/offset.",
       input: z.object({ surveyId, status: statuses, since: z.string().optional().describe("ISO time; only responses updated since."), limit: z.number().int().min(1).max(500).optional(), offset: z.number().int().min(0).optional() }),
       readOnly: true,
-      handler: ({ surveyId, status, since, limit, offset }) =>
-        ctx.store.listResponses(surveyId, { status: status ?? ["complete"], ...(since ? { since } : {}), limit: limit ?? 50, offset: offset ?? 0 }),
+      handler: async ({ surveyId, status, since, limit, offset }) =>
+        await ctx.store.listResponses(surveyId, { status: status ?? ["complete"], ...(since ? { since } : {}), limit: limit ?? 50, offset: offset ?? 0 }),
     }),
     tool({
       name: "delete_response",
@@ -70,9 +70,9 @@ export function dataTools(ctx: Ctx) {
       description: "Permanently delete one response (e.g. a GDPR erasure request). Its quota slot is released.",
       input: z.object({ responseId: z.string() }),
       destructive: true,
-      handler: ({ responseId }) => {
-        ctx.store.deleteResponse(responseId);
-        ctx.store.audit("mcp", "delete_response", responseId);
+      handler: async ({ responseId }) => {
+        await ctx.store.deleteResponse(responseId);
+        await ctx.store.audit("mcp", "delete_response", responseId);
         return { deleted: responseId };
       },
     }),
@@ -90,8 +90,8 @@ export function dataTools(ctx: Ctx) {
         path: z.string().optional().describe("Output file. Default: <export dir>/<survey>-<date>.<format>."),
       }),
       handler: async ({ surveyId, format, status, labels, version, path }) => {
-        const { survey } = ctx.store.getPublished(surveyId, version);
-        const responses = ctx.store.listResponses(surveyId, { status: status ?? ["complete"] });
+        const { survey } = await ctx.store.getPublished(surveyId, version);
+        const responses = await ctx.store.listResponses(surveyId, { status: status ?? ["complete"] });
         const out = resolve(path ?? `${ctx.exportDir}/${surveyId}-${new Date().toISOString().slice(0, 10)}.${format}`);
         mkdirSync(resolve(out, ".."), { recursive: true });
         let warnings: string[] = [];

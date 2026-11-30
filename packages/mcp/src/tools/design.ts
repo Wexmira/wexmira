@@ -57,7 +57,7 @@ export function designTools(ctx: Ctx) {
       description: "All surveys (not archived) with status, revision and published version.",
       input: z.object({ status: z.enum(["draft", "open", "closed", "archived"]).optional() }),
       readOnly: true,
-      handler: ({ status }) => ctx.store.listSurveys(status ? { status } : {}),
+      handler: async ({ status }) => await ctx.store.listSurveys(status ? { status } : {}),
     }),
     tool({
       name: "get_survey",
@@ -66,8 +66,8 @@ export function designTools(ctx: Ctx) {
         "The draft survey JSON, its revision, a one-line-per-element outline and open validation problems. Use format 'outline' for a cheap overview before editing.",
       input: z.object({ surveyId, format: z.enum(["full", "outline"]).optional().describe("Default full.") }),
       readOnly: true,
-      handler: ({ surveyId, format }) => {
-        const { row, survey } = ctx.store.getDraft(surveyId);
+      handler: async ({ surveyId, format }) => {
+        const { row, survey } = await ctx.store.getDraft(surveyId);
         const check = validateSurvey(survey);
         return {
           ...row,
@@ -90,7 +90,7 @@ export function designTools(ctx: Ctx) {
           .describe("Default: question types only, plus the list of parts. 'expressions' = formula syntax and functions."),
       }),
       readOnly: true,
-      handler: ({ part }) => {
+      handler: async ({ part }) => {
         if (!part) return { questionTypes: QUESTION_TYPES, parts: ["survey", "question", "page", "condition", "ending", "quota", "welcome", "theme", "settings", "expressions"] };
         if (part === "expressions") return EXPRESSIONS;
         const map = { survey: Survey, question: Question, page: Page, condition: Condition, ending: Ending, quota: Quota, welcome: Welcome, theme: Theme, settings: Settings };
@@ -108,7 +108,7 @@ export function designTools(ctx: Ctx) {
         defaultLanguage: LanguageCode.optional(),
         survey: z.record(z.string(), z.unknown()).optional().describe("Full survey JSON. Overrides title/id/defaultLanguage."),
       }),
-      handler: ({ title, id, defaultLanguage, survey }) => {
+      handler: async ({ title, id, defaultLanguage, survey }) => {
         let doc: Survey;
         if (survey) {
           const shape = Survey.safeParse(survey);
@@ -118,10 +118,10 @@ export function designTools(ctx: Ctx) {
           if (!title) throw new ToolError("Give a title or a full survey.");
           doc = ops.newSurvey(title, { ...(id ? { id } : {}), ...(defaultLanguage ? { defaultLanguage } : {}) });
         }
-        const row = ctx.store.createSurvey(doc);
-        ctx.store.audit("mcp", "create_survey", row.id);
-        const check = validateSurvey(ctx.store.getDraft(row.id).survey);
-        return { ...row, ok: check.ok, errors: check.errors, warnings: check.warnings, outline: ops.outline(ctx.store.getDraft(row.id).survey) };
+        const row = await ctx.store.createSurvey(doc);
+        await ctx.store.audit("mcp", "create_survey", row.id);
+        const check = validateSurvey((await ctx.store.getDraft(row.id)).survey);
+        return { ...row, ok: check.ok, errors: check.errors, warnings: check.warnings, outline: ops.outline((await ctx.store.getDraft(row.id)).survey) };
       },
     }),
     tool({
@@ -130,7 +130,7 @@ export function designTools(ctx: Ctx) {
       description: "Overwrite the draft with a complete survey JSON. Prefer the specific edit tools for small changes.",
       input: z.object({ surveyId, survey: z.record(z.string(), z.unknown()), expectedRevision }),
       destructive: true,
-      handler: ({ surveyId, survey, expectedRevision }) => edit(ctx, surveyId, () => survey as Survey, expectedRevision),
+      handler: async ({ surveyId, survey, expectedRevision }) => edit(ctx, surveyId, () => survey as Survey, expectedRevision),
     }),
     tool({
       name: "validate_survey",
@@ -138,8 +138,8 @@ export function designTools(ctx: Ctx) {
       description: "Check a stored draft (surveyId) or any survey JSON (survey) without saving. Returns errors and warnings with JSON paths.",
       input: z.object({ surveyId: surveyId.optional(), survey: z.record(z.string(), z.unknown()).optional() }),
       readOnly: true,
-      handler: ({ surveyId, survey }) => {
-        const doc = survey ?? (surveyId ? ctx.store.getDraft(surveyId).survey : undefined);
+      handler: async ({ surveyId, survey }) => {
+        const doc = survey ?? (surveyId ? (await ctx.store.getDraft(surveyId)).survey : undefined);
         if (!doc) throw new ToolError("Give surveyId or survey.");
         const r = validateSurvey(doc);
         return { ok: r.ok, errors: r.errors, warnings: r.warnings };
@@ -160,21 +160,21 @@ export function designTools(ctx: Ctx) {
         theme: Theme.nullable().optional(),
         expectedRevision,
       }),
-      handler: ({ surveyId, expectedRevision, ...patch }) => edit(ctx, surveyId, (s) => ops.updateSurvey(s, patch), expectedRevision),
+      handler: async ({ surveyId, expectedRevision, ...patch }) => edit(ctx, surveyId, (s) => ops.updateSurvey(s, patch), expectedRevision),
     }),
     tool({
       name: "set_welcome_page",
       title: "Set welcome page",
       description: "Add or replace the welcome page shown before the first page (title, message, button label, image, estimated minutes). welcome: null removes it.",
       input: z.object({ surveyId, welcome: Welcome.nullable(), expectedRevision }),
-      handler: ({ surveyId, welcome, expectedRevision }) => edit(ctx, surveyId, (s) => ops.setWelcome(s, welcome), expectedRevision),
+      handler: async ({ surveyId, welcome, expectedRevision }) => edit(ctx, surveyId, (s) => ops.setWelcome(s, welcome), expectedRevision),
     }),
     tool({
       name: "add_page",
       title: "Add page",
       description: "Insert a page with its questions, after a given page or at an index (default: last). Logic can be added later with add_logic_rule.",
       input: z.object({ surveyId, page: Page, after: Id.optional(), index: z.number().int().min(0).optional(), expectedRevision }),
-      handler: ({ surveyId, page, after, index, expectedRevision }) =>
+      handler: async ({ surveyId, page, after, index, expectedRevision }) =>
         edit(ctx, surveyId, (s) => ops.addPage(s, page, { ...(after ? { after } : {}), ...(index !== undefined ? { index } : {}) }), expectedRevision),
     }),
     tool({
@@ -192,7 +192,7 @@ export function designTools(ctx: Ctx) {
         timeLimitSeconds: z.number().int().min(5).nullable().optional(),
         expectedRevision,
       }),
-      handler: ({ surveyId, pageId, expectedRevision, ...patch }) => edit(ctx, surveyId, (s) => ops.updatePage(s, pageId, patch), expectedRevision),
+      handler: async ({ surveyId, pageId, expectedRevision, ...patch }) => edit(ctx, surveyId, (s) => ops.updatePage(s, pageId, patch), expectedRevision),
     }),
     tool({
       name: "remove_page",
@@ -200,28 +200,28 @@ export function designTools(ctx: Ctx) {
       description: "Delete a page and its questions. Rules that point at it are reported as errors afterwards.",
       input: z.object({ surveyId, pageId: Id, expectedRevision }),
       destructive: true,
-      handler: ({ surveyId, pageId, expectedRevision }) => edit(ctx, surveyId, (s) => ops.removePage(s, pageId), expectedRevision),
+      handler: async ({ surveyId, pageId, expectedRevision }) => edit(ctx, surveyId, (s) => ops.removePage(s, pageId), expectedRevision),
     }),
     tool({
       name: "move_page",
       title: "Move page",
       description: "Move a page to a new 0-based position.",
       input: z.object({ surveyId, pageId: Id, index: z.number().int().min(0), expectedRevision }),
-      handler: ({ surveyId, pageId, index, expectedRevision }) => edit(ctx, surveyId, (s) => ops.movePage(s, pageId, index), expectedRevision),
+      handler: async ({ surveyId, pageId, index, expectedRevision }) => edit(ctx, surveyId, (s) => ops.movePage(s, pageId, index), expectedRevision),
     }),
     tool({
       name: "add_question",
       title: "Add question",
       description: `Add a question to a page, a panel or a dynamic panel's template (pageId = the page, panel or dynamic panel id; default: at the end). Types: ${QUESTION_TYPES.join(", ")}. See get_survey_format part 'question' for every field.`,
       input: z.object({ surveyId, pageId: Id.describe("Page, panel or dynamic panel id."), question: Question, index: z.number().int().min(0).optional(), expectedRevision }),
-      handler: ({ surveyId, pageId, question, index, expectedRevision }) => edit(ctx, surveyId, (s) => ops.addQuestion(s, pageId, question, index), expectedRevision),
+      handler: async ({ surveyId, pageId, question, index, expectedRevision }) => edit(ctx, surveyId, (s) => ops.addQuestion(s, pageId, question, index), expectedRevision),
     }),
     tool({
       name: "update_question",
       title: "Update question",
       description: "Patch a question's fields (title, options, required, validation...). Keys set to null are removed. The id cannot change here: use rename_id.",
       input: z.object({ surveyId, questionId: Id, patch: z.record(z.string(), z.unknown()), expectedRevision }),
-      handler: ({ surveyId, questionId, patch, expectedRevision }) => edit(ctx, surveyId, (s) => ops.updateQuestion(s, questionId, patch), expectedRevision),
+      handler: async ({ surveyId, questionId, patch, expectedRevision }) => edit(ctx, surveyId, (s) => ops.updateQuestion(s, questionId, patch), expectedRevision),
     }),
     tool({
       name: "remove_question",
@@ -229,21 +229,21 @@ export function designTools(ctx: Ctx) {
       description: "Delete a question. Conditions that use it are reported as errors afterwards.",
       input: z.object({ surveyId, questionId: Id, expectedRevision }),
       destructive: true,
-      handler: ({ surveyId, questionId, expectedRevision }) => edit(ctx, surveyId, (s) => ops.removeQuestion(s, questionId), expectedRevision),
+      handler: async ({ surveyId, questionId, expectedRevision }) => edit(ctx, surveyId, (s) => ops.removeQuestion(s, questionId), expectedRevision),
     }),
     tool({
       name: "move_question",
       title: "Move question",
       description: "Move a question to another page, panel or dynamic panel template and/or position. Panels can't go inside panels.",
       input: z.object({ surveyId, questionId: Id, toPageId: Id.describe("Page, panel or dynamic panel id."), index: z.number().int().min(0).optional(), expectedRevision }),
-      handler: ({ surveyId, questionId, toPageId, index, expectedRevision }) => edit(ctx, surveyId, (s) => ops.moveQuestion(s, questionId, toPageId, index), expectedRevision),
+      handler: async ({ surveyId, questionId, toPageId, index, expectedRevision }) => edit(ctx, surveyId, (s) => ops.moveQuestion(s, questionId, toPageId, index), expectedRevision),
     }),
     tool({
       name: "rename_id",
       title: "Rename id",
       description: "Rename a page, question, ending, variable, hidden field, quota or rule id, updating every condition, jump and piping token that uses it.",
       input: z.object({ surveyId, from: Id, to: Id, expectedRevision }),
-      handler: ({ surveyId, from, to, expectedRevision }) => edit(ctx, surveyId, (s) => ops.renameId(s, from, to), expectedRevision),
+      handler: async ({ surveyId, from, to, expectedRevision }) => edit(ctx, surveyId, (s) => ops.renameId(s, from, to), expectedRevision),
     }),
     tool({
       name: "set_ending",
@@ -251,7 +251,7 @@ export function designTools(ctx: Ctx) {
       description:
         "Add or replace an end page by id. kind: complete (thank-you), screenout (not eligible) or quota_full (their group is full). Optional redirectUrl.",
       input: z.object({ surveyId, ending: Ending, expectedRevision }),
-      handler: ({ surveyId, ending, expectedRevision }) => edit(ctx, surveyId, (s) => ops.upsertEnding(s, ending), expectedRevision),
+      handler: async ({ surveyId, ending, expectedRevision }) => edit(ctx, surveyId, (s) => ops.upsertEnding(s, ending), expectedRevision),
     }),
     tool({
       name: "remove_ending",
@@ -259,14 +259,14 @@ export function designTools(ctx: Ctx) {
       description: "Delete an end page.",
       input: z.object({ surveyId, endingId: Id, expectedRevision }),
       destructive: true,
-      handler: ({ surveyId, endingId, expectedRevision }) => edit(ctx, surveyId, (s) => ops.removeEnding(s, endingId), expectedRevision),
+      handler: async ({ surveyId, endingId, expectedRevision }) => edit(ctx, surveyId, (s) => ops.removeEnding(s, endingId), expectedRevision),
     }),
     tool({
       name: "set_variable",
       title: "Add or update variable",
       description: "Declare a survey variable (number or text) for scoring, counters or piping ({{var.id}}). Set it with setVariable actions in logic rules.",
       input: z.object({ surveyId, variable: Variable, remove: z.boolean().optional(), expectedRevision }),
-      handler: ({ surveyId, variable, remove, expectedRevision }) =>
+      handler: async ({ surveyId, variable, remove, expectedRevision }) =>
         edit(ctx, surveyId, (s) => (remove ? ops.removeVariable(s, variable.id) : ops.upsertVariable(s, variable)), expectedRevision),
     }),
     tool({
@@ -274,7 +274,7 @@ export function designTools(ctx: Ctx) {
       title: "Add or update hidden field",
       description: "Declare a hidden field filled from the link (?id=value) or the invitation's contact attributes, e.g. customer_id or segment. Usable in conditions, quotas and piping.",
       input: z.object({ surveyId, field: HiddenField, remove: z.boolean().optional(), expectedRevision }),
-      handler: ({ surveyId, field, remove, expectedRevision }) =>
+      handler: async ({ surveyId, field, remove, expectedRevision }) =>
         edit(ctx, surveyId, (s) => (remove ? ops.removeHiddenField(s, field.id) : ops.upsertHiddenField(s, field)), expectedRevision),
     }),
     tool({
@@ -286,7 +286,7 @@ export function designTools(ctx: Ctx) {
         json: z.union([z.string(), z.record(z.string(), z.unknown())]).describe("The SurveyJS JSON, as an object or a JSON string."),
         id: Id.optional().describe("Optional slug for the new survey."),
       }),
-      handler: ({ json, id }) => {
+      handler: async ({ json, id }) => {
         let parsed: unknown = json;
         if (typeof json === "string") {
           try {
@@ -301,10 +301,10 @@ export function designTools(ctx: Ctx) {
         } catch (e) {
           throw new ToolError((e as Error).message);
         }
-        const row = ctx.store.createSurvey(imported.survey);
-        ctx.store.audit("mcp", "import_surveyjs_json", row.id, { warnings: imported.warnings.length });
-        const check = validateSurvey(ctx.store.getDraft(row.id).survey);
-        return { ...row, importWarnings: imported.warnings, ok: check.ok, errors: check.errors, warnings: check.warnings, outline: ops.outline(ctx.store.getDraft(row.id).survey) };
+        const row = await ctx.store.createSurvey(imported.survey);
+        await ctx.store.audit("mcp", "import_surveyjs_json", row.id, { warnings: imported.warnings.length });
+        const check = validateSurvey((await ctx.store.getDraft(row.id)).survey);
+        return { ...row, importWarnings: imported.warnings, ok: check.ok, errors: check.errors, warnings: check.warnings, outline: ops.outline((await ctx.store.getDraft(row.id)).survey) };
       },
     }),
     tool({
@@ -312,7 +312,7 @@ export function designTools(ctx: Ctx) {
       title: "Duplicate page",
       description: "Copy a page (with its questions and rules) right after itself, or at index. Copies get fresh ids (<id>_copy); references inside the copy point to the copy.",
       input: z.object({ surveyId, pageId: Id, newId: Id.optional(), index: z.number().int().min(0).optional(), expectedRevision }),
-      handler: ({ surveyId, pageId, newId, index, expectedRevision }) =>
+      handler: async ({ surveyId, pageId, newId, index, expectedRevision }) =>
         edit(ctx, surveyId, (s) => ops.duplicatePage(s, pageId, { ...(newId ? { newId } : {}), ...(index !== undefined ? { index } : {}) }), expectedRevision),
     }),
     tool({
@@ -320,7 +320,7 @@ export function designTools(ctx: Ctx) {
       title: "Duplicate question",
       description: "Copy a question (or a whole panel) right after itself with fresh ids (<id>_copy, or newId).",
       input: z.object({ surveyId, questionId: Id, newId: Id.optional(), expectedRevision }),
-      handler: ({ surveyId, questionId, newId, expectedRevision }) => edit(ctx, surveyId, (s) => ops.duplicateQuestion(s, questionId, newId ? { newId } : {}), expectedRevision),
+      handler: async ({ surveyId, questionId, newId, expectedRevision }) => edit(ctx, surveyId, (s) => ops.duplicateQuestion(s, questionId, newId ? { newId } : {}), expectedRevision),
     }),
     tool({
       name: "set_randomization",
@@ -336,7 +336,7 @@ export function designTools(ctx: Ctx) {
         randomGroup: Id.nullable().optional().describe("Pages: group id, null to remove."),
         expectedRevision,
       }),
-      handler: ({ surveyId, targetId, randomize, fixedOptions, randomizeQuestions, randomGroup, expectedRevision }) =>
+      handler: async ({ surveyId, targetId, randomize, fixedOptions, randomizeQuestions, randomGroup, expectedRevision }) =>
         edit(
           ctx,
           surveyId,
@@ -371,8 +371,8 @@ export function designTools(ctx: Ctx) {
       description: "Every translatable text by key (survey.title, <questionId>.title, <questionId>.options.<optionId>...) with the default-language source and the translation for a language (null when missing).",
       input: z.object({ surveyId, language: LanguageCode, missingOnly: z.boolean().optional() }),
       readOnly: true,
-      handler: ({ surveyId, language, missingOnly }) => {
-        const texts = ops.getTranslations(ctx.store.getDraft(surveyId).survey, language);
+      handler: async ({ surveyId, language, missingOnly }) => {
+        const texts = ops.getTranslations((await ctx.store.getDraft(surveyId)).survey, language);
         const shown = missingOnly ? texts.filter((t) => t.translation === null) : texts;
         return { language, total: texts.length, missing: texts.filter((t) => t.translation === null).length, texts: shown };
       },
@@ -382,7 +382,7 @@ export function designTools(ctx: Ctx) {
       title: "Set translations",
       description: "Set texts in a language by key (from get_translations), e.g. { \"nps.title\": \"...\" }. Adds the language to the survey's languages. Works for the default language too (replaces the source text).",
       input: z.object({ surveyId, language: LanguageCode, texts: z.record(z.string(), z.string().min(1)), expectedRevision }),
-      handler: ({ surveyId, language, texts, expectedRevision }) => edit(ctx, surveyId, (s) => ops.setTranslations(s, language, texts), expectedRevision),
+      handler: async ({ surveyId, language, texts, expectedRevision }) => edit(ctx, surveyId, (s) => ops.setTranslations(s, language, texts), expectedRevision),
     }),
   ];
 }

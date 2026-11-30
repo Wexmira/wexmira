@@ -8,20 +8,20 @@ import { createApp } from "./app.js";
 
 const body = async (r: Response): Promise<any> => r.json();
 
-const store = new Store(":memory:");
+const store = await Store.open(":memory:");
 const app = createApp({ store, apiKey: "k-test" });
 let base = "";
 
 before(async () => {
   const survey = JSON.parse(readFileSync(new URL("../../../packages/schema/examples/cx-nps.json", import.meta.url), "utf8")) as Survey;
-  store.createSurvey(survey);
-  store.publish("cx-nps-2027q1");
+  await store.createSurvey(survey);
+  await store.publish("cx-nps-2027q1");
   await new Promise<void>((r) => app.listen(0, r));
   base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
 });
-after(() => {
+after(async () => {
   app.close();
-  store.close();
+  await store.close();
 });
 
 test("public survey and response collection", async () => {
@@ -41,12 +41,12 @@ test("partial responses can be continued", async () => {
 });
 
 test("one-click unsubscribe (RFC 8058) suppresses the address", async () => {
-  const { token } = store.enqueueEmail({ toEmail: "x@example.com", subject: "s", bodyHtml: "b" });
+  const { token } = await store.enqueueEmail({ toEmail: "x@example.com", subject: "s", bodyHtml: "b" });
   const page = await fetch(`${base}/u/${token}`);
   assert.match(await page.text(), /Unsubscribe/);
   const r = await fetch(`${base}/u/${token}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click" });
   assert.equal(r.status, 200);
-  assert.ok(store.isSuppressed("X@example.com"));
+  assert.ok(await store.isSuppressed("X@example.com"));
 });
 
 test("admin export needs the API key", async () => {

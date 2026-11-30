@@ -1,12 +1,44 @@
 /**
  * Schema migrations, applied in order and recorded in schema_migrations.
  * Never edit a shipped migration: add a new one. Timestamps are ISO 8601 UTC
- * text, JSON columns are TEXT, ids are text (uuid or slug).
+ * text, JSON columns are long text, ids are text (uuid or slug).
+ *
+ * Each migration has an `up` built with Kysely's schema builder, which runs on
+ * every engine. Migrations 1 and 2 also keep the exact SQLite SQL they
+ * shipped with, so SQLite databases made before the multi-engine change and
+ * new ones have the same schema.
  */
-export const MIGRATIONS: { id: number; sql: string }[] = [
-  {
-    id: 1,
-    sql: `
+import { sql, type ColumnDefinitionBuilder, type CreateTableBuilder, type Kysely } from "kysely";
+import type { DialectName } from "./config.js";
+
+export interface Migration {
+  id: number;
+  /** SQLite-only SQL (several statements). Used instead of `up` on SQLite when present. */
+  sqlite?: string;
+  up: (db: Kysely<any>, dialect: DialectName) => Promise<void>;
+}
+
+/** Column types per engine. MySQL and SQL Server cannot index unbounded text, so keys are varchar. */
+export function columnTypes(d: DialectName) {
+  const t = {
+    sqlite: { id: "text", short: "text", long: "text" },
+    postgres: { id: "text", short: "text", long: "text" },
+    mysql: { id: "varchar(191)", short: "varchar(255)", long: "longtext" },
+    mssql: { id: "nvarchar(200)", short: "nvarchar(255)", long: "nvarchar(max)" },
+  }[d];
+  return { id: sql.raw(t.id), short: sql.raw(t.short), long: sql.raw(t.long), int: sql.raw(d === "mssql" ? "int" : "integer") };
+}
+
+const inList = (col: string, values: string[]) => sql.raw(`${col} in (${values.map((v) => `'${v}'`).join(",")})`);
+const nn = (c: ColumnDefinitionBuilder) => c.notNull();
+
+/** Table options: MySQL/MariaDB get utf8mb4 with a case-insensitive collation (emails compare without case). */
+function table(db: Kysely<any>, d: DialectName, name: string): CreateTableBuilder<string, never> {
+  const b = db.schema.createTable(name);
+  return d === "mysql" ? b.modifyEnd(sql`engine=InnoDB default charset=utf8mb4 collate=utf8mb4_unicode_ci`) : b;
+}
+
+const SQLITE_1 = `
 CREATE TABLE surveys (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -159,14 +191,191 @@ CREATE TABLE audit_log (
   target TEXT,
   detail_json TEXT
 );
-`,
-  },
+`;
+
+/** Migration 1 for every engine: the same tables, columns and constraints as SQLITE_1. */
+async function baseline(db: Kysely<any>, d: DialectName): Promise<void> {
+  const T = columnTypes(d);
+  const time = T.short;
+
+  await table(db, d, "surveys")
+    .addColumn("id", T.id, (c) => c.primaryKey())
+    .addColumn("title", T.long, nn)
+    .addColumn("status", T.short, (c) => c.notNull().defaultTo("draft").check(inList("status", ["draft", "open", "closed", "archived"])))
+    .addColumn("draft_json", T.long, nn)
+    .addColumn("revision", T.int, (c) => c.notNull().defaultTo(1))
+    .addColumn("published_version", T.int)
+    .addColumn("created_at", time, nn)
+    .addColumn("updated_at", time, nn)
+    .execute();
+
+  await table(db, d, "survey_versions")
+    .addColumn("survey_id", T.id, (c) => c.notNull().references("surveys.id").onDelete("cascade"))
+    .addColumn("version", T.int, nn)
+    .addColumn("survey_json", T.long, nn)
+    .addColumn("published_at", time, nn)
+    .addColumn("note", T.long)
+    .addPrimaryKeyConstraint("survey_versions_pk", ["survey_id", "version"])
+    .execute();
+
+  await table(db, d, "responses")
+    .addColumn("id", T.id, (c) => c.primaryKey())
+    .addColumn("survey_id", T.id, (c) => c.notNull().references("surveys.id").onDelete("cascade"))
+    .addColumn("version", T.int, nn)
+    .addColumn("status", T.short, (c) => c.notNull().check(inList("status", ["partial", "complete", "screenout", "quota_full"])))
+    .addColumn("answers_json", T.long, nn)
+    .addColumn("other_json", T.long)
+    .addColumn("hidden_json", T.long)
+    .addColumn("variables_json", T.long)
+    .addColumn("quotas_json", T.long)
+    .addColumn("ending", T.id)
+    .addColumn("language", T.short)
+    .addColumn("contact_id", T.id)
+    .addColumn("invite_id", T.short)
+    .addColumn("started_at", time, nn)
+    .addColumn("updated_at", time, nn)
+    .addColumn("completed_at", time)
+    .execute();
+  await db.schema.createIndex("responses_survey").on("responses").columns(["survey_id", "status"]).execute();
+
+  await table(db, d, "quota_counts")
+    .addColumn("survey_id", T.id, nn)
+    .addColumn("quota_id", T.id, nn)
+    .addColumn("count", T.int, (c) => c.notNull().defaultTo(0))
+    .addPrimaryKeyConstraint("quota_counts_pk", ["survey_id", "quota_id"])
+    .execute();
+
+  await table(db, d, "contacts")
+    .addColumn("id", T.id, (c) => c.primaryKey())
+    .addColumn("email", T.short, (c) => c.notNull().unique())
+    .addColumn("name", T.short)
+    .addColumn("attributes_json", T.long)
+    .addColumn("consent_source", T.short)
+    .addColumn("consent_at", time)
+    .addColumn("created_at", time, nn)
+    .execute();
+
+  await table(db, d, "lists").addColumn("id", T.id, (c) => c.primaryKey()).addColumn("name", T.short, nn).addColumn("created_at", time, nn).execute();
+  await table(db, d, "list_members")
+    .addColumn("list_id", T.id, (c) => c.notNull().references("lists.id").onDelete("cascade"))
+    .addColumn("contact_id", T.id, (c) => c.notNull().references("contacts.id").onDelete("cascade"))
+    .addPrimaryKeyConstraint("list_members_pk", ["list_id", "contact_id"])
+    .execute();
+
+  await table(db, d, "suppressions")
+    .addColumn("email", T.short, (c) => c.primaryKey())
+    .addColumn("reason", T.short, (c) => c.notNull().check(inList("reason", ["unsubscribe", "bounce", "complaint", "manual"])))
+    .addColumn("scope", T.short, (c) => c.notNull().defaultTo("all"))
+    .addColumn("detail", T.long)
+    .addColumn("created_at", time, nn)
+    .execute();
+
+  if (d === "postgres") {
+    // PostgreSQL and CockroachDB compare text with case; the other engines use case-insensitive collations.
+    await db.schema.createIndex("contacts_email_ci").on("contacts").unique().expression(sql`lower(email)`).execute();
+    await db.schema.createIndex("suppressions_email_ci").on("suppressions").unique().expression(sql`lower(email)`).execute();
+  }
+
+  await table(db, d, "mail_accounts")
+    .addColumn("id", T.id, (c) => c.primaryKey())
+    .addColumn("name", T.short, nn)
+    .addColumn("provider", T.short, nn)
+    .addColumn("from_email", T.short, nn)
+    .addColumn("from_name", T.short)
+    .addColumn("reply_to", T.short)
+    .addColumn("config_enc", T.long, nn)
+    .addColumn("rate_per_minute", T.int, (c) => c.notNull().defaultTo(20))
+    .addColumn("daily_limit", T.int)
+    .addColumn("is_default", T.int, (c) => c.notNull().defaultTo(0))
+    .addColumn("verified_at", time)
+    .addColumn("created_at", time, nn)
+    .execute();
+
+  await table(db, d, "campaigns")
+    .addColumn("id", T.id, (c) => c.primaryKey())
+    .addColumn("survey_id", T.id, (c) => c.notNull().references("surveys.id").onDelete("cascade"))
+    .addColumn("list_id", T.id, (c) => c.references("lists.id"))
+    .addColumn("account_id", T.id, (c) => c.references("mail_accounts.id"))
+    .addColumn("subject", T.long, nn)
+    .addColumn("body_html", T.long, nn)
+    .addColumn("body_text", T.long)
+    .addColumn("reminders_json", T.long)
+    .addColumn("status", T.short, (c) => c.notNull().defaultTo("draft").check(inList("status", ["draft", "scheduled", "sending", "paused", "done", "cancelled"])))
+    .addColumn("send_at", time)
+    .addColumn("created_at", time, nn)
+    .execute();
+
+  await table(db, d, "email_queue")
+    .addColumn("id", T.id, (c) => c.primaryKey())
+    .addColumn("campaign_id", T.id, (c) => c.references("campaigns.id").onDelete("cascade"))
+    .addColumn("account_id", T.id, (c) => c.references("mail_accounts.id"))
+    .addColumn("contact_id", T.id)
+    .addColumn("to_email", T.short, nn)
+    .addColumn("kind", T.short, (c) => c.notNull().defaultTo("invite").check(inList("kind", ["invite", "reminder", "test", "notification"])))
+    .addColumn("token", T.id, (c) => c.notNull().unique())
+    .addColumn("subject", T.long, nn)
+    .addColumn("body_html", T.long, nn)
+    .addColumn("body_text", T.long)
+    .addColumn("status", T.short, (c) => c.notNull().defaultTo("queued").check(inList("status", ["queued", "sending", "sent", "failed", "cancelled", "suppressed", "bounced"])))
+    .addColumn("attempts", T.int, (c) => c.notNull().defaultTo(0))
+    .addColumn("next_attempt_at", time, nn)
+    .addColumn("locked_until", time)
+    .addColumn("last_error", T.long)
+    .addColumn("provider_message_id", T.short)
+    .addColumn("sent_at", time)
+    .addColumn("opened_at", time)
+    .addColumn("clicked_at", time)
+    .addColumn("responded_at", time)
+    .addColumn("created_at", time, nn)
+    .execute();
+  await db.schema.createIndex("email_queue_due").on("email_queue").columns(["status", "next_attempt_at"]).execute();
+
+  await table(db, d, "api_keys")
+    .addColumn("id", T.id, (c) => c.primaryKey())
+    .addColumn("name", T.short, nn)
+    .addColumn("key_hash", T.id, (c) => c.notNull().unique())
+    .addColumn("scopes", T.short, (c) => c.notNull().defaultTo("all"))
+    .addColumn("created_at", time, nn)
+    .addColumn("last_used_at", time)
+    .execute();
+
+  const audit = table(db, d, "audit_log");
+  await (d === "postgres"
+    ? audit.addColumn("id", "serial", (c) => c.primaryKey())
+    : d === "mssql"
+      ? audit.addColumn("id", T.int, (c) => c.identity().primaryKey())
+      : audit.addColumn("id", T.int, (c) => c.autoIncrement().primaryKey()))
+    .addColumn("at", time, nn)
+    .addColumn("actor", T.short, nn)
+    .addColumn("action", T.short, nn)
+    .addColumn("target", T.long)
+    .addColumn("detail_json", T.long)
+    .execute();
+}
+
+export const MIGRATIONS: Migration[] = [
+  { id: 1, sqlite: SQLITE_1, up: baseline },
   {
     id: 2,
-    sql: `
--- M1: comment boxes (allowComment) and per-response metadata (quiz score, randomisation seed, timings).
+    // M1: comment boxes (allowComment) and per-response metadata (quiz score, randomisation seed, timings).
+    sqlite: `
 ALTER TABLE responses ADD COLUMN comments_json TEXT;
 ALTER TABLE responses ADD COLUMN meta_json TEXT;
 `,
+    up: async (db, d) => {
+      const T = columnTypes(d);
+      // SQL Server writes "ADD col", not "ADD COLUMN col".
+      if (d === "mssql") return void (await sql`alter table responses add comments_json ${T.long}, meta_json ${T.long}`.execute(db));
+      await db.schema.alterTable("responses").addColumn("comments_json", T.long).execute();
+      await db.schema.alterTable("responses").addColumn("meta_json", T.long).execute();
+    },
   },
 ];
+
+/** Split a multi-statement SQLite script (no semicolons inside strings or comments here). */
+export function splitSql(script: string): string[] {
+  return script
+    .split(/;\s*\n/)
+    .map((s) => s.replace(/^\s*--.*$/gm, "").trim())
+    .filter(Boolean);
+}
