@@ -1,0 +1,56 @@
+/**
+ * The Wexmira MCP server. Works with any MCP client: Claude Code,
+ * Google Antigravity, OpenAI Codex CLI, Gemini CLI, Cursor... over stdio.
+ */
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { StoreError } from "@wexmira/db";
+import { ToolError, type Ctx } from "./context.js";
+import { jsonSchemaFor, type ToolDef } from "./registry.js";
+import { dataTools } from "./tools/data.js";
+import { designTools } from "./tools/design.js";
+import { logicTools } from "./tools/logic.js";
+import { mailTools } from "./tools/mail.js";
+
+export const INSTRUCTIONS = `Wexmira: design, run and analyse surveys.
+Workflow: create_survey -> add pages/questions -> set_welcome_page, set_ending (complete, screenout, quota_full) -> add_logic_rule / set_display_condition for skip logic and branching -> set_quota -> simulate_response for every path -> publish_survey -> import_contacts, add_mail_account, create_campaign, preview_campaign_email, send_campaign (confirm with the user first) -> response_summary, export_responses (csv, xlsx, sav).
+Every edit returns the new revision, an outline and open problems; publishing is blocked until errors are fixed. Read get_survey_format before writing survey JSON by hand.`;
+
+export function allTools(ctx: Ctx): ToolDef[] {
+  return [...designTools(ctx), ...logicTools(ctx), ...dataTools(ctx), ...mailTools(ctx)];
+}
+
+export function createServer(ctx: Ctx, version = "0.0.1"): Server {
+  const tools = allTools(ctx);
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  const server = new Server({ name: "wexmira", version }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: tools.map((t) => ({
+      name: t.name,
+      title: t.title,
+      description: t.description,
+      inputSchema: jsonSchemaFor(t) as { type: "object" },
+      annotations: { title: t.title, readOnlyHint: t.readOnly ?? false, destructiveHint: t.destructive ?? false, openWorldHint: t.name.includes("mail") || t.name.includes("send") },
+    })),
+  }));
+
+  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+    const t = byName.get(req.params.name);
+    if (!t) return { isError: true, content: [{ type: "text" as const, text: `Unknown tool '${req.params.name}'` }] };
+    const args = t.input.safeParse(req.params.arguments ?? {});
+    if (!args.success) {
+      return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: "Invalid arguments", issues: args.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })) }, null, 2) }] };
+    }
+    try {
+      const result = await t.handler(args.data);
+      return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    } catch (e) {
+      const known = e instanceof ToolError || e instanceof StoreError;
+      const body = { error: e instanceof Error ? e.message : String(e), ...(known && (e as ToolError).details ? { details: (e as ToolError).details } : {}) };
+      if (!known) console.error(`[wexmira] ${t.name} failed:`, e);
+      return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(body, null, 2) }] };
+    }
+  });
+  return server;
+}

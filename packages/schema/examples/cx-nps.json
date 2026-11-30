@@ -1,0 +1,117 @@
+{
+  "$schema": "../survey.schema.json",
+  "schemaVersion": 1,
+  "id": "cx-nps-2027q1",
+  "title": "How are we doing?",
+  "defaultLanguage": "en",
+  "settings": { "progressBar": true, "identification": "optional" },
+  "theme": { "preset": "light", "primaryColor": "#1F6FEB" },
+  "hiddenFields": [{ "id": "customer_id" }, { "id": "segment", "description": "smb or enterprise, from the invitation" }],
+  "variables": [{ "id": "detractor_score", "type": "number", "initial": 0 }],
+  "welcome": {
+    "title": "Tell us about your experience",
+    "message": "Five short questions. Your answers go straight to the team that can fix things.",
+    "buttonLabel": "Start",
+    "estimatedMinutes": 2
+  },
+  "pages": [
+    {
+      "id": "screener",
+      "title": "About you",
+      "questions": [
+        {
+          "id": "role",
+          "type": "single_choice",
+          "title": "Which best describes you?",
+          "required": true,
+          "options": [
+            { "id": "buyer", "label": "I chose or pay for the product", "value": 1 },
+            { "id": "user", "label": "I use it day to day", "value": 2 },
+            { "id": "neither", "label": "Neither", "value": 3 }
+          ]
+        }
+      ],
+      "logic": [{ "id": "screen_neither", "if": { "question": "role", "op": "equals", "value": "neither" }, "then": [{ "type": "end", "ending": "screenout" }] }]
+    },
+    {
+      "id": "loyalty",
+      "questions": [
+        {
+          "id": "nps",
+          "type": "nps",
+          "title": "How likely are you to recommend us to a friend or colleague?",
+          "required": true,
+          "minLabel": "Not at all likely",
+          "maxLabel": "Extremely likely"
+        }
+      ],
+      "logic": [
+        {
+          "id": "to_detractor",
+          "if": { "question": "nps", "op": "lte", "value": 6 },
+          "then": [{ "type": "setVariable", "variable": "detractor_score", "add": 1 }, { "type": "jumpTo", "page": "detractor" }]
+        },
+        { "id": "to_promoter", "if": { "question": "nps", "op": "gte", "value": 9 }, "then": [{ "type": "jumpTo", "page": "promoter" }] }
+      ]
+    },
+    {
+      "id": "passive",
+      "questions": [{ "id": "passive_why", "type": "open_text", "multiline": true, "title": "What would make it a 9 or 10?" }],
+      "logic": [{ "id": "passive_done", "if": { "question": "nps", "op": "answered" }, "then": [{ "type": "jumpTo", "page": "drivers" }] }]
+    },
+    {
+      "id": "detractor",
+      "questions": [
+        {
+          "id": "detractor_why",
+          "type": "multiple_choice",
+          "title": "What let you down?",
+          "options": [
+            { "id": "price", "label": "Price" },
+            { "id": "support", "label": "Support" },
+            { "id": "quality", "label": "Product quality" },
+            { "id": "none", "label": "Nothing specific", "exclusive": true }
+          ],
+          "allowOther": true
+        }
+      ],
+      "logic": [{ "id": "detractor_done", "if": { "question": "nps", "op": "answered" }, "then": [{ "type": "jumpTo", "page": "drivers" }] }]
+    },
+    {
+      "id": "promoter",
+      "questions": [{ "id": "promoter_why", "type": "open_text", "multiline": true, "title": "What do you like most, {{hidden.segment}} customer?" }]
+    },
+    {
+      "id": "drivers",
+      "questions": [
+        {
+          "id": "attributes",
+          "type": "matrix",
+          "title": "How satisfied are you with...",
+          "rows": [
+            { "id": "ease", "label": "Ease of use" },
+            { "id": "speed", "label": "Speed" },
+            { "id": "support", "label": "Support" }
+          ],
+          "columns": [
+            { "id": "c1", "label": "Very dissatisfied", "value": 1 },
+            { "id": "c2", "label": "Dissatisfied", "value": 2 },
+            { "id": "c3", "label": "Neutral", "value": 3 },
+            { "id": "c4", "label": "Satisfied", "value": 4 },
+            { "id": "c5", "label": "Very satisfied", "value": 5 }
+          ]
+        },
+        { "id": "contact_ok", "type": "boolean", "title": "May we contact you about your answers?" }
+      ]
+    }
+  ],
+  "endings": [
+    { "id": "thanks", "kind": "complete", "title": "Thank you!", "message": "We read every answer." },
+    { "id": "screenout", "kind": "screenout", "title": "Thanks for your time", "message": "This survey is for customers who use or buy the product." },
+    { "id": "quota_full", "kind": "quota_full", "title": "We have enough answers from your group", "message": "Thank you, we have reached our target for your group." }
+  ],
+  "quotas": [
+    { "id": "q_buyers", "name": "Buyers", "limit": 200, "when": { "question": "role", "op": "equals", "value": "buyer" }, "checkAfterPage": "screener" },
+    { "id": "q_users", "name": "Users", "limit": 300, "when": { "question": "role", "op": "equals", "value": "user" }, "checkAfterPage": "screener" }
+  ]
+}

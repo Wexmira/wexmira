@@ -1,0 +1,19 @@
+{
+  "name": "@wexmira/db",
+  "version": "0.0.1",
+  "description": "Storage for Wexmira: surveys (draft + published versions), responses, contacts, suppressions, mail settings and the email queue. SQLite via node:sqlite; Postgres adapter planned.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@wexmira/schema": "0.0.1"
+  }
+}

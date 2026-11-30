@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/schema" },
+    { "path": "packages/db" },
+    { "path": "packages/exports" },
+    { "path": "packages/mail" },
+    { "path": "packages/mcp" },
+    { "path": "apps/api" }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@wexmira/api",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Wexmira HTTP API: public response collection, one-click unsubscribe, admin exports, and the email worker.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/server.js",
+  "dependencies": {
+    "@wexmira/db": "0.0.1",
+    "@wexmira/exports": "0.0.1",
+    "@wexmira/mail": "0.0.1",
+    "@wexmira/schema": "0.0.1"
+  }
+}

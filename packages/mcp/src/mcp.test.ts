@@ -1,0 +1,166 @@
+/**
+ * End-to-end: a real MCP client talks to the server over stdio (as Claude
+ * Code, Antigravity or Codex would), designs a survey with routing and
+ * quotas, publishes it, sends invitations through a fake transport and
+ * exports the answers.
+ */
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Secrets, Store } from "@wexmira/db";
+import { MailWorker } from "@wexmira/mail";
+
+const dir = mkdtempSync(join(tmpdir(), "sb-mcp-"));
+const db = join(dir, "test.db");
+const secret = "test-secret-0123456789";
+const example = readFileSync(fileURLToPath(new URL("../../schema/examples/cx-nps.json", import.meta.url)), "utf8");
+let client: Client;
+
+async function call<T = Record<string, unknown>>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+  const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+  const body = JSON.parse(r.content[0]!.text);
+  if (r.isError) throw new Error(`${name}: ${JSON.stringify(body)}`);
+  return body as T;
+}
+
+before(async () => {
+  client = new Client({ name: "test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["--experimental-sqlite", "--no-warnings", fileURLToPath(new URL("./index.js", import.meta.url))],
+      env: { ...(process.env as Record<string, string>), WEXMIRA_DB: db, WEXMIRA_SECRET: secret, WEXMIRA_EXPORT_DIR: dir, WEXMIRA_BASE_URL: "https://surveys.test" },
+      stderr: "ignore",
+    }),
+  );
+});
+
+after(async () => {
+  await client.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("lists tools with JSON Schemas", async () => {
+  const { tools } = await client.listTools();
+  const names = tools.map((t) => t.name);
+  for (const n of ["create_survey", "add_page", "add_question", "set_welcome_page", "set_ending", "add_logic_rule", "update_logic_rule", "set_quota", "simulate_response", "publish_survey", "export_responses", "add_mail_account", "send_campaign"]) {
+    assert.ok(names.includes(n), `missing ${n}`);
+  }
+  assert.ok(tools.length >= 40, `only ${tools.length} tools`);
+  const addQ = tools.find((t) => t.name === "add_question")!;
+  assert.equal(addQ.inputSchema.type, "object");
+});
+
+test("designs a survey step by step through MCP", async () => {
+  const s = await call<{ id: string; ok: boolean }>("create_survey", { title: "Support follow-up", id: "support" });
+  assert.equal(s.id, "support");
+  await call("set_welcome_page", { surveyId: "support", welcome: { title: "Two quick questions", estimatedMinutes: 1 } });
+  await call("add_page", { surveyId: "support", page: { id: "p_csat", questions: [{ id: "csat", type: "csat", title: "How satisfied were you?", required: true }] } });
+  await call("add_page", { surveyId: "support", page: { id: "p_why", questions: [{ id: "why", type: "open_text", title: "What went wrong?" }] } });
+  // A rule pointing at a page that does not exist yet is saved but reported.
+  const pending = await call<{ ok: boolean; errors: { message: string }[] }>("add_logic_rule", {
+    surveyId: "support",
+    pageId: "p_csat",
+    id: "happy",
+    if: { question: "csat", op: "gte", value: 4 },
+    then: [{ type: "jumpTo", page: "p_thanks" }],
+  });
+  assert.equal(pending.ok, false);
+  assert.match(pending.errors[0]!.message, /Unknown page 'p_thanks'/);
+  await call("add_page", { surveyId: "support", page: { id: "p_thanks", questions: [{ id: "share", type: "boolean", title: "May we quote you?" }] } });
+  const fixed = await call<{ ok: boolean }>("update_logic_rule", { surveyId: "support", ruleId: "happy", if: { question: "csat", op: "gte", value: 5 } });
+  assert.equal(fixed.ok, true);
+
+  const happy = await call<{ path: string[] }>("simulate_response", { surveyId: "support", answers: { csat: 5 } });
+  assert.deepEqual(happy.path, ["p1", "p_csat", "p_thanks"]);
+  const unhappy = await call<{ path: string[] }>("simulate_response", { surveyId: "support", answers: { csat: 2, why: "slow" } });
+  assert.deepEqual(unhappy.path, ["p1", "p_csat", "p_why", "p_thanks"]);
+
+  const logic = await call<{ rules: { id: string }[] }>("list_logic", { surveyId: "support" });
+  assert.deepEqual(logic.rules.map((r) => r.id), ["happy"]);
+});
+
+test("stale revisions are refused", async () => {
+  const s = await call<{ revision: number }>("get_survey", { surveyId: "support", format: "outline" });
+  await assert.rejects(call("update_page", { surveyId: "support", pageId: "p_why", title: "Tell us more", expectedRevision: s.revision - 1 }), /changed/);
+});
+
+test("quotas, publish, invitations, unsubscribe and exports", async () => {
+  await call("create_survey", { survey: JSON.parse(example) });
+  await call("set_quota", { surveyId: "cx-nps-2027q1", quota: { id: "q_buyers", name: "Buyers", limit: 1, when: { question: "role", op: "equals", value: "buyer" }, checkAfterPage: "screener" } });
+  const full = await call<{ ending: string; quotaFull: string }>("simulate_response", { surveyId: "cx-nps-2027q1", answers: { role: "buyer" }, quotaCounts: { q_buyers: 1 } });
+  assert.equal(full.ending, "quota_full");
+  const pub = await call<{ version: number; link: string }>("publish_survey", { surveyId: "cx-nps-2027q1", note: "first wave" });
+  assert.equal(pub.version, 1);
+
+  const acct = await call<{ id: string }>("add_mail_account", { name: "Work Gmail", provider: "gmail", fromEmail: "cx@example.com", user: "cx@example.com", pass: "app-password", ratePerMinute: 2, isDefault: true });
+  const contacts = await call<{ listId: string; imported: number }>("import_contacts", {
+    listName: "Q1 customers",
+    consentSource: "test",
+    contacts: [
+      { email: "a@example.com", name: "Ann Perera", attributes: { segment: "smb", customer_id: "C1" } },
+      { email: "b@example.com", name: "Bo Silva", attributes: { segment: "enterprise", customer_id: "C2" } },
+      { email: "c@example.com", name: "Cy Fernando" },
+      { email: "not-an-email" },
+    ],
+  });
+  assert.equal(contacts.imported, 3);
+  await call("suppress_email", { email: "c@example.com", reason: "unsubscribe" });
+  await assert.rejects(call("create_campaign", { surveyId: "cx-nps-2027q1", listId: contacts.listId, subject: "Hi", bodyHtml: "<p>No link</p>" }), /survey_link/);
+  const camp = await call<{ campaignId: string }>("create_campaign", {
+    surveyId: "cx-nps-2027q1",
+    listId: contacts.listId,
+    accountId: acct.id,
+    subject: "{{first_name}}, 2 minutes for us?",
+    bodyHtml: '<p>Hi {{first_name}},</p><p><a href="{{survey_link}}">Start the survey</a></p>',
+  });
+  const preview = await call<{ subject: string; html: string }>("preview_campaign_email", { campaignId: camp.campaignId });
+  assert.equal(preview.subject, "Sample, 2 minutes for us?");
+  assert.match(preview.html, /Unsubscribe/);
+  await assert.rejects(call("send_campaign", { campaignId: camp.campaignId }), /Invalid arguments/);
+  const sent = await call<{ queued: number; skippedSuppressed: number }>("send_campaign", { campaignId: camp.campaignId, confirm: true });
+  assert.deepEqual([sent.queued, sent.skippedSuppressed], [2, 1]);
+
+  // The worker runs in this process with a fake transport (no real SMTP in tests).
+  const store = new Store(db, new Secrets(secret));
+  const outbox: { to: string; subject: string; headers?: Record<string, string>; html: string }[] = [];
+  const worker = new MailWorker(store, {
+    baseUrl: "https://surveys.test",
+    transportFactory: () => ({ send: async (m) => (outbox.push(m), { messageId: `<${outbox.length}@test>` }), verify: async () => {}, close: () => {} }),
+  });
+  const tick = await worker.tick();
+  assert.equal(tick.sent, 2);
+  assert.equal(outbox[0]!.headers!["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
+  assert.match(outbox[0]!.html, /https:\/\/surveys\.test\/s\/cx-nps-2027q1\?t=/);
+  assert.ok(!outbox.some((m) => m.to === "c@example.com"));
+
+  // Two respondents answer; the second buyer hits the full quota.
+  const [ann] = store.listQueue({ campaignId: camp.campaignId, status: "sent" }).filter((r) => r.toEmail === "a@example.com");
+  store.submitResponse("cx-nps-2027q1", { answers: { role: "buyer", nps: 9, promoter_why: "Fast, “friendly” support ✓", attributes: { ease: "c5", speed: "c4", support: "c5" }, contact_ok: true }, hidden: { segment: "smb", customer_id: "C1" } }, { inviteId: ann!.token });
+  const second = store.submitResponse("cx-nps-2027q1", { answers: { role: "buyer", nps: 3 } });
+  assert.equal(second.response!.status, "quota_full");
+  store.submitResponse("cx-nps-2027q1", { answers: { role: "user", nps: 4, detractor_why: ["price", "other"], attributes: { ease: "c2", speed: "c1", support: "c3" }, contact_ok: false }, otherText: { detractor_why: "Billing errors" } });
+  assert.equal(store.queueStats(camp.campaignId).responded, 1);
+  store.close();
+
+  const summary = await call<{ counts: Record<string, number>; quotas: Record<string, number> }>("response_summary", { surveyId: "cx-nps-2027q1" });
+  assert.deepEqual(summary.counts, { partial: 0, complete: 2, screenout: 0, quota_full: 1 });
+  assert.equal(summary.quotas.q_buyers, 1);
+
+  for (const format of ["csv", "xlsx", "sav"]) {
+    const ex = await call<{ path: string; rows: number }>("export_responses", { surveyId: "cx-nps-2027q1", format, path: join(dir, `out.${format}`) });
+    assert.equal(ex.rows, 2);
+    assert.ok(existsSync(ex.path));
+  }
+  const csv = readFileSync(join(dir, "out.csv"), "utf8");
+  assert.ok(csv.startsWith("﻿response_id,status"));
+  assert.match(csv, /detractor_why_price/);
+  assert.match(csv, /Billing errors/);
+  const sav = readFileSync(join(dir, "out.sav"));
+  assert.equal(sav.subarray(0, 4).toString(), "$FL2");
+});

@@ -1,0 +1,266 @@
+/**
+ * Full survey validation: the Zod shape check plus the cross-reference checks
+ * Zod cannot express (unique ids, logic targets, piping refs, forward-only
+ * jumps). Messages are written for agents: each has a JSON path and says
+ * how to fix it.
+ */
+import { pipingRefs } from "./engine.js";
+import { Survey, type Condition, type Question } from "./survey.js";
+
+export interface Issue {
+  path: string;
+  message: string;
+}
+
+export type ValidationResult =
+  | { ok: true; survey: Survey; errors: []; warnings: Issue[] }
+  | { ok: false; survey?: undefined; errors: Issue[]; warnings: Issue[] };
+
+function jsonPath(path: readonly PropertyKey[]): string {
+  return path.reduce<string>((acc, p) => (typeof p === "number" ? `${acc}[${p}]` : `${acc}.${String(p)}`), "$");
+}
+
+function texts(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (value && typeof value === "object" && !Array.isArray(value)) return Object.values(value).filter((v): v is string => typeof v === "string");
+  return [];
+}
+
+export function validateSurvey(input: unknown): ValidationResult {
+  const parsed = Survey.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      errors: parsed.error.issues.map((i) => ({ path: jsonPath(i.path), message: i.message })),
+      warnings: [],
+    };
+  }
+  const survey = parsed.data;
+  const errors: Issue[] = [];
+  const warnings: Issue[] = [];
+
+  // ---- unique ids -------------------------------------------------------
+  const owner = new Map<string, string>();
+  const claim = (id: string, path: string) => {
+    const prev = owner.get(id);
+    if (prev) errors.push({ path, message: `Duplicate id '${id}' (already used at ${prev}). Ids must be unique across pages, questions, endings, variables, hidden fields and quotas.` });
+    else owner.set(id, path);
+  };
+
+  const pageIndex = new Map<string, number>();
+  const questionPage = new Map<string, number>();
+  const questions = new Map<string, Question>();
+  survey.pages.forEach((page, pi) => {
+    claim(page.id, `$.pages[${pi}]`);
+    pageIndex.set(page.id, pi);
+    page.questions.forEach((q, qi) => {
+      const path = `$.pages[${pi}].questions[${qi}]`;
+      claim(q.id, path);
+      questionPage.set(q.id, pi);
+      questions.set(q.id, q);
+      checkQuestion(q, path, errors, warnings);
+    });
+  });
+  const endings = new Set<string>();
+  survey.endings?.forEach((e, i) => {
+    claim(e.id, `$.endings[${i}]`);
+    endings.add(e.id);
+  });
+  const variables = new Set<string>();
+  survey.variables?.forEach((v, i) => {
+    claim(v.id, `$.variables[${i}]`);
+    variables.add(v.id);
+  });
+  const hidden = new Set<string>();
+  survey.hiddenFields?.forEach((h, i) => {
+    claim(h.id, `$.hiddenFields[${i}]`);
+    hidden.add(h.id);
+  });
+  survey.quotas?.forEach((q, i) => claim(q.id, `$.quotas[${i}]`));
+
+  // ---- conditions -------------------------------------------------------
+  const checkCondition = (cond: Condition, path: string, atPage: number, sameAllowed: boolean) => {
+    if ("all" in cond) return cond.all.forEach((c, i) => checkCondition(c, `${path}.all[${i}]`, atPage, sameAllowed));
+    if ("any" in cond) return cond.any.forEach((c, i) => checkCondition(c, `${path}.any[${i}]`, atPage, sameAllowed));
+    if ("not" in cond) return checkCondition(cond.not, `${path}.not`, atPage, sameAllowed);
+    const needsValue = cond.op !== "answered" && cond.op !== "notAnswered";
+    if (needsValue && cond.value === undefined) errors.push({ path, message: `Operator '${cond.op}' needs a value.` });
+    if (cond.op === "between" && !(Array.isArray(cond.value) && cond.value.length === 2)) {
+      errors.push({ path, message: "'between' needs value [min, max]." });
+    }
+    if ("question" in cond) {
+      const q = questions.get(cond.question);
+      if (!q) return errors.push({ path, message: `Unknown question '${cond.question}'.` });
+      if (q.type === "statement") errors.push({ path, message: `'${q.id}' is a statement and has no answer.` });
+      const qp = questionPage.get(cond.question)!;
+      if (qp > atPage || (qp === atPage && !sameAllowed)) {
+        errors.push({ path, message: `'${cond.question}' is not answered yet at this point. Conditions can only use questions from earlier pages${sameAllowed ? " or the same page" : ""}.` });
+      }
+      if ("options" in q && typeof cond.value === "string" && needsValue && !["contains", "notContains"].includes(cond.op)) {
+        if (!q.options.some((o) => o.id === cond.value) && cond.value !== "other") {
+          errors.push({ path, message: `'${cond.value}' is not an option id of '${q.id}' (options: ${q.options.map((o) => o.id).join(", ")}).` });
+        }
+      }
+      if (cond.row !== undefined && (q.type !== "matrix" || !q.rows.some((r) => r.id === cond.row))) {
+        errors.push({ path, message: `row '${cond.row}' is not a row of matrix '${q.id}'.` });
+      }
+    } else if ("variable" in cond) {
+      if (!variables.has(cond.variable)) errors.push({ path, message: `Unknown variable '${cond.variable}'. Declare it in $.variables.` });
+    } else if (!hidden.has(cond.hidden)) {
+      errors.push({ path, message: `Unknown hidden field '${cond.hidden}'. Declare it in $.hiddenFields.` });
+    }
+  };
+
+  survey.pages.forEach((page, pi) => {
+    if (page.showIf) checkCondition(page.showIf, `$.pages[${pi}].showIf`, pi, false);
+    page.questions.forEach((q, qi) => {
+      if (q.showIf) checkCondition(q.showIf, `$.pages[${pi}].questions[${qi}].showIf`, pi, true);
+      // Same-page display logic must point backwards within the page.
+    });
+    page.logic?.forEach((rule, ri) => {
+      const path = `$.pages[${pi}].logic[${ri}]`;
+      checkCondition(rule.if, `${path}.if`, pi, true);
+      rule.then.forEach((a, ai) => {
+        const ap = `${path}.then[${ai}]`;
+        if (a.type === "jumpTo") {
+          const to = pageIndex.get(a.page);
+          if (to === undefined) errors.push({ path: ap, message: `Unknown page '${a.page}'.` });
+          else if (to <= pi) errors.push({ path: ap, message: `jumpTo must go to a later page ('${a.page}' is not after '${page.id}'). Backward jumps could loop.` });
+        } else if (a.type === "end") {
+          if (a.ending !== undefined && !endings.has(a.ending)) errors.push({ path: ap, message: `Unknown ending '${a.ending}'.` });
+        } else {
+          if (!variables.has(a.variable)) errors.push({ path: ap, message: `Unknown variable '${a.variable}'.` });
+          if (a.value === undefined && a.add === undefined) errors.push({ path: ap, message: "setVariable needs value or add." });
+        }
+      });
+    });
+  });
+
+  const ruleIds = new Set<string>();
+  survey.pages.forEach((page, pi) =>
+    page.logic?.forEach((rule, ri) => {
+      if (rule.id === undefined) return;
+      if (ruleIds.has(rule.id)) errors.push({ path: `$.pages[${pi}].logic[${ri}].id`, message: `Duplicate logic rule id '${rule.id}'.` });
+      ruleIds.add(rule.id);
+    }),
+  );
+
+  survey.quotas?.forEach((quota, i) => {
+    let at = survey.pages.length;
+    if (quota.checkAfterPage !== undefined) {
+      const pi = pageIndex.get(quota.checkAfterPage);
+      if (pi === undefined) errors.push({ path: `$.quotas[${i}].checkAfterPage`, message: `Unknown page '${quota.checkAfterPage}'.` });
+      else at = pi;
+    }
+    checkCondition(quota.when, `$.quotas[${i}].when`, at, true);
+    if (quota.ending !== undefined && !endings.has(quota.ending)) errors.push({ path: `$.quotas[${i}].ending`, message: `Unknown ending '${quota.ending}'.` });
+    if (quota.ending === undefined && !survey.endings?.some((e) => e.kind === "screenout" || e.kind === "quota_full")) {
+      warnings.push({ path: `$.quotas[${i}]`, message: "No quota_full or screenout ending: full quotas will end without a message. Add an ending with kind 'quota_full'." });
+    }
+  });
+
+  // ---- piping -----------------------------------------------------------
+  const checkPiping = (value: unknown, path: string, atPage: number) => {
+    for (const s of texts(value)) {
+      for (const ref of pipingRefs(s)) {
+        if (ref.kind === "q") {
+          const qp = questionPage.get(ref.id);
+          if (qp === undefined) errors.push({ path, message: `Piping {{q.${ref.id}}}: unknown question.` });
+          else if (qp >= atPage) warnings.push({ path, message: `Piping {{q.${ref.id}}} uses a question that is not answered before this page; it will show empty.` });
+        } else if (ref.kind === "var" && !variables.has(ref.id)) {
+          errors.push({ path, message: `Piping {{var.${ref.id}}}: unknown variable.` });
+        } else if (ref.kind === "hidden" && !hidden.has(ref.id)) {
+          errors.push({ path, message: `Piping {{hidden.${ref.id}}}: unknown hidden field.` });
+        }
+      }
+    }
+  };
+  if (survey.welcome) {
+    checkPiping(survey.welcome.title, "$.welcome.title", 0);
+    checkPiping(survey.welcome.message, "$.welcome.message", 0);
+  }
+  survey.pages.forEach((page, pi) => {
+    checkPiping(page.title, `$.pages[${pi}].title`, pi);
+    checkPiping(page.description, `$.pages[${pi}].description`, pi);
+    page.questions.forEach((q, qi) => {
+      checkPiping(q.title, `$.pages[${pi}].questions[${qi}].title`, pi);
+      checkPiping(q.description, `$.pages[${pi}].questions[${qi}].description`, pi);
+    });
+  });
+  survey.endings?.forEach((e, i) => {
+    checkPiping(e.title, `$.endings[${i}].title`, survey.pages.length);
+    checkPiping(e.message, `$.endings[${i}].message`, survey.pages.length);
+  });
+
+  // ---- languages --------------------------------------------------------
+  const def = survey.defaultLanguage ?? "en";
+  const langs = survey.languages ?? [def];
+  if (!langs.includes(def)) errors.push({ path: "$.languages", message: `languages must include defaultLanguage '${def}'.` });
+  if (langs.length > 1) {
+    const missing = new Set<string>();
+    const visit = (value: unknown, path: string) => {
+      if (value === undefined) return;
+      if (typeof value === "string") return langs.filter((l) => l !== def).forEach((l) => missing.add(`${path} (${l})`));
+      if (typeof value === "object" && value) for (const l of langs) if (!(l in value)) missing.add(`${path} (${l})`);
+    };
+    visit(survey.title, "$.title");
+    survey.pages.forEach((p, pi) => p.questions.forEach((q, qi) => visit(q.title, `$.pages[${pi}].questions[${qi}].title`)));
+    if (missing.size) {
+      const list = [...missing];
+      warnings.push({ path: "$", message: `${list.length} texts lack a translation and will fall back to '${def}', e.g. ${list.slice(0, 3).join("; ")}.` });
+    }
+  }
+
+  return errors.length ? { ok: false, errors, warnings } : { ok: true, survey, errors: [], warnings };
+}
+
+function checkQuestion(q: Question, path: string, errors: Issue[], warnings: Issue[]) {
+  const uniq = (ids: string[], what: string) => {
+    const seen = new Set<string>();
+    for (const id of ids) {
+      if (seen.has(id)) errors.push({ path, message: `Duplicate ${what} id '${id}' in '${q.id}'.` });
+      seen.add(id);
+    }
+  };
+  if ("options" in q) {
+    uniq(q.options.map((o) => o.id), "option");
+    if ("allowOther" in q && q.allowOther && q.options.some((o) => o.id === "other")) {
+      errors.push({ path, message: "Option id 'other' is reserved when allowOther is true." });
+    }
+  }
+  switch (q.type) {
+    case "multiple_choice":
+      if (q.maxSelect !== undefined && q.maxSelect > q.options.length + (q.allowOther ? 1 : 0)) {
+        errors.push({ path, message: "maxSelect is larger than the number of options." });
+      }
+      if (q.minSelect !== undefined && q.maxSelect !== undefined && q.minSelect > q.maxSelect) {
+        errors.push({ path, message: "minSelect is larger than maxSelect." });
+      }
+      break;
+    case "rating":
+      if ((q.min ?? 1) >= (q.max ?? 5)) errors.push({ path, message: "rating min must be below max." });
+      break;
+    case "matrix":
+      uniq(q.rows.map((r) => r.id), "row");
+      uniq(q.columns.map((c) => c.id), "column");
+      break;
+    case "ranking":
+      if (q.rankTop !== undefined && q.rankTop > q.options.length) errors.push({ path, message: "rankTop is larger than the number of options." });
+      break;
+    case "open_text":
+      if (q.validation?.pattern !== undefined) {
+        try {
+          new RegExp(q.validation.pattern);
+        } catch {
+          errors.push({ path: `${path}.validation.pattern`, message: "Not a valid regular expression." });
+        }
+      }
+      break;
+    case "date":
+      if (q.minDate && q.maxDate && q.minDate > q.maxDate) errors.push({ path, message: "minDate is after maxDate." });
+      break;
+  }
+  if (q.type === "nps" && q.required === undefined) {
+    warnings.push({ path, message: "NPS is usually required; set required: true or false explicitly." });
+  }
+}

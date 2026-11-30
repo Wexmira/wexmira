@@ -1,0 +1,23 @@
+{
+  "name": "@wexmira/mail",
+  "version": "0.0.1",
+  "description": "Email distribution through the user's own mail server: provider presets (Gmail, any SMTP, SES, SendGrid...), invitation templates, queue worker with rate limits, retries, suppression and one-click unsubscribe.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@wexmira/db": "0.0.1",
+    "nodemailer": "^10.6.1"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2"
+  }
+}

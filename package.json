@@ -1,0 +1,30 @@
+{
+  "name": "wexmira",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Free, open-source survey builder with a portable JSON survey format and an MCP server for coding agents.",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --pretty",
+    "clean": "tsc -b --clean",
+    "test": "tsc -b && node --experimental-sqlite --no-warnings --test \"packages/*/dist/**/*.test.js\" \"apps/*/dist/**/*.test.js\"",
+    "schema:json": "tsc -b && node packages/schema/dist/scripts/export-json-schema.js",
+    "validate": "tsc -b && node packages/schema/dist/scripts/validate-file.js",
+    "dev:api": "tsc -b && node --experimental-sqlite apps/api/dist/server.js",
+    "mcp": "node --experimental-sqlite --no-warnings packages/mcp/dist/index.js",
+    "sample:exports": "tsc -b && node scripts/sample-exports.mjs",
+    "docs:tools": "tsc -b && node --experimental-sqlite --no-warnings scripts/tool-docs.mjs"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "~5.9.3"
+  }
+}

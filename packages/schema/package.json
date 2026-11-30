@@ -1,0 +1,20 @@
+{
+  "name": "@wexmira/schema",
+  "version": "0.0.1",
+  "description": "Survey JSON format (v1): Zod schema, JSON Schema, validator and the shared logic engine (branching, piping, quotas, answer checks, summaries).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./survey.schema.json": "./survey.schema.json"
+  },
+  "files": ["dist", "examples", "survey.schema.json"],
+  "dependencies": {
+    "zod": "^4.1.0"
+  }
+}

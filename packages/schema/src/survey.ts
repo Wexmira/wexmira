@@ -1,0 +1,474 @@
+/**
+ * Survey JSON format, version 1.
+ *
+ * This file is the single source of truth for what a survey is. The API, the
+ * builder UI, the respondent renderer and the MCP server all use these types,
+ * and packages/schema/survey.schema.json is generated from them
+ * (npm run schema:json). Keep it flat and explicit: coding agents write this
+ * JSON by hand, so every field name should be guessable.
+ */
+import { z } from "zod";
+
+export const SCHEMA_VERSION = 1 as const;
+
+/** Ids for pages, questions, options, endings, variables. Stable, human readable. */
+export const Id = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/, "Use letters, digits, _ or -, start with a letter, max 64 chars")
+  .describe("Stable identifier, e.g. 'nps' or 'q_reason'. Never reuse an id for a different meaning.");
+
+/** BCP 47 language tag, e.g. en, si, ta, en-GB. */
+export const LanguageCode = z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/, "BCP 47 tag such as en, si, ta");
+
+/**
+ * Text shown to respondents. Either a plain string (default language) or a map
+ * of language code to text. May contain piping tokens:
+ * {{q.<questionId>}}, {{var.<variableId>}}, {{hidden.<fieldId>}}.
+ */
+export const LocalizedText = z
+  .union([z.string(), z.record(z.string(), z.string())])
+  .describe("Plain string, or { \"en\": \"...\", \"si\": \"...\" }. Supports {{q.id}}, {{var.id}}, {{hidden.id}} piping.");
+
+export const HexColor = z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/, "Hex colour like #1F6FEB");
+
+/** Reserved option id used when a choice question has allowOther. */
+export const OTHER_OPTION_ID = "other";
+
+// ---------------------------------------------------------------------------
+// Conditions (display logic, branching, quotas)
+// ---------------------------------------------------------------------------
+
+export const ConditionOp = z.enum([
+  "equals",
+  "notEquals",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "between",
+  "contains",
+  "notContains",
+  "includesAny",
+  "includesAll",
+  "includesNone",
+  "answered",
+  "notAnswered",
+]);
+export type ConditionOp = z.infer<typeof ConditionOp>;
+
+const Scalar = z.union([z.string(), z.number(), z.boolean()]);
+const ConditionValue = z.union([Scalar, z.array(Scalar)]).describe(
+  "Compared value. Option ids for choice questions, numbers for rating/NPS/CSAT/CES, [min,max] for between. Omit for answered/notAnswered.",
+);
+
+const QuestionLeaf = z
+  .object({ question: Id, op: ConditionOp, value: ConditionValue.optional(), row: Id.optional() })
+  .strict()
+  .describe("Compare an answer. For matrix questions set row to compare one row's column id.");
+const VariableLeaf = z.object({ variable: Id, op: ConditionOp, value: ConditionValue.optional() }).strict();
+const HiddenLeaf = z.object({ hidden: Id, op: ConditionOp, value: ConditionValue.optional() }).strict();
+
+export type Condition =
+  | z.infer<typeof QuestionLeaf>
+  | z.infer<typeof VariableLeaf>
+  | z.infer<typeof HiddenLeaf>
+  | { all: Condition[] }
+  | { any: Condition[] }
+  | { not: Condition };
+
+export const Condition: z.ZodType<Condition> = z.lazy(() =>
+  z.union([
+    QuestionLeaf,
+    VariableLeaf,
+    HiddenLeaf,
+    z.object({ all: z.array(Condition).min(1) }).strict(),
+    z.object({ any: z.array(Condition).min(1) }).strict(),
+    z.object({ not: Condition }).strict(),
+  ]),
+);
+
+export const Action = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("jumpTo"), page: Id }).strict().describe("Go to a later page."),
+  z.object({ type: z.literal("end"), ending: Id.optional() }).strict().describe("Finish now, showing this ending."),
+  z
+    .object({
+      type: z.literal("setVariable"),
+      variable: Id,
+      value: Scalar.optional(),
+      add: z.number().optional(),
+    })
+    .strict()
+    .describe("Set a variable to value, or add a number to it (scoring)."),
+]);
+export type Action = z.infer<typeof Action>;
+
+export const LogicRule = z
+  .object({
+    id: Id.optional().describe("Lets tools update or remove this rule. The MCP server assigns one when missing."),
+    if: Condition,
+    then: z.array(Action).min(1),
+  })
+  .strict()
+  .describe("Checked in order after the page is answered. setVariable actions always run; the first jumpTo/end wins.");
+export type LogicRule = z.infer<typeof LogicRule>;
+
+// ---------------------------------------------------------------------------
+// Questions
+// ---------------------------------------------------------------------------
+
+export const Option = z
+  .object({
+    id: Id,
+    label: LocalizedText,
+    value: z.union([z.string(), z.number()]).optional().describe("Export/code value, defaults to the id."),
+    exclusive: z.boolean().optional().describe("Multiple choice: selecting this clears the others (e.g. 'None of these')."),
+  })
+  .strict();
+export type Option = z.infer<typeof Option>;
+
+const base = {
+  id: Id,
+  title: LocalizedText,
+  description: LocalizedText.optional(),
+  required: z.boolean().optional().describe("Default false."),
+  showIf: Condition.optional().describe("Show the question only when this is true."),
+};
+
+const ScaleLabels = {
+  minLabel: LocalizedText.optional(),
+  maxLabel: LocalizedText.optional(),
+};
+
+export const SingleChoiceQuestion = z
+  .object({
+    ...base,
+    type: z.literal("single_choice"),
+    options: z.array(Option).min(2),
+    allowOther: z.boolean().optional(),
+    otherLabel: LocalizedText.optional(),
+    randomize: z.boolean().optional(),
+    layout: z.enum(["list", "buttons"]).optional(),
+  })
+  .strict();
+
+export const MultipleChoiceQuestion = z
+  .object({
+    ...base,
+    type: z.literal("multiple_choice"),
+    options: z.array(Option).min(2),
+    allowOther: z.boolean().optional(),
+    otherLabel: LocalizedText.optional(),
+    randomize: z.boolean().optional(),
+    minSelect: z.number().int().min(0).optional(),
+    maxSelect: z.number().int().min(1).optional(),
+  })
+  .strict();
+
+export const DropdownQuestion = z
+  .object({
+    ...base,
+    type: z.literal("dropdown"),
+    options: z.array(Option).min(1),
+    placeholder: LocalizedText.optional(),
+    searchable: z.boolean().optional(),
+  })
+  .strict();
+
+export const RatingQuestion = z
+  .object({
+    ...base,
+    type: z.literal("rating"),
+    min: z.number().int().min(0).max(1).optional().describe("Default 1."),
+    max: z.number().int().min(2).max(10).optional().describe("Default 5."),
+    style: z.enum(["stars", "numbers", "smileys", "hearts"]).optional(),
+    ...ScaleLabels,
+  })
+  .strict();
+
+export const NpsQuestion = z
+  .object({ ...base, type: z.literal("nps"), ...ScaleLabels })
+  .strict()
+  .describe("Net Promoter Score, fixed 0-10. Promoters 9-10, passives 7-8, detractors 0-6.");
+
+export const CsatQuestion = z
+  .object({
+    ...base,
+    type: z.literal("csat"),
+    scale: z.union([z.literal(3), z.literal(5)]).optional().describe("Default 5."),
+    style: z.enum(["smileys", "stars", "numbers"]).optional(),
+    ...ScaleLabels,
+  })
+  .strict()
+  .describe("Customer satisfaction. CSAT % = share of top two boxes (4-5 on a 5 scale, 3 on a 3 scale).");
+
+export const CesQuestion = z
+  .object({
+    ...base,
+    type: z.literal("ces"),
+    scale: z.union([z.literal(5), z.literal(7)]).optional().describe("Default 7."),
+    ...ScaleLabels,
+  })
+  .strict()
+  .describe("Customer effort score: 1 = very difficult ... 7 = very easy. Reported as the mean.");
+
+export const MatrixQuestion = z
+  .object({
+    ...base,
+    type: z.literal("matrix"),
+    rows: z.array(z.object({ id: Id, label: LocalizedText }).strict()).min(1),
+    columns: z.array(z.object({ id: Id, label: LocalizedText, value: z.number().optional() }).strict()).min(2),
+    multiple: z.boolean().optional().describe("Allow several columns per row. Default false."),
+    randomizeRows: z.boolean().optional(),
+    requireAllRows: z.boolean().optional().describe("When required, every row must be answered. Default true."),
+  })
+  .strict();
+
+export const RankingQuestion = z
+  .object({
+    ...base,
+    type: z.literal("ranking"),
+    options: z.array(Option).min(2),
+    randomize: z.boolean().optional(),
+    rankTop: z.number().int().min(1).optional().describe("Only rank the top N. Default: all."),
+  })
+  .strict();
+
+export const OpenTextQuestion = z
+  .object({
+    ...base,
+    type: z.literal("open_text"),
+    multiline: z.boolean().optional(),
+    inputType: z.enum(["text", "email", "number", "phone", "url"]).optional(),
+    placeholder: LocalizedText.optional(),
+    validation: z
+      .object({
+        minLength: z.number().int().min(0).optional(),
+        maxLength: z.number().int().min(1).optional(),
+        pattern: z.string().optional().describe("JavaScript regular expression, without slashes."),
+        patternMessage: LocalizedText.optional(),
+        min: z.number().optional().describe("inputType number only."),
+        max: z.number().optional().describe("inputType number only."),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
+
+export const DateQuestion = z
+  .object({
+    ...base,
+    type: z.literal("date"),
+    minDate: IsoDate.optional(),
+    maxDate: IsoDate.optional(),
+  })
+  .strict();
+
+export const FileUploadQuestion = z
+  .object({
+    ...base,
+    type: z.literal("file_upload"),
+    maxFiles: z.number().int().min(1).max(10).optional().describe("Default 1."),
+    maxSizeMb: z.number().min(0.1).max(100).optional().describe("Per file. Default 10."),
+    accept: z.array(z.string()).optional().describe("MIME types or extensions, e.g. ['image/*', '.pdf']."),
+  })
+  .strict();
+
+export const BooleanQuestion = z
+  .object({
+    ...base,
+    type: z.literal("boolean"),
+    trueLabel: LocalizedText.optional().describe("Default 'Yes'."),
+    falseLabel: LocalizedText.optional().describe("Default 'No'."),
+  })
+  .strict()
+  .describe("Yes/no. Answer is true or false; compare with equals true/false.");
+
+export const StatementBlock = z
+  .object({
+    id: Id,
+    type: z.literal("statement"),
+    title: LocalizedText,
+    description: LocalizedText.optional(),
+    showIf: Condition.optional(),
+  })
+  .strict()
+  .describe("Text only, no answer (intro, consent notice, section header).");
+
+export const Question = z.discriminatedUnion("type", [
+  SingleChoiceQuestion,
+  MultipleChoiceQuestion,
+  DropdownQuestion,
+  RatingQuestion,
+  NpsQuestion,
+  CsatQuestion,
+  CesQuestion,
+  MatrixQuestion,
+  RankingQuestion,
+  OpenTextQuestion,
+  DateQuestion,
+  FileUploadQuestion,
+  BooleanQuestion,
+  StatementBlock,
+]);
+export type Question = z.infer<typeof Question>;
+export type QuestionType = Question["type"];
+export const QUESTION_TYPES = Question.options.map((o) => o.shape.type.value) as QuestionType[];
+
+// ---------------------------------------------------------------------------
+// Survey
+// ---------------------------------------------------------------------------
+
+export const Page = z
+  .object({
+    id: Id,
+    title: LocalizedText.optional(),
+    description: LocalizedText.optional(),
+    showIf: Condition.optional(),
+    questions: z.array(Question).min(1),
+    logic: z.array(LogicRule).optional(),
+  })
+  .strict();
+export type Page = z.infer<typeof Page>;
+
+export const Ending = z
+  .object({
+    id: Id,
+    kind: z
+      .enum(["complete", "screenout", "quota_full"])
+      .optional()
+      .describe("screenout = disqualified, quota_full = the respondent's quota cell is full. Default complete."),
+    title: LocalizedText,
+    message: LocalizedText.optional(),
+    redirectUrl: z.string().url().optional(),
+  })
+  .strict();
+export type Ending = z.infer<typeof Ending>;
+
+export const Welcome = z
+  .object({
+    enabled: z.boolean().optional().describe("Default true when the block exists."),
+    title: LocalizedText,
+    message: LocalizedText.optional(),
+    buttonLabel: LocalizedText.optional().describe("Default 'Start'."),
+    imageUrl: z.string().url().optional(),
+    estimatedMinutes: z.number().int().min(1).optional().describe("Shown as 'About N minutes'."),
+  })
+  .strict()
+  .describe("Welcome page shown before the first page. Not a page: it has no questions or logic.");
+export type Welcome = z.infer<typeof Welcome>;
+
+export const Variable = z
+  .object({
+    id: Id,
+    type: z.enum(["number", "text"]),
+    initial: z.union([z.number(), z.string()]).optional(),
+  })
+  .strict();
+
+export const HiddenField = z
+  .object({
+    id: Id,
+    description: z.string().optional(),
+  })
+  .strict()
+  .describe("Value taken from the share link (?id=value) or the invitation, stored with the response.");
+
+export const Quota = z
+  .object({
+    id: Id,
+    name: z.string().optional(),
+    limit: z.number().int().min(1),
+    when: Condition.describe("A completed response that matches counts towards this quota."),
+    ending: Id.optional().describe("Ending shown when the quota is full. Default: first quota_full ending, then first screenout ending."),
+    checkAfterPage: Id.optional().describe(
+      "Also check this quota right after this page (e.g. the screener page), so full cells exit early. It is always checked at the end.",
+    ),
+    active: z.boolean().optional().describe("Default true. false = count but never screen out."),
+  })
+  .strict();
+export type Quota = z.infer<typeof Quota>;
+
+export const Theme = z
+  .object({
+    preset: z.enum(["light", "dark", "minimal"]).optional(),
+    primaryColor: HexColor.optional(),
+    backgroundColor: HexColor.optional(),
+    textColor: HexColor.optional(),
+    fontFamily: z.string().optional(),
+    radius: z.number().min(0).max(32).optional().describe("Corner radius in px."),
+    logoUrl: z.string().url().optional(),
+    logoAlt: z.string().optional(),
+    hideBranding: z.boolean().optional().describe("Hide 'Made with Wexmira'. Always free."),
+  })
+  .strict();
+
+export const Settings = z
+  .object({
+    progressBar: z.boolean().optional().describe("Default true."),
+    allowBack: z.boolean().optional().describe("Default true."),
+    showQuestionNumbers: z.boolean().optional(),
+    identification: z
+      .enum(["anonymous", "optional", "required"])
+      .optional()
+      .describe("anonymous: never store who answered. required: only invite/identified links. Default anonymous."),
+    oneResponsePerPerson: z.boolean().optional(),
+    responseLimit: z.number().int().min(1).optional(),
+    closeAt: z.string().datetime({ offset: true }).optional(),
+    savePartial: z.boolean().optional().describe("Store unfinished responses page by page. Default true."),
+  })
+  .strict();
+
+export const Survey = z
+  .object({
+    $schema: z.string().optional(),
+    schemaVersion: z.literal(SCHEMA_VERSION),
+    id: Id.optional().describe("Slug. The server assigns one when missing."),
+    title: LocalizedText,
+    description: LocalizedText.optional(),
+    defaultLanguage: LanguageCode.optional().describe("Default 'en'."),
+    languages: z.array(LanguageCode).optional().describe("All languages offered, including the default."),
+    settings: Settings.optional(),
+    theme: Theme.optional(),
+    variables: z.array(Variable).optional(),
+    hiddenFields: z.array(HiddenField).optional(),
+    welcome: Welcome.optional(),
+    pages: z.array(Page).min(1),
+    endings: z.array(Ending).optional(),
+    quotas: z.array(Quota).optional(),
+    metadata: z.record(z.string(), z.unknown()).optional().describe("Free-form, ignored by the engine."),
+  })
+  .strict();
+export type Survey = z.infer<typeof Survey>;
+
+// ---------------------------------------------------------------------------
+// Responses
+// ---------------------------------------------------------------------------
+
+/**
+ * One answer. Shapes per question type:
+ * single_choice / dropdown: option id ("other" with otherText for allowOther)
+ * multiple_choice: option ids; ranking: option ids in rank order
+ * rating / nps / csat / ces: number; open_text: string (number for inputType number)
+ * date: "YYYY-MM-DD"; file_upload: file ids; matrix: { rowId: columnId | columnId[] }
+ */
+export const AnswerValue = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.array(z.string()),
+  z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+]);
+export type AnswerValue = z.infer<typeof AnswerValue>;
+
+export const ResponseInput = z
+  .object({
+    answers: z.record(z.string(), AnswerValue),
+    otherText: z.record(z.string(), z.string()).optional(),
+    hidden: z.record(z.string(), z.string()).optional(),
+    language: LanguageCode.optional(),
+    finished: z.boolean().optional().describe("Default true. false = partial save."),
+  })
+  .strict();
+export type ResponseInput = z.infer<typeof ResponseInput>;
