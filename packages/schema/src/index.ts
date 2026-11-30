@@ -4,6 +4,7 @@ export * from "./validate.js";
 export * from "./expression.js";
 export * from "./quiz.js";
 export * from "./random.js";
+export { importSurveyJs, type ImportResult } from "./import-surveyjs.js";
 export * as ops from "./ops.js";
 export { OpError } from "./ops.js";
 export { surveyJsonSchema } from "./json-schema.js";

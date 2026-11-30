@@ -210,6 +210,11 @@ export function moveQuestion(s: Survey, questionId: string, toContainerId: strin
 export function renameId(s: Survey, from: string, to: string): Survey {
   if (!usedIds(s).includes(from)) throw new OpError(`No element with id '${from}'.`);
   if (usedIds(s).includes(to)) throw new OpError(`Id '${to}' is already used.`);
+  return rewriteId(clone(s), from, to);
+}
+
+/** Replace element id `from` with `to` everywhere inside a value (ids, references, piping, expressions). */
+function rewriteId<T>(value: T, from: string, to: string): T {
   const pipe = new RegExp(`\\{\\{\\s*(q|var|hidden)\\.${from.replace(/[-]/g, "\\-")}\\s*\\}\\}`, "g");
   const refKeys = new Set(["id", "question", "variable", "hidden", "page", "ending", "row", "checkAfterPage"]);
   // Option, row, column, item and cell-option ids live in their own namespace: never rename those.
@@ -230,7 +235,53 @@ export function renameId(s: Survey, from: string, to: string): Survey {
     }
     return v;
   };
-  return walk(clone(s)) as Survey;
+  return walk(value) as T;
+}
+
+// ---------------------------------------------------------------------------
+// Duplicating
+// ---------------------------------------------------------------------------
+
+/** Ids defined inside a page or question (itself, panel/template questions, rules). */
+function idsWithin(v: Page | Question): string[] {
+  if ("questions" in v && !("type" in v)) {
+    const page = v as Page;
+    return [page.id, ...page.questions.flatMap((q) => idsWithin(q)), ...(page.logic ?? []).flatMap((r) => (r.id ? [r.id] : []))];
+  }
+  const q = v as Question;
+  return [q.id, ...(q.type === "panel" ? q.questions : q.type === "dynamic_panel" ? q.template : []).map((c) => (c as Question).id)];
+}
+
+/** Copy with fresh ids (<id>_copy, <id>_copy2...); references inside the copy follow, references outside are kept. */
+function withFreshIds<T extends Page | Question>(s: Survey, item: T, first?: string): T {
+  const used = new Set(usedIds(s));
+  let out = clone(item);
+  for (const [i, id] of idsWithin(item).entries()) {
+    let next = i === 0 && first ? first : `${id}_copy`.slice(0, 64);
+    if (used.has(next)) {
+      if (i === 0 && first) throw new OpError(`Id '${first}' is already used.`);
+      for (let n = 2; used.has(next); n++) next = `${id}_copy${n}`.slice(0, 64);
+    }
+    used.add(next);
+    out = rewriteId(out, id, next);
+  }
+  return out;
+}
+
+/** Duplicate a page right after itself (or at index). */
+export function duplicatePage(s: Survey, pageId: string, opts: { newId?: string; index?: number } = {}): Survey {
+  const out = clone(s);
+  const { page, index } = pageAt(out, pageId);
+  insertAt(out.pages, withFreshIds(out, page, opts.newId), opts.index ?? index + 1);
+  return out;
+}
+
+/** Duplicate a question right after itself in the same page, panel or template. */
+export function duplicateQuestion(s: Survey, questionId: string, opts: { newId?: string } = {}): Survey {
+  const out = clone(s);
+  const { list, index, question } = questionAt(out, questionId);
+  list.splice(index + 1, 0, withFreshIds(out, question, opts.newId));
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -334,6 +385,90 @@ export const removeVariable = (s: Survey, id: string) => setList(s, "variables",
 export const upsertHiddenField = (s: Survey, h: NonNullable<Survey["hiddenFields"]>[number]) =>
   setList(s, "hiddenFields", upsert(s.hiddenFields, h));
 export const removeHiddenField = (s: Survey, id: string) => setList(s, "hiddenFields", removeById(s.hiddenFields, id, "hidden field"));
+
+// ---------------------------------------------------------------------------
+// Translations
+// ---------------------------------------------------------------------------
+
+type Path = (string | number)[];
+
+const QUESTION_TEXTS = [
+  "title", "description", "placeholder", "minLabel", "maxLabel", "otherLabel", "commentLabel", "trueLabel", "falseLabel",
+  "selectAllLabel", "addRowLabel", "addLabel", "removeLabel", "panelTitle", "alt",
+] as const;
+
+/**
+ * Every translatable text with a readable key: survey.title, welcome.message,
+ * <pageId>.title, <questionId>.title, <questionId>.options.<optionId>,
+ * <questionId>.rows.<rowId>, <questionId>.columns.<columnId>(.options.<id>),
+ * <questionId>.items.<itemId>, <questionId>.validators.<n>, <endingId>.message...
+ */
+export function textKeys(s: Survey): { key: string; path: Path }[] {
+  const out: { key: string; path: Path }[] = [];
+  const add = (key: string, path: Path, value: unknown) => {
+    if (typeof value === "string" || (value && typeof value === "object" && !Array.isArray(value))) out.push({ key, path });
+  };
+  add("survey.title", ["title"], s.title);
+  add("survey.description", ["description"], s.description);
+  if (s.welcome) for (const f of ["title", "message", "buttonLabel"] as const) add(`welcome.${f}`, ["welcome", f], s.welcome[f]);
+  const question = (q: Record<string, any>, path: Path) => {
+    for (const f of QUESTION_TEXTS) add(`${q.id}.${f}`, [...path, f], q[f]);
+    if (q.validation?.patternMessage) add(`${q.id}.patternMessage`, [...path, "validation", "patternMessage"], q.validation.patternMessage);
+    for (const list of ["options", "rows", "items", "cellOptions"] as const) {
+      (q[list] as { id: string; label: unknown }[] | undefined)?.forEach((o, i) => add(`${q.id}.${list}.${o.id}`, [...path, list, i, "label"], o.label));
+    }
+    (q.columns as { id: string; label: unknown; options?: { id: string; label: unknown }[] }[] | undefined)?.forEach((c, i) => {
+      add(`${q.id}.columns.${c.id}`, [...path, "columns", i, "label"], c.label);
+      c.options?.forEach((o, oi) => add(`${q.id}.columns.${c.id}.options.${o.id}`, [...path, "columns", i, "options", oi, "label"], o.label));
+    });
+    (q.validators as { message: unknown }[] | undefined)?.forEach((v, i) => add(`${q.id}.validators.${i}`, [...path, "validators", i, "message"], v.message));
+    for (const nested of ["questions", "template"] as const) (q[nested] as Record<string, any>[] | undefined)?.forEach((c, i) => question(c, [...path, nested, i]));
+  };
+  s.pages.forEach((p, pi) => {
+    add(`${p.id}.title`, ["pages", pi, "title"], p.title);
+    add(`${p.id}.description`, ["pages", pi, "description"], p.description);
+    p.questions.forEach((q, qi) => question(q, ["pages", pi, "questions", qi]));
+  });
+  s.endings?.forEach((e, i) => {
+    add(`${e.id}.title`, ["endings", i, "title"], e.title);
+    add(`${e.id}.message`, ["endings", i, "message"], e.message);
+  });
+  return out;
+}
+
+function getAt(root: unknown, path: Path): unknown {
+  return path.reduce<unknown>((v, k) => (v as Record<string | number, unknown> | undefined)?.[k], root);
+}
+
+/** Each text in the default language next to its translation (null when missing). */
+export function getTranslations(s: Survey, language: string): { key: string; source: string; translation: string | null }[] {
+  const def = s.defaultLanguage ?? "en";
+  return textKeys(s).map(({ key, path }) => {
+    const v = getAt(s, path) as string | Record<string, string>;
+    const source = typeof v === "string" ? v : (v[def] ?? Object.values(v)[0] ?? "");
+    const translation = typeof v === "string" ? (language === def ? v : null) : (v[language] ?? null);
+    return { key, source, translation };
+  });
+}
+
+/** Set translations by key (see textKeys). Adds the language to survey.languages. */
+export function setTranslations(s: Survey, language: string, texts: Record<string, string>): Survey {
+  const out = clone(s);
+  const def = out.defaultLanguage ?? "en";
+  const keys = new Map(textKeys(out).map((k) => [k.key, k.path]));
+  const unknown = Object.keys(texts).filter((k) => !keys.has(k));
+  if (unknown.length) throw new OpError(`Unknown text keys: ${unknown.slice(0, 5).join(", ")}. Use get_translations to list the keys.`);
+  for (const [key, value] of Object.entries(texts)) {
+    const path = keys.get(key)!;
+    const parent = getAt(out, path.slice(0, -1)) as Record<string | number, unknown>;
+    const last = path[path.length - 1]!;
+    const cur = parent[last] as string | Record<string, string>;
+    parent[last] = typeof cur === "string" ? (language === def ? value : { [def]: cur, [language]: value }) : { ...cur, [language]: value };
+  }
+  const langs = out.languages ?? [def];
+  if (!langs.includes(language)) out.languages = [...langs, language];
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // Outline (compact view for agents)

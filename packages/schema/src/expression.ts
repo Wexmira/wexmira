@@ -225,6 +225,25 @@ export function parseExpr(src: string): Expr {
   return ast;
 }
 
+/** Write an expression tree back as text (parseExpr(printExpr(e)) gives the same tree). */
+export function printExpr(e: Expr, top = true): string {
+  const wrap = (s: string) => (top ? s : `(${s})`);
+  switch (e.t) {
+    case "lit":
+      return typeof e.v === "string" ? `'${e.v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'` : String(e.v);
+    case "ref":
+      return `{${e.kind === "auto" ? "" : `${e.kind}.`}${[e.id, ...e.path].join(".")}}`;
+    case "arr":
+      return `[${e.items.map((x) => printExpr(x)).join(", ")}]`;
+    case "un":
+      return e.op === "not" ? wrap(`not ${printExpr(e.a, false)}`) : `-${printExpr(e.a, false)}`;
+    case "bin":
+      return wrap(`${printExpr(e.a, false)} ${e.op} ${printExpr(e.b, false)}`);
+    case "call":
+      return `${e.fn}(${e.args.map((x) => printExpr(x)).join(", ")})`;
+  }
+}
+
 /** Every reference in an expression, for validation and dependency checks. */
 export function exprRefs(e: Expr): { kind: RefKind; id: string; path: string[] }[] {
   switch (e.t) {
@@ -327,6 +346,16 @@ export const FUNCTIONS: Record<string, Fn> = {
     arity: [2, 2],
     doc: "contains(listOrText, value): list membership or case-insensitive substring",
     f: ([h, n]) => (Array.isArray(h) ? h.some((x) => looseEquals(x, n)) : !isEmptyValue(h) && String(h).toLowerCase().includes(String(n ?? "").toLowerCase())),
+  },
+  containsAny: {
+    arity: [2, 2],
+    doc: "containsAny(answer, [values]): the answer (or list of answers) includes at least one of the values",
+    f: ([h, l]) => (Array.isArray(l) ? l : [l]).some((n) => (Array.isArray(h) ? h.some((x) => looseEquals(x, n)) : looseEquals(h, n))),
+  },
+  containsAll: {
+    arity: [2, 2],
+    doc: "containsAll(answer, [values]): the answer includes every value",
+    f: ([h, l]) => !isEmptyValue(h) && (Array.isArray(l) ? l : [l]).every((n) => (Array.isArray(h) ? h.some((x) => looseEquals(x, n)) : looseEquals(h, n))),
   },
   length: { arity: [1, 1], doc: "length(textOrList)", f: ([x]) => (Array.isArray(x) ? x.length : isEmptyValue(x) ? 0 : String(x).length) },
   upper: { arity: [1, 1], doc: "upper(text)", f: ([x]) => (isEmptyValue(x) ? null : String(x).toUpperCase()) },
