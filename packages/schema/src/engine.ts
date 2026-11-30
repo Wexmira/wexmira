@@ -27,6 +27,8 @@ export interface RunContext {
   language: string;
   /** Clock for today()/age() in expressions; default the real time. */
   now?: Date;
+  /** IANA time zone whose calendar date today()/age() use; default survey.settings.timeZone, then the server's. */
+  timeZone?: string;
   /** Quiz score so far, readable as {quiz.score} etc. */
   quiz?: QuizResult;
   /** Answers pre-filled by setAnswer rules, used when the respondent sends none. */
@@ -109,6 +111,7 @@ export function newContext(survey: Survey, init: Partial<RunContext> = {}): RunC
     hidden: init.hidden ?? {},
     language: init.language ?? defaultLanguage(survey),
     ...(init.now ? { now: init.now } : {}),
+    ...(init.timeZone ?? survey.settings?.timeZone ? { timeZone: init.timeZone ?? survey.settings?.timeZone } : {}),
   };
   refreshCalculated(survey, ctx);
   return ctx;
@@ -125,6 +128,7 @@ export function exprScope(ctx: RunContext): ExprScope {
       kind === "q" ? ctx.answers[id] : kind === "var" ? ctx.variables[id] : kind === "hidden" ? ctx.hidden[id] : ctx.quiz?.[id as keyof QuizResult],
     getAuto: (id) => (id in ctx.answers ? ctx.answers[id] : id in ctx.variables ? ctx.variables[id] : ctx.hidden[id]),
     ...(ctx.now ? { now: ctx.now } : {}),
+    ...(ctx.timeZone ? { timeZone: ctx.timeZone } : {}),
   };
 }
 

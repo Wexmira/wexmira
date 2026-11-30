@@ -671,6 +671,15 @@ export const Theme = z
   })
   .strict();
 
+function validTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const Settings = z
   .object({
     progressBar: z.boolean().optional().describe("Default true."),
@@ -686,6 +695,11 @@ export const Settings = z
     savePartial: z.boolean().optional().describe("Store unfinished responses page by page. Default true."),
     timeLimitSeconds: z.number().int().min(10).optional().describe("Time allowed for the whole survey; when it runs out the survey completes."),
     showTimer: z.enum(["none", "page", "survey", "both"]).optional().describe("Default: shown when a time limit is set."),
+    timeZone: z
+      .string()
+      .refine(validTimeZone, "Unknown time zone: use an IANA name such as Asia/Colombo")
+      .optional()
+      .describe("IANA time zone (e.g. Asia/Colombo) for today(), age() and other date expressions. Default: the server's time zone."),
     quiz: z
       .object({
         passPercent: z.number().min(0).max(100).optional().describe("Pass mark for {quiz.passed}."),

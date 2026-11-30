@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { evalExpr, ExprError, ops, parseExpr, run, validateSurvey, type ExprScope, type Survey } from "./index.js";
+import { evalExpr, ExprError, exprScope, newContext, ops, parseExpr, run, validateSurvey, type ExprScope, type Survey } from "./index.js";
 
 const scope = (answers: Record<string, unknown>, vars: Record<string, unknown> = {}, hidden: Record<string, string> = {}): ExprScope => ({
   get: (kind, id) => (kind === "q" ? answers[id] : kind === "var" ? vars[id] : kind === "hidden" ? hidden[id] : undefined),
@@ -111,4 +111,31 @@ test("setVariable with expr, and expression validation errors", () => {
   assert.ok(msgs.some((m) => m.includes("unknown variable {var.ghost}")));
   assert.ok(msgs.some((m) => m.includes("'total' is calculated")));
   assert.ok(msgs.some((m) => m.startsWith("Expression error")));
+});
+
+test("today() and age() use the survey's time zone, not UTC (QA 1 Dec 2026)", () => {
+  // 30 Nov 19:43 UTC is already 1 Dec 01:13 in Colombo
+  const at = (tz?: string): ExprScope => ({ ...scope({ birthday: "2000-12-01" }), now: new Date("2026-11-30T19:43:00Z"), ...(tz ? { timeZone: tz } : {}) });
+  assert.equal(evalExpr("today()", at("Asia/Colombo")), "2026-12-01");
+  assert.equal(evalExpr("today(-1)", at("Asia/Colombo")), "2026-11-30");
+  assert.equal(evalExpr("age({q.birthday})", at("Asia/Colombo")), 26, "the birthday has started in Colombo");
+  assert.equal(evalExpr("today()", at("UTC")), "2026-11-30");
+  assert.equal(evalExpr("age({q.birthday})", at("America/New_York")), 25);
+  const s: Survey = { schemaVersion: 1, title: "T", settings: { timeZone: "Asia/Colombo" }, pages: [{ id: "p", questions: [{ id: "x", type: "open_text", title: "x" }] }] };
+  assert.ok(validateSurvey(s).ok, "settings.timeZone is valid");
+  assert.equal(validateSurvey({ ...s, settings: { timeZone: "Mars/Olympus" } }).ok, false, "an unknown zone is refused");
+  const ctx = newContext(s, { now: new Date("2026-11-30T19:43:00Z") });
+  assert.equal(evalExpr("today()", exprScope(ctx)), "2026-12-01", "the engine passes the survey's zone to expressions");
+});
+
+test("round() rounds the decimal digits as written (QA 1 Dec 2026)", () => {
+  const s = scope({});
+  assert.equal(evalExpr("round(1.005, 2)", s), 1.01);
+  assert.equal(evalExpr("round(2.675, 2)", s), 2.68);
+  assert.equal(evalExpr("round(-1.005, 2)", s), -1.01);
+  assert.equal(evalExpr("round(-0.001, 2)", s), 0);
+  assert.equal(evalExpr("round(1234.5)", s), 1235);
+  assert.equal(evalExpr("round(1250, -2)", s), 1300);
+  assert.equal(evalExpr("round(1e21, 2)", s), 1e21);
+  assert.equal(evalExpr("round(0.000001234, 8)", s), 0.00000123);
 });

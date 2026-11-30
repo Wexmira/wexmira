@@ -44,6 +44,8 @@ export interface ExprScope {
   getAuto?(id: string): unknown;
   /** Clock for today()/age(); defaults to the real time. */
   now?: Date;
+  /** IANA time zone whose calendar date today()/age() use; defaults to the server's (not UTC). */
+  timeZone?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -324,8 +326,28 @@ function wholeYears(from: Date, to: Date): number {
   return y;
 }
 
+/**
+ * Round in decimal, not binary: 1.005 is stored as 1.00499999..., so
+ * multiplying by 100 first gives 100.49999 and 1.00. Shifting the decimal point
+ * in the number's text ("1.005e2") keeps the digits the user typed.
+ */
+function roundTo(x: number, decimals: number): number {
+  if (!Number.isFinite(x) || (decimals >= 0 && Math.abs(x) >= 2 ** 52)) return x; // no fraction left to round
+  const shifted = Number(`${Math.abs(x)}e${decimals}`);
+  const r = Number.isFinite(shifted) && !/e/i.test(String(Math.abs(x))) ? Number(`${Math.round(shifted)}e${-decimals}`) : Math.round(Math.abs(x) * 10 ** decimals) / 10 ** decimals;
+  return x < 0 && r !== 0 ? -r : r;
+}
+
 type Fn = { arity: [number, number]; doc: string; f: (args: unknown[], scope: ExprScope) => unknown };
-const today = (s: ExprScope) => s.now ?? new Date();
+/**
+ * Today's calendar date in the survey's time zone, as midnight UTC (the form
+ * toDate gives 'YYYY-MM-DD' answers), so a respondent in Colombo at 01:00 gets
+ * their own date, not UTC's previous day.
+ */
+const today = (s: ExprScope): Date => {
+  const ymd = new Intl.DateTimeFormat("en-CA", { timeZone: s.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(s.now ?? new Date());
+  return new Date(`${ymd}T00:00:00Z`);
+};
 
 /** Built-in functions. Names are case-insensitive in expressions. */
 export const FUNCTIONS: Record<string, Fn> = {
@@ -337,7 +359,7 @@ export const FUNCTIONS: Record<string, Fn> = {
   min: { arity: [1, Infinity], doc: "min(...)", f: (a) => (nums(a).length ? Math.min(...nums(a)) : null) },
   max: { arity: [1, Infinity], doc: "max(...)", f: (a) => (nums(a).length ? Math.max(...nums(a)) : null) },
   count: { arity: [1, 1], doc: "count(x): items in a list (selected options, dynamic panel entries), keys in a matrix answer", f: ([x]) => (Array.isArray(x) ? x.length : x && typeof x === "object" ? Object.keys(x).length : isEmptyValue(x) ? 0 : 1) },
-  round: { arity: [1, 2], doc: "round(x, decimals = 0)", f: ([x, d]) => (num(x) === null ? null : Math.round(num(x)! * 10 ** (num(d) ?? 0)) / 10 ** (num(d) ?? 0)) },
+  round: { arity: [1, 2], doc: "round(x, decimals = 0): halves away from zero, round(1.005, 2) = 1.01", f: ([x, d]) => (num(x) === null ? null : roundTo(num(x)!, Math.trunc(num(d) ?? 0))) },
   floor: { arity: [1, 1], doc: "floor(x)", f: ([x]) => (num(x) === null ? null : Math.floor(num(x)!)) },
   ceil: { arity: [1, 1], doc: "ceil(x)", f: ([x]) => (num(x) === null ? null : Math.ceil(num(x)!)) },
   abs: { arity: [1, 1], doc: "abs(x)", f: ([x]) => (num(x) === null ? null : Math.abs(num(x)!)) },

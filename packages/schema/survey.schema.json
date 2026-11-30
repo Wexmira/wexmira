@@ -119,6 +119,10 @@
             "both"
           ]
         },
+        "timeZone": {
+          "description": "IANA time zone (e.g. Asia/Colombo) for today(), age() and other date expressions. Default: the server's time zone.",
+          "type": "string"
+        },
         "quiz": {
           "description": "Quiz options. A survey is a quiz when questions have correctAnswer.",
           "type": "object",
