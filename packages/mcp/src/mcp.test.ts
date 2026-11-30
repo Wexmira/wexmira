@@ -17,7 +17,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Secrets, Store } from "@wexmira/db";
 import { dropAll, ensureDatabase } from "@wexmira/db/testing";
-import { MailWorker } from "@wexmira/mail";
+import { MailWorker, SmtpSink } from "@wexmira/mail";
 
 const dir = mkdtempSync(join(tmpdir(), "sb-mcp-"));
 const db = process.env.WEXMIRA_TEST_MCP_DB_URL ?? join(dir, "test.db");
@@ -226,4 +226,62 @@ test("duplicates, summarises and deletes surveys", async () => {
   const del = await call<{ deleted: string }>("delete_survey", { surveyId: copy.id, confirm: true });
   assert.equal(del.deleted, copy.id);
   await assert.rejects(call("get_survey", { surveyId: copy.id }), /No survey/);
+});
+
+test("email management: accounts over real SMTP, contacts and lists, campaigns, queue retries, suppressions", async () => {
+  const sink = new SmtpSink({ users: { team: "app-pass" }, rcptReply: (a) => (a.startsWith("later@") ? { code: 451 } : undefined) });
+  const port = await sink.listen();
+  try {
+    await call("create_survey", { survey: { ...JSON.parse(example), id: "mail" } });
+    await call("publish_survey", { surveyId: "mail" });
+    const acct = await call<{ id: string }>("add_mail_account", { name: "Local SMTP", provider: "smtp", fromEmail: "team@example.com", host: "127.0.0.1", port, secure: false, user: "team", pass: "wrong" });
+    await assert.rejects(call("test_mail_account", { accountId: acct.id }), /Login failed/);
+    const fixed = await call<{ verifiedAt: string | null; ratePerMinute: number; isDefault: boolean }>("update_mail_account", { accountId: acct.id, pass: "app-pass", ratePerMinute: 50, isDefault: true });
+    assert.deepEqual([fixed.verifiedAt, fixed.ratePerMinute, fixed.isDefault], [null, 50, true]);
+    await call("test_mail_account", { accountId: acct.id, sendTo: "me@example.com" });
+    assert.equal(sink.messages.at(-1)!.to[0], "me@example.com");
+
+    const imp = await call<{ listId: string }>("import_contacts", { listName: "Pilot", consentSource: "pilot customers", contacts: [{ email: "ann@example.com", name: "Ann" }, { email: "later@example.com" }, { email: "gone@example.com" }] });
+    await assert.rejects(call("import_contacts", { listId: "nope", consentSource: "x", contacts: [{ email: "z@example.com" }] }), /No list 'nope'/);
+    const lists = await call<{ id: string; name: string; members: number }[]>("list_contact_lists");
+    assert.deepEqual(lists.find((l) => l.id === imp.listId)!.members, 3);
+    const found = await call<{ total: number; contacts: { id: string; email: string }[] }>("list_contacts", { listId: imp.listId, search: "gone" });
+    assert.equal(found.total, 1);
+    await call("delete_contact", { contactId: found.contacts[0]!.id, confirm: true });
+    await call("rename_contact_list", { listId: imp.listId, name: "Pilot wave" });
+
+    const camp = await call<{ campaignId: string }>("create_campaign", { surveyId: "mail", listId: imp.listId, subject: "Quick one", bodyHtml: "<p>{{survey_link}}</p>", reminders: [{ afterDays: 3 }] });
+    await assert.rejects(call("update_campaign", { campaignId: camp.campaignId, bodyHtml: "<p>no link</p>" }), /survey_link/);
+    await call("update_campaign", { campaignId: camp.campaignId, subject: "{{first_name}}, a quick one?" });
+    const draft = await call<{ status: string; recipients: { members: number }; accountName: string; listName: string }>("get_campaign", { campaignId: camp.campaignId });
+    assert.deepEqual([draft.status, draft.recipients.members, draft.accountName, draft.listName], ["draft", 2, "Local SMTP", "Pilot wave"]);
+    await call("send_campaign", { campaignId: camp.campaignId, confirm: true });
+    await assert.rejects(call("update_campaign", { campaignId: camp.campaignId, subject: "x" }), /only drafts/);
+    await assert.rejects(call("delete_campaign", { campaignId: camp.campaignId, confirm: true }), /cancel it first/);
+    await assert.rejects(call("remove_mail_account", { accountId: acct.id, confirm: true }), /still has 2 emails waiting/);
+
+    const pass = await call<{ sent: number; failed: number }>("process_email_queue");
+    assert.deepEqual([pass.sent, pass.failed], [1, 1]);
+    assert.equal(sink.messages.at(-1)!.headers.subject, "Ann, a quick one?");
+    const q = await call<{ stats: Record<string, number>; rows: { id: string; to: string; status: string; attempts: number; lastError: string }[] }>("email_queue_status", { campaignId: camp.campaignId, list: "all" });
+    const later = q.rows.find((r) => r.to === "later@example.com")!;
+    assert.deepEqual([later.status, later.attempts], ["queued", 1], "451 waits for a retry");
+    assert.match(later.lastError, /451/);
+    await call("cancel_email", { queueId: later.id });
+    await assert.rejects(call("retry_failed_emails", { queueId: later.id }), /not a failed email/);
+    const done = await call<{ status: string; stats: Record<string, number> }[]>("list_campaigns", { surveyId: "mail" });
+    assert.deepEqual([done[0]!.status, done[0]!.stats.sent, done[0]!.stats.cancelled], ["done", 1, 1]);
+
+    await call("suppress_email", { email: "x@example.com" });
+    await call("unsuppress_email", { email: "x@example.com" });
+    await call("suppress_email", { email: "y@example.com", reason: "unsubscribe" });
+    await assert.rejects(call("unsuppress_email", { email: "y@example.com" }), /only they can opt in again/);
+
+    await call("delete_campaign", { campaignId: camp.campaignId, confirm: true });
+    await call("delete_contact_list", { listId: imp.listId, confirm: true });
+    await call("remove_mail_account", { accountId: acct.id, confirm: true });
+    assert.ok(!(await call<{ id: string }[]>("list_mail_accounts")).some((a) => a.id === acct.id));
+  } finally {
+    await sink.close();
+  }
 });

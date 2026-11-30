@@ -29,7 +29,7 @@ const COOKIE = "wx_session";
 const SESSION_HOURS = 24 * 7;
 
 /** Tools only admins may run. */
-const ADMIN_TOOLS = new Set(["delete_survey", "add_mail_account", "test_mail_account", "process_email_queue", "suppress_email"]);
+const ADMIN_TOOLS = new Set(["delete_survey", "add_mail_account", "update_mail_account", "remove_mail_account", "test_mail_account", "process_email_queue", "suppress_email", "unsuppress_email", "delete_contact"]);
 /** Tools that touch the server's file system: MCP only (the web UI downloads exports from /api/surveys/:id/export). */
 const NOT_ON_WEB = new Set(["export_responses"]);
 

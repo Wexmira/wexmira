@@ -104,6 +104,7 @@ export function mailTools(ctx: Ctx) {
         listName: z.string().optional().describe("Create a new list with this name."),
       }),
       handler: async ({ contacts, consentSource, listId, listName }) => {
+        if (listId && !(await ctx.store.listLists()).some((l) => l.id === listId)) throw new ToolError(`No list '${listId}'`);
         const list = listId ?? (listName ? await ctx.store.createList(listName) : undefined);
         const ids: string[] = [];
         const rejected: { email: string; reason: string }[] = [];
@@ -183,14 +184,30 @@ export function mailTools(ctx: Ctx) {
     tool({
       name: "email_queue_status",
       title: "Email queue status",
-      description: "Counts by status (queued, sending, sent, failed, suppressed, cancelled) and responded, overall or for one campaign; with list, the latest rows and errors.",
-      input: z.object({ campaignId: z.string().optional(), list: z.enum(["queued", "sent", "failed", "suppressed", "cancelled"]).optional(), limit: z.number().int().max(500).optional() }),
+      description: "Counts by status (queued, sending, sent, failed, suppressed, cancelled) and responded, overall or for one campaign; with list (a status or all), the latest rows with attempts, errors and the next retry time.",
+      input: z.object({
+        campaignId: z.string().optional(),
+        list: z.enum(["all", "queued", "sending", "sent", "failed", "suppressed", "cancelled"]).optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+      }),
       readOnly: true,
       handler: async ({ campaignId, list, limit }) => ({
         stats: await ctx.store.queueStats(campaignId),
         ...(list
           ? {
-              rows: (await ctx.store.listQueue({ ...(campaignId ? { campaignId } : {}), status: list, limit: limit ?? 50 })).map((r) => ({ id: r.id, to: r.toEmail, kind: r.kind, status: r.status, attempts: r.attempts, lastError: r.lastError, nextAttemptAt: r.nextAttemptAt })),
+              rows: (await ctx.store.listQueue({ ...(campaignId ? { campaignId } : {}), ...(list !== "all" ? { status: list } : {}), limit: limit ?? 50 })).map((r) => ({
+                id: r.id,
+                campaignId: r.campaignId,
+                to: r.toEmail,
+                kind: r.kind,
+                status: r.status,
+                attempts: r.attempts,
+                lastError: r.lastError,
+                nextAttemptAt: r.nextAttemptAt,
+                createdAt: r.createdAt,
+                sentAt: r.sentAt,
+                respondedAt: r.respondedAt,
+              })),
             }
           : {}),
       }),
@@ -227,7 +244,195 @@ export function mailTools(ctx: Ctx) {
       input: z.object({ email: z.string().email(), reason: z.enum(["unsubscribe", "manual", "bounce", "complaint"]).optional() }),
       handler: async ({ email, reason }) => {
         await ctx.store.suppress(email, reason ?? "manual");
+        await ctx.store.audit(ctx.actor ?? "mcp", "suppress_email", email, { reason: reason ?? "manual" });
         return { suppressed: email };
+      },
+    }),
+    tool({
+      name: "unsuppress_email",
+      title: "Remove a suppression",
+      description:
+        "Allow email to an address again. Only for entries added manually or by a bounce (e.g. a fixed mailbox). People who unsubscribed or complained can't be re-added by you; they must opt in again themselves.",
+      input: z.object({ email: z.string().email() }),
+      handler: async ({ email }) => {
+        await ctx.store.unsuppress(email);
+        await ctx.store.audit(ctx.actor ?? "mcp", "unsuppress_email", email);
+        return { unsuppressed: email };
+      },
+    }),
+    tool({
+      name: "update_mail_account",
+      title: "Change mail account",
+      description:
+        "Change a sending account: name, sender, limits, default, or the server login (host, port, secure, user, pass, oauth2). Leave pass out to keep the stored password. A login change clears the verified mark: run test_mail_account again.",
+      input: z.object({
+        accountId: z.string(),
+        name: z.string().min(1).optional(),
+        fromEmail: z.string().email().optional(),
+        fromName: z.string().nullable().optional(),
+        replyTo: z.string().email().nullable().optional(),
+        host: z.string().nullable().optional().describe("null = back to the provider's default host."),
+        port: z.number().int().min(1).max(65535).nullable().optional(),
+        secure: z.boolean().nullable().optional(),
+        user: z.string().optional(),
+        pass: z.string().optional(),
+        oauth2: z.object({ clientId: z.string(), clientSecret: z.string(), refreshToken: z.string() }).nullable().optional(),
+        ratePerMinute: z.number().int().min(1).max(1000).optional(),
+        dailyLimit: z.number().int().min(1).nullable().optional(),
+        isDefault: z.boolean().optional(),
+      }),
+      handler: async ({ accountId, host, port, secure, user, pass, oauth2, ...rest }) => {
+        const login = Object.fromEntries(Object.entries({ host, port, secure, user, pass, oauth2 }).filter(([, v]) => v !== undefined));
+        await ctx.store.updateMailAccount(accountId, { ...rest, ...(Object.keys(login).length ? { config: login } : {}) } as Parameters<typeof ctx.store.updateMailAccount>[1]);
+        await ctx.store.audit(ctx.actor ?? "mcp", "update_mail_account", accountId, { ...rest, login: Object.keys(login) });
+        return (await ctx.store.listMailAccounts()).find((a) => a.id === accountId);
+      },
+    }),
+    tool({
+      name: "remove_mail_account",
+      title: "Remove mail account",
+      description: "Delete a sending account and its stored credentials. Refused while emails are still waiting to go out through it.",
+      input: z.object({ accountId: z.string(), confirm: z.literal(true) }),
+      destructive: true,
+      handler: async ({ accountId }) => {
+        await ctx.store.deleteMailAccount(accountId);
+        await ctx.store.audit(ctx.actor ?? "mcp", "remove_mail_account", accountId);
+        return { removed: accountId };
+      },
+    }),
+    tool({
+      name: "list_contact_lists",
+      title: "Contact lists",
+      description: "Contact lists with their member counts.",
+      input: z.object({}),
+      readOnly: true,
+      handler: async () => await ctx.store.listLists(),
+    }),
+    tool({
+      name: "list_contacts",
+      title: "List contacts",
+      description: "Contacts (all, or one list), newest first, with consent source and whether the address is suppressed. search matches email or name.",
+      input: z.object({ listId: z.string().optional(), search: z.string().optional(), limit: z.number().int().min(1).max(500).optional(), offset: z.number().int().min(0).optional() }),
+      readOnly: true,
+      handler: async ({ listId, search, limit, offset }) => await ctx.store.listContacts({ ...(listId ? { listId } : {}), ...(search ? { search } : {}), limit: limit ?? 50, offset: offset ?? 0 }),
+    }),
+    tool({
+      name: "rename_contact_list",
+      title: "Rename list",
+      description: "Give a contact list a new name.",
+      input: z.object({ listId: z.string(), name: z.string().min(1).max(200) }),
+      handler: async ({ listId, name }) => {
+        await ctx.store.renameList(listId, name);
+        return { listId, name };
+      },
+    }),
+    tool({
+      name: "remove_from_list",
+      title: "Remove from list",
+      description: "Take contacts off a list (they stay in the address book and on other lists).",
+      input: z.object({ listId: z.string(), contactIds: z.array(z.string()).min(1).max(10_000) }),
+      handler: async ({ listId, contactIds }) => ({ removed: await ctx.store.removeFromList(listId, contactIds) }),
+    }),
+    tool({
+      name: "delete_contact_list",
+      title: "Delete list",
+      description: "Delete a list (its contacts stay). Refused while a draft, scheduled, sending or paused campaign uses it.",
+      input: z.object({ listId: z.string(), confirm: z.literal(true) }),
+      destructive: true,
+      handler: async ({ listId }) => {
+        await ctx.store.deleteList(listId);
+        await ctx.store.audit(ctx.actor ?? "mcp", "delete_contact_list", listId);
+        return { deleted: listId };
+      },
+    }),
+    tool({
+      name: "delete_contact",
+      title: "Erase contact",
+      description: "Erase a contact (e.g. a GDPR/PDPA request): removed from all lists, emails still waiting to them are cancelled. Their responses are kept; delete those with delete_response. A suppression for the address stays.",
+      input: z.object({ contactId: z.string(), confirm: z.literal(true) }),
+      destructive: true,
+      handler: async ({ contactId }) => {
+        await ctx.store.deleteContact(contactId);
+        await ctx.store.audit(ctx.actor ?? "mcp", "delete_contact", contactId);
+        return { deleted: contactId };
+      },
+    }),
+    tool({
+      name: "list_campaigns",
+      title: "List campaigns",
+      description: "Invitation campaigns (all, or for one survey), newest first: status (draft, scheduled, sending, paused, done, cancelled), list, account, reminders and queue counts.",
+      input: z.object({ surveyId: Id.optional() }),
+      readOnly: true,
+      handler: async ({ surveyId }) => (await ctx.store.listCampaigns(surveyId)).map(({ bodyHtml: _h, bodyText: _t, ...c }) => c),
+    }),
+    tool({
+      name: "get_campaign",
+      title: "Campaign details",
+      description: "One campaign with its email text, queue counts and, for a draft, how many list members would get it (suppressed ones are skipped).",
+      input: z.object({ campaignId: z.string() }),
+      readOnly: true,
+      handler: async ({ campaignId }) => {
+        const c = (await ctx.store.listCampaigns()).find((x) => x.id === campaignId);
+        if (!c) throw new ToolError(`No campaign '${campaignId}'`);
+        let recipients: { members: number; suppressed: number } | undefined;
+        if (c.listId) {
+          const { contacts } = await ctx.store.listContacts({ listId: c.listId, limit: 1_000_000 });
+          recipients = { members: contacts.length, suppressed: contacts.filter((x) => x.suppressed).length };
+        }
+        return { ...c, ...(recipients ? { recipients } : {}) };
+      },
+    }),
+    tool({
+      name: "update_campaign",
+      title: "Edit campaign",
+      description: "Change a draft campaign (not yet sent): list, account, subject, body, schedule (sendAt, null = send when sent) or reminders.",
+      input: z.object({
+        campaignId: z.string(),
+        listId: z.string().optional(),
+        accountId: z.string().optional(),
+        subject: z.string().min(1).optional(),
+        bodyHtml: z.string().min(1).optional(),
+        bodyText: z.string().nullable().optional(),
+        sendAt: z.string().datetime({ offset: true }).nullable().optional(),
+        reminders: z.array(z.object({ afterDays: z.number().min(1), subject: z.string().optional() })).max(3).optional(),
+      }),
+      handler: async ({ campaignId, ...patch }) => {
+        if (patch.bodyHtml !== undefined && !patch.bodyHtml.includes("survey_link")) throw new ToolError("The body must contain {{survey_link}}.");
+        const bad = unknownTags(`${patch.subject ?? ""} ${patch.bodyHtml ?? ""} ${patch.bodyText ?? ""}`);
+        if (bad.length) throw new ToolError(`Unknown merge tags: ${bad.join(", ")}`);
+        if (patch.listId && !(await ctx.store.listLists()).some((l) => l.id === patch.listId)) throw new ToolError(`No list '${patch.listId}'`);
+        if (patch.accountId && !(await ctx.store.listMailAccounts()).some((a) => a.id === patch.accountId)) throw new ToolError(`No mail account '${patch.accountId}'`);
+        await ctx.store.updateCampaign(campaignId, patch as Parameters<typeof ctx.store.updateCampaign>[1]);
+        return await ctx.store.getCampaign(campaignId);
+      },
+    }),
+    tool({
+      name: "delete_campaign",
+      title: "Delete campaign",
+      description: "Delete a draft, done or cancelled campaign with its queue rows (invite links from it stop tracking responses). Cancel a sending campaign first.",
+      input: z.object({ campaignId: z.string(), confirm: z.literal(true) }),
+      destructive: true,
+      handler: async ({ campaignId }) => {
+        await ctx.store.deleteCampaign(campaignId);
+        await ctx.store.audit(ctx.actor ?? "mcp", "delete_campaign", campaignId);
+        return { deleted: campaignId };
+      },
+    }),
+    tool({
+      name: "retry_failed_emails",
+      title: "Retry failed emails",
+      description: "Put failed emails back on the queue (one queueId, a whole campaign, or all), with the attempt count reset. Suppressed addresses are skipped. Fix the cause first (e.g. the account login).",
+      input: z.object({ campaignId: z.string().optional(), queueId: z.string().optional() }),
+      handler: async ({ campaignId, queueId }) => await ctx.store.retryFailed({ ...(campaignId ? { campaignId } : {}), ...(queueId ? { queueId } : {}) }),
+    }),
+    tool({
+      name: "cancel_email",
+      title: "Cancel one email",
+      description: "Drop one email that is still waiting in the queue.",
+      input: z.object({ queueId: z.string() }),
+      handler: async ({ queueId }) => {
+        await ctx.store.cancelQueued(queueId);
+        return { cancelled: queueId };
       },
     }),
   ];
