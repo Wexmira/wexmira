@@ -28,10 +28,12 @@ export function dataTools(ctx: Ctx) {
     tool({
       name: "set_survey_status",
       title: "Open, close or archive",
-      description: "open: accept responses (needs a published version). closed: stop accepting. archived: hide from lists.",
-      input: z.object({ surveyId, status: z.enum(["open", "closed", "archived"]) }),
+      description: "open: accept responses (needs a published version). closed: stop accepting. archived: hide from lists. draft: back from archived, for surveys never published.",
+      input: z.object({ surveyId, status: z.enum(["draft", "open", "closed", "archived"]) }),
       handler: async ({ surveyId, status }) => {
-        if (status === "open" && (await ctx.store.getSurveyRow(surveyId)).publishedVersion === null) throw new ToolError("Publish the survey first.");
+        const published = (await ctx.store.getSurveyRow(surveyId)).publishedVersion !== null;
+        if (status === "open" && !published) throw new ToolError("Publish the survey first.");
+        if (status === "draft" && published) throw new ToolError("A published survey can be open, closed or archived, not draft.");
         return await ctx.store.setStatus(surveyId, status);
       },
     }),

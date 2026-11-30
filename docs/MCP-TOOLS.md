@@ -64,7 +64,7 @@ Every edit returns the new revision, an outline and open problems; publishing is
 | Tool | What it does | Arguments | Flags |
 |---|---|---|---|
 | `publish_survey` | Freeze the draft as a new version and open it for responses. Refused while the draft has errors. Earlier responses keep pointing at the version they answered. | **surveyId**, note |  |
-| `set_survey_status` | open: accept responses (needs a published version). closed: stop accepting. archived: hide from lists. | **surveyId**, **status** |  |
+| `set_survey_status` | open: accept responses (needs a published version). closed: stop accepting. archived: hide from lists. draft: back from archived, for surveys never published. | **surveyId**, **status** |  |
 | `delete_survey` | Permanently delete a survey with all its versions, responses, quota counts and campaigns. Consider archiving instead (set_survey_status archived). Confirm with the user first. | **surveyId**, **confirm** | destructive |
 | `list_versions` | Published versions of a survey with dates and notes. | **surveyId** | read-only |
 | `response_summary` | Responses by status (complete, partial, screenout, quota_full), quota counts and completion rate. | **surveyId** | read-only |
