@@ -96,6 +96,23 @@ Dinuka asked (WhatsApp, 1 Dec) for a web UI to see and manage surveys, users, re
 
 QA's `packages/mcp/src/qa-flow.test.ts` is now committed and its formula-injection `todo` is a real test. `npm test`: 85 tests, 84 pass, 1 skipped (server engines without Docker), 0 todo, 0 failed.
 
+## 1 Dec 2026: fixes from the QA web UI run (qa/out/web-ui-bugs.md)
+
+| Bug | Fix |
+| --- | --- |
+| Session expiry not handled in the UI (major) | Any 401 outside `/api/auth/*` drops the user: sign-in page with "Your session has ended", same URL afterwards. |
+| Malformed `%` in the cookie: 500 | The cookie is ignored (not signed in). |
+| Malformed `%` in a URL path: 500 | 400. |
+| `Origin: null`: 500 | 403. |
+| Connection hangs after a 413 | The body is read to the end (up to 20 MB, then the connection is closed). |
+| `disabled: "false"` disabled the user; fields coerced with `String()` | User fields must have the right JSON type (400 otherwise). |
+| No length limits | Email 254, name 200, password 256 characters; survey titles 1000. |
+| Pages scroll sideways at 375 px | Long words wrap, tabs and wide tables scroll inside themselves, the surveys list hides 3 columns, sign-in card fits. |
+| Sign-in limit per address locks everyone behind a proxy | 10 failures per account per address, 100 per address (15 min). |
+| Demoting yourself leaves stale UI | Your own PATCH result updates the top bar and routes at once. |
+
+QA's `apps/web/tests/qa-api.test.mjs` and `qa-ui.test.mjs` are committed with the former `todo` bugs as real tests (run by hand, see their headers). `npm test`: 89 tests, 88 pass, 1 skipped; `npm run test:ui`: 10/10.
+
 ## Next: M2 (respondent runner)
 
 React runner at `/s/:id` (mobile, accessible, themes, en/si/ta UI strings) built on `runnerState` and the preview's question components, partial save and resume, embed code, Hono server, Streamable HTTP MCP at `/mcp` with API keys, file uploads, choices from REST URLs, input masks.
