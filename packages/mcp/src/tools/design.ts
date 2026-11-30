@@ -54,10 +54,21 @@ export function designTools(ctx: Ctx) {
     tool({
       name: "list_surveys",
       title: "List surveys",
-      description: "All surveys (not archived) with status, revision and published version.",
-      input: z.object({ status: z.enum(["draft", "open", "closed", "archived"]).optional() }),
+      description: "All surveys (not archived unless includeArchived) with status, revision and published version.",
+      input: z.object({ status: z.enum(["draft", "open", "closed", "archived"]).optional(), includeArchived: z.boolean().optional() }),
       readOnly: true,
-      handler: async ({ status }) => await ctx.store.listSurveys(status ? { status } : {}),
+      handler: async ({ status, includeArchived }) => await ctx.store.listSurveys({ ...(status ? { status } : {}), ...(includeArchived ? { includeArchived } : {}) }),
+    }),
+    tool({
+      name: "duplicate_survey",
+      title: "Duplicate survey",
+      description: "Copy a survey's draft into a new draft survey (no versions or responses). Default title '<title> (copy)'.",
+      input: z.object({ surveyId, newId: Id.optional(), title: LocalizedText.optional() }),
+      handler: async ({ surveyId, newId, title }) => {
+        const row = await ctx.store.duplicateSurvey(surveyId, { ...(newId ? { newId } : {}), ...(title ? { title } : {}) });
+        await ctx.store.audit(ctx.actor ?? "mcp", "duplicate_survey", row.id, { from: surveyId });
+        return row;
+      },
     }),
     tool({
       name: "get_survey",
@@ -119,7 +130,7 @@ export function designTools(ctx: Ctx) {
           doc = ops.newSurvey(title, { ...(id ? { id } : {}), ...(defaultLanguage ? { defaultLanguage } : {}) });
         }
         const row = await ctx.store.createSurvey(doc);
-        await ctx.store.audit("mcp", "create_survey", row.id);
+        await ctx.store.audit(ctx.actor ?? "mcp", "create_survey", row.id);
         const check = validateSurvey((await ctx.store.getDraft(row.id)).survey);
         return { ...row, ok: check.ok, errors: check.errors, warnings: check.warnings, outline: ops.outline((await ctx.store.getDraft(row.id)).survey) };
       },
@@ -302,7 +313,7 @@ export function designTools(ctx: Ctx) {
           throw new ToolError((e as Error).message);
         }
         const row = await ctx.store.createSurvey(imported.survey);
-        await ctx.store.audit("mcp", "import_surveyjs_json", row.id, { warnings: imported.warnings.length });
+        await ctx.store.audit(ctx.actor ?? "mcp", "import_surveyjs_json", row.id, { warnings: imported.warnings.length });
         const check = validateSurvey((await ctx.store.getDraft(row.id)).survey);
         return { ...row, importWarnings: imported.warnings, ok: check.ok, errors: check.errors, warnings: check.warnings, outline: ops.outline((await ctx.store.getDraft(row.id)).survey) };
       },

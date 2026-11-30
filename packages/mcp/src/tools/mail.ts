@@ -57,7 +57,7 @@ export function mailTools(ctx: Ctx) {
           ...(a.dailyLimit ? { dailyLimit: a.dailyLimit } : {}),
           ...(a.isDefault ? { isDefault: true } : {}),
         });
-        await ctx.store.audit("mcp", "add_mail_account", id, { provider: a.provider, fromEmail: a.fromEmail });
+        await ctx.store.audit(ctx.actor ?? "mcp", "add_mail_account", id, { provider: a.provider, fromEmail: a.fromEmail });
         return { id, next: "Run test_mail_account to check the login." };
       },
     }),
@@ -169,7 +169,7 @@ export function mailTools(ctx: Ctx) {
       destructive: true,
       handler: async ({ campaignId }) => {
         const r = await ctx.store.enqueueCampaign(campaignId);
-        await ctx.store.audit("mcp", "send_campaign", campaignId, r);
+        await ctx.store.audit(ctx.actor ?? "mcp", "send_campaign", campaignId, r);
         return { ...r, next: "The API server's worker sends them; or call process_email_queue." };
       },
     }),

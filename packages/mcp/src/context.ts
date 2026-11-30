@@ -13,6 +13,8 @@ export interface Ctx {
   store: Store;
   baseUrl: string;
   exportDir: string;
+  /** Who is acting, for the audit log: "mcp" (default) or "web:<email>" for a signed-in web user. */
+  actor?: string;
 }
 
 /** Opens the database named by WEXMIRA_DB_URL (or the SQLite file WEXMIRA_DB) and runs migrations. */

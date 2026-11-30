@@ -209,3 +209,21 @@ test("M1 tools: SurveyJS import, panels, expressions, quiz, randomisation, trans
   assert.equal(full.survey.pages[0]!.questions[0]!.options!.find((o) => o.id === "none")!.fixed, true);
   await assert.rejects(call("set_translation", { surveyId: "sjs", language: "ta", texts: { "nope.title": "x" } }), /Unknown text keys/);
 });
+
+test("duplicates, summarises and deletes surveys", async () => {
+  await call("create_survey", { survey: { ...JSON.parse(example), id: "stats" } });
+  await call("publish_survey", { surveyId: "stats" });
+  const copy = await call<{ id: string; title: string; status: string }>("duplicate_survey", { surveyId: "stats" });
+  assert.equal(copy.title, "How are we doing? (copy)");
+  assert.equal(copy.status, "draft");
+  const stats = await call<{ responses: number; questions: { id: string; kind: string }[] }>("response_stats", { surveyId: "stats" });
+  assert.equal(stats.responses, 0);
+  assert.equal(stats.questions.find((q) => q.id === "nps")!.kind, "scale");
+  await call("set_survey_status", { surveyId: copy.id, status: "archived" });
+  const all = await call<{ id: string }[]>("list_surveys", { includeArchived: true });
+  assert.ok(all.some((s) => s.id === copy.id));
+  await assert.rejects(call("delete_survey", { surveyId: copy.id }), /Invalid arguments/);
+  const del = await call<{ deleted: string }>("delete_survey", { surveyId: copy.id, confirm: true });
+  assert.equal(del.deleted, copy.id);
+  await assert.rejects(call("get_survey", { surveyId: copy.id }), /No survey/);
+});

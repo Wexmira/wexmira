@@ -267,7 +267,7 @@ export function isRequired(q: Question, ctx: RunContext): boolean {
   return q.required === true || (q.requiredIf !== undefined && evaluate(q.requiredIf, ctx));
 }
 
-type ChoiceQuestion = Extract<Question, { options: Option[] }>;
+export type ChoiceQuestion = Extract<Question, { options: Option[] }>;
 
 /**
  * The options of a choice question. Carried-forward options (optionsFrom)
@@ -812,6 +812,57 @@ export function run(declared: Survey, input: RunInput, finished = true): RunResu
     if (full) return done(full.ending, true, full.quota);
   }
   return done(step.kind === "end" ? step.endingId : null, true);
+}
+
+/** Where a respondent stands after submitting some pages: what a page-by-page runner shows next. */
+export interface RunnerState {
+  /** The page to show now; null when the run has ended. */
+  pageId: string | null;
+  /** Pages submitted so far, in order (the current page is not included). */
+  path: string[];
+  /** The ending reached (pageId null). */
+  ending: string | null;
+  /** Problems on the current page, when it was submitted and refused. */
+  issues: PageIssue[];
+  /** Answers, variables and quiz score accepted so far, including the current page (for conditions and piping on it). */
+  ctx: RunContext;
+  quotaFull?: string;
+}
+
+/**
+ * Replay the first `submitted` pages a respondent passed and return the page
+ * to show next, using the same rules as run(): page logic, display
+ * conditions, required answers, quotas and endings. The web preview calls it
+ * after every Next / Back.
+ */
+export function runnerState(declared: Survey, input: RunInput, submitted: number): RunnerState {
+  const survey = input.seed ? { ...declared, pages: pageOrder(declared, input.seed) } : declared;
+  const ctx = newContext(survey, { ...input, answers: {} });
+  const path: string[] = [];
+  const seen: Question[] = [];
+  const passPercent = survey.settings?.quiz?.passPercent;
+  let step = firstStep(survey, ctx);
+  let guard = 0;
+  while (step.kind === "page" && guard++ <= survey.pages.length) {
+    const pageId = step.pageId;
+    const page = survey.pages.find((p) => p.id === pageId)!;
+    absorbPage(survey, page, input.answers, ctx, seen);
+    ctx.quiz = scoreQuiz(seen, ctx.answers, passPercent);
+    if (path.length >= submitted) return { pageId, path, ending: null, issues: [], ctx };
+    const issues = validatePage(page, ctx, input.otherText, survey);
+    if (issues.length) return { pageId, path, ending: null, issues, ctx };
+    path.push(pageId);
+    if (input.quotaCounts) {
+      const full = fullQuota(survey, ctx, input.quotaCounts, pageId);
+      if (full) return { pageId: null, path, ending: full.ending, issues: [], ctx, quotaFull: full.quota };
+    }
+    step = nextStep(survey, pageId, ctx);
+  }
+  if (input.quotaCounts) {
+    const full = fullQuota(survey, ctx, input.quotaCounts);
+    if (full) return { pageId: null, path, ending: full.ending, issues: [], ctx, quotaFull: full.quota };
+  }
+  return { pageId: null, path, ending: step.kind === "end" ? step.endingId : null, issues: [], ctx };
 }
 
 // ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { Id } from "@wexmira/schema";
-import { toCsv, toSav, toXlsx } from "@wexmira/exports";
+import { summarize, toCsv, toSav, toXlsx } from "@wexmira/exports";
 import { ToolError, type Ctx } from "../context.js";
 import { tool } from "../registry.js";
 
@@ -21,7 +21,7 @@ export function dataTools(ctx: Ctx) {
       input: z.object({ surveyId, note: z.string().optional().describe("What changed, for the version history.") }),
       handler: async ({ surveyId, note }) => {
         const r = await ctx.store.publish(surveyId, note);
-        await ctx.store.audit("mcp", "publish_survey", surveyId, r);
+        await ctx.store.audit(ctx.actor ?? "mcp", "publish_survey", surveyId, r);
         return { ...r, link: `${ctx.baseUrl.replace(/\/$/, "")}/s/${surveyId}` };
       },
     }),
@@ -33,6 +33,18 @@ export function dataTools(ctx: Ctx) {
       handler: async ({ surveyId, status }) => {
         if (status === "open" && (await ctx.store.getSurveyRow(surveyId)).publishedVersion === null) throw new ToolError("Publish the survey first.");
         return await ctx.store.setStatus(surveyId, status);
+      },
+    }),
+    tool({
+      name: "delete_survey",
+      title: "Delete survey",
+      description: "Permanently delete a survey with all its versions, responses, quota counts and campaigns. Consider archiving instead (set_survey_status archived). Confirm with the user first.",
+      input: z.object({ surveyId, confirm: z.literal(true).describe("Must be true.") }),
+      destructive: true,
+      handler: async ({ surveyId }) => {
+        const r = await ctx.store.deleteSurvey(surveyId);
+        await ctx.store.audit(ctx.actor ?? "mcp", "delete_survey", surveyId, r);
+        return { deleted: surveyId, responsesDeleted: r.responses };
       },
     }),
     tool({
@@ -56,6 +68,19 @@ export function dataTools(ctx: Ctx) {
       },
     }),
     tool({
+      name: "response_stats",
+      title: "Results per question",
+      description:
+        "Per-question results: counts per option (choice, yes/no), scale distribution and mean (rating, NPS with promoters/detractors, CSAT top-two-box %, CES mean, numbers, sliders), matrix row x column counts and the latest text answers.",
+      input: z.object({ surveyId, status: statuses, language: z.string().optional(), samples: z.number().int().min(0).max(50).optional().describe("Text answers to include per question. Default 5.") }),
+      readOnly: true,
+      handler: async ({ surveyId, status, language, samples }) => {
+        const { survey, version } = await ctx.store.getPublished(surveyId);
+        const responses = await ctx.store.listResponses(surveyId, { status: status ?? ["complete"] });
+        return { version, responses: responses.length, questions: summarize(survey, responses, { ...(language ? { language } : {}), ...(samples !== undefined ? { samples } : {}) }) };
+      },
+    }),
+    tool({
       name: "list_responses",
       title: "List responses",
       description: "Stored responses (answers, hidden fields, variables, ending). Paged with limit/offset.",
@@ -72,7 +97,7 @@ export function dataTools(ctx: Ctx) {
       destructive: true,
       handler: async ({ responseId }) => {
         await ctx.store.deleteResponse(responseId);
-        await ctx.store.audit("mcp", "delete_response", responseId);
+        await ctx.store.audit(ctx.actor ?? "mcp", "delete_response", responseId);
         return { deleted: responseId };
       },
     }),

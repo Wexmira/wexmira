@@ -345,7 +345,7 @@ export class Store {
   }
 
   /** A new draft with the same content (not its versions or responses), titled "<title> (copy)" unless a title is given. */
-  async duplicateSurvey(id: string, opts: { newId?: string; title?: string } = {}): Promise<SurveyRow> {
+  async duplicateSurvey(id: string, opts: { newId?: string; title?: string | Record<string, string> } = {}): Promise<SurveyRow> {
     const { survey } = await this.getDraft(id);
     const title = opts.title ?? (typeof survey.title === "string" ? `${survey.title} (copy)` : Object.fromEntries(Object.entries(survey.title).map(([k, v]) => [k, `${v} (copy)`])));
     const { id: _old, ...rest } = survey;
