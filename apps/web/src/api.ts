@@ -71,6 +71,12 @@ export class ApiError extends Error {
   }
 }
 
+let onSignedOut: (() => void) | null = null;
+/** Called when the server says the session is gone (expired, user disabled, password reset elsewhere). */
+export function setSignedOutHandler(fn: (() => void) | null): void {
+  onSignedOut = fn;
+}
+
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, {
     method,
@@ -79,6 +85,8 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const data = (r.headers.get("content-type") ?? "").includes("json") ? await r.json() : null;
+  // A 401 from sign-in itself means "wrong password"; anywhere else it means the session has ended.
+  if (r.status === 401 && !path.startsWith("/api/auth/")) onSignedOut?.();
   if (!r.ok) throw new ApiError(r.status, data?.error ?? `HTTP ${r.status}`, data?.details);
   return data as T;
 }

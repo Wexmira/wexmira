@@ -4,7 +4,7 @@ import { useAuth } from "../auth";
 
 /** Sign-in, or (on a new install with no users) creating the first admin. */
 export function Login() {
-  const { setupNeeded, setUser, refresh } = useAuth();
+  const { setupNeeded, notice, setUser, refresh } = useAuth();
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -33,6 +33,11 @@ export function Login() {
           <img src="/favicon.svg" alt="" width={36} height={36} /> Wexmira
         </div>
         <h1>{setupNeeded ? "Create the admin account" : "Sign in"}</h1>
+        {notice && !error && (
+          <p className="notice" role="status">
+            {notice}
+          </p>
+        )}
         {setupNeeded && <p className="muted">This is a new Wexmira install. The first account becomes the admin; add more people later under Users.</p>}
         <label>
           Email
