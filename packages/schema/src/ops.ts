@@ -34,13 +34,45 @@ function pageAt(s: Survey, pageId: string): { page: Page; index: number } {
   return { page: s.pages[index]!, index };
 }
 
-function questionAt(s: Survey, questionId: string): { page: Page; pageIndex: number; index: number; question: Question } {
-  for (let pi = 0; pi < s.pages.length; pi++) {
-    const page = s.pages[pi]!;
-    const index = page.questions.findIndex((q) => q.id === questionId);
-    if (index >= 0) return { page, pageIndex: pi, index, question: page.questions[index]! };
+/** A list that holds questions: a page, a panel's questions or a dynamic panel's template. */
+interface Container {
+  id: string;
+  kind: "page" | "panel" | "dynamic_panel";
+  page: Page;
+  list: Question[];
+}
+
+function containers(s: Survey): Container[] {
+  return s.pages.flatMap((page) => [
+    { id: page.id, kind: "page" as const, page, list: page.questions },
+    ...page.questions.flatMap((q): Container[] =>
+      q.type === "panel"
+        ? [{ id: q.id, kind: "panel", page, list: q.questions as Question[] }]
+        : q.type === "dynamic_panel"
+          ? [{ id: q.id, kind: "dynamic_panel", page, list: q.template as Question[] }]
+          : [],
+    ),
+  ]);
+}
+
+function containerAt(s: Survey, id: string): Container {
+  const c = containers(s).find((x) => x.id === id);
+  if (!c) throw new OpError(`No page, panel or dynamic panel '${id}'. Pages: ${s.pages.map((p) => p.id).join(", ")}.`);
+  return c;
+}
+
+function questionAt(s: Survey, questionId: string): { page: Page; container: Container; list: Question[]; index: number; question: Question } {
+  for (const container of containers(s)) {
+    const index = container.list.findIndex((q) => q.id === questionId);
+    if (index >= 0) return { page: container.page, container, list: container.list, index, question: container.list[index]! };
   }
   throw new OpError(`No question '${questionId}'.`);
+}
+
+function checkNesting(question: Question, into: Container): void {
+  if (into.kind !== "page" && (question.type === "panel" || question.type === "dynamic_panel")) {
+    throw new OpError(`A ${question.type} can't go inside ${into.kind} '${into.id}': panels don't nest. Put it on the page.`);
+  }
 }
 
 function insertAt<T>(list: T[], item: T, index: number | undefined): void {
@@ -56,7 +88,8 @@ export function freeId(s: Survey, prefix: string): string {
 
 export function usedIds(s: Survey): string[] {
   return [
-    ...s.pages.flatMap((p) => [p.id, ...p.questions.map((q) => q.id), ...(p.logic ?? []).flatMap((r) => (r.id ? [r.id] : []))]),
+    ...s.pages.flatMap((p) => [p.id, ...(p.logic ?? []).flatMap((r) => (r.id ? [r.id] : []))]),
+    ...containers(s).flatMap((c) => c.list.map((q) => q.id)),
     ...(s.endings ?? []).map((e) => e.id),
     ...(s.variables ?? []).map((v) => v.id),
     ...(s.hiddenFields ?? []).map((h) => h.id),
@@ -132,38 +165,44 @@ export function movePage(s: Survey, pageId: string, toIndex: number): Survey {
 // Questions
 // ---------------------------------------------------------------------------
 
-export function addQuestion(s: Survey, pageId: string, question: Question, index?: number): Survey {
+/** Add a question to a page, a panel or a dynamic panel's template (containerId). */
+export function addQuestion(s: Survey, containerId: string, question: Question, index?: number): Survey {
   const out = clone(s);
-  insertAt(pageAt(out, pageId).page.questions, question, index);
+  const into = containerAt(out, containerId);
+  checkNesting(question, into);
+  insertAt(into.list, question, index);
   return out;
 }
 
 /** Patch a question. Changing type replaces type-specific fields, so pass the full new shape then. */
 export function updateQuestion(s: Survey, questionId: string, patch: Record<string, unknown>): Survey {
   const out = clone(s);
-  const { page, index, question } = questionAt(out, questionId);
+  const { list, index, question } = questionAt(out, questionId);
   if ("id" in patch && patch.id !== questionId) throw new OpError("Changing an id breaks logic and exports. Use rename_id instead.");
-  page.questions[index] = merge(question, patch) as Question;
+  list[index] = merge(question, patch) as Question;
   return out;
 }
 
 export function removeQuestion(s: Survey, questionId: string): Survey {
   const out = clone(s);
-  const { page, index } = questionAt(out, questionId);
-  if (page.questions.length === 1) throw new OpError(`'${questionId}' is the only item on page '${page.id}'. Remove the page instead.`);
-  page.questions.splice(index, 1);
+  const { container, list, index } = questionAt(out, questionId);
+  if (list.length === 1) throw new OpError(`'${questionId}' is the only item in ${container.kind} '${container.id}'. Remove the ${container.kind === "page" ? "page" : container.kind} instead.`);
+  list.splice(index, 1);
   return out;
 }
 
-export function moveQuestion(s: Survey, questionId: string, toPageId: string, index?: number): Survey {
+/** Move a question within or between pages, panels and dynamic panel templates. */
+export function moveQuestion(s: Survey, questionId: string, toContainerId: string, index?: number): Survey {
   const out = clone(s);
   const from = questionAt(out, questionId);
-  const to = pageAt(out, toPageId);
-  if (from.page.questions.length === 1 && from.page.id !== toPageId) {
-    throw new OpError(`Moving '${questionId}' would leave page '${from.page.id}' empty.`);
+  if (toContainerId === questionId) throw new OpError("A panel can't go inside itself.");
+  const to = containerAt(out, toContainerId);
+  checkNesting(from.question, to);
+  if (from.list.length === 1 && from.container.id !== toContainerId) {
+    throw new OpError(`Moving '${questionId}' would leave ${from.container.kind} '${from.container.id}' empty.`);
   }
-  from.page.questions.splice(from.index, 1);
-  insertAt(to.page.questions, from.question, index);
+  from.list.splice(from.index, 1);
+  insertAt(to.list, from.question, index);
   return out;
 }
 
@@ -175,9 +214,14 @@ export function renameId(s: Survey, from: string, to: string): Survey {
   const refKeys = new Set(["id", "question", "variable", "hidden", "page", "ending", "row", "checkAfterPage"]);
   // Option, row, column, item and cell-option ids live in their own namespace: never rename those.
   const itemLists = new Set(["options", "rows", "columns", "items", "cellOptions"]);
+  // Expression references: {from}, {q.from}, {var.from.sub}..., and pluck(list, 'from') field names.
+  // Ids are [A-Za-z0-9_-] only, so they are safe inside a regular expression.
+  const exprRef = new RegExp(String.raw`\{(\s*(?:(?:q|var|hidden)\.)?)` + from + String.raw`(?=[.}\s])`, "g");
+  const pluckField = new RegExp(String.raw`(pluck\([^,()]*,\s*)(['"])` + from + String.raw`\2`, "gi");
   const walk = (v: unknown, key?: string, inItems = false): unknown => {
     if (typeof v === "string") {
       if (key !== undefined && refKeys.has(key) && v === from && !(inItems && key === "id")) return to;
+      if (key === "expr" || key === "expression") return v.replace(exprRef, (_m, pre: string) => `{${pre}${to}`).replace(pluckField, (_m, pre: string, quote: string) => `${pre}${quote}${to}${quote}`);
       return v.replace(pipe, (_m, kind: string) => `{{${kind}.${to}}}`);
     }
     if (Array.isArray(v)) return v.map((x) => walk(x, undefined, inItems));
@@ -249,10 +293,10 @@ export function listLogic(s: Survey): {
   showIf: { target: string; kind: "page" | "question"; condition: Condition }[];
 } {
   const rules = s.pages.flatMap((p) => (p.logic ?? []).map((r, order) => ({ id: r.id, page: p.id, order, if: r.if, then: r.then })));
-  const showIf = s.pages.flatMap((p) => [
-    ...(p.showIf ? [{ target: p.id, kind: "page" as const, condition: p.showIf }] : []),
-    ...p.questions.flatMap((q) => (q.showIf ? [{ target: q.id, kind: "question" as const, condition: q.showIf }] : [])),
-  ]);
+  const showIf = [
+    ...s.pages.flatMap((p) => (p.showIf ? [{ target: p.id, kind: "page" as const, condition: p.showIf }] : [])),
+    ...containers(s).flatMap((c) => c.list.flatMap((q) => (q.showIf ? [{ target: q.id, kind: "question" as const, condition: q.showIf }] : []))),
+  ];
   return { rules, showIf };
 }
 
@@ -302,7 +346,13 @@ export function outline(s: Survey): string {
   if (s.welcome && s.welcome.enabled !== false) lines.push(`Welcome: ${t(s.welcome.title)}`);
   s.pages.forEach((p, pi) => {
     lines.push(`Page ${pi + 1} ${p.id}${p.title ? `: ${t(p.title)}` : ""}${p.showIf ? " [showIf]" : ""}`);
-    for (const q of p.questions) lines.push(`  - ${q.id} (${q.type})${"required" in q && q.required ? "*" : ""}: ${t(q.title)}${q.showIf ? " [showIf]" : ""}`);
+    const line = (q: Question, indent: string) =>
+      lines.push(`${indent}- ${q.id} (${q.type})${"required" in q && q.required ? "*" : ""}: ${t("title" in q ? q.title : "")}${q.showIf ? " [showIf]" : ""}`);
+    for (const q of p.questions) {
+      line(q, "  ");
+      if (q.type === "panel") for (const c of q.questions) line(c as Question, "      ");
+      if (q.type === "dynamic_panel") for (const c of q.template) line(c as Question, "      per entry ");
+    }
     for (const r of p.logic ?? []) lines.push(`  > rule ${r.id ?? "(no id)"}: ${r.then.map((a) => (a.type === "jumpTo" ? `jump ${a.page}` : a.type === "end" ? `end ${a.ending ?? ""}` : `set ${a.variable}`)).join(", ")}`);
   });
   for (const e of s.endings ?? []) lines.push(`Ending ${e.id} (${e.kind ?? "complete"}): ${t(e.title)}`);

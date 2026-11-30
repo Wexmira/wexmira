@@ -496,7 +496,8 @@ export const MatrixDynamicQuestion = z
   .strict()
   .describe("Table where respondents add rows (e.g. one row per household member). Answer: [{ columnId: cell }, ...].");
 
-export const Question = z.discriminatedUnion("type", [
+/** Every question type that can sit inside a panel or a dynamic panel (all but the panels themselves). */
+export const LeafQuestion = z.discriminatedUnion("type", [
   SingleChoiceQuestion,
   MultipleChoiceQuestion,
   DropdownQuestion,
@@ -521,6 +522,40 @@ export const Question = z.discriminatedUnion("type", [
   MatrixDropdownQuestion,
   MatrixDynamicQuestion,
 ]);
+export type LeafQuestion = z.infer<typeof LeafQuestion>;
+
+export const PanelBlock = z
+  .object({
+    id: Id,
+    type: z.literal("panel"),
+    title: LocalizedText.optional(),
+    description: LocalizedText.optional(),
+    showIf: Condition.optional().describe("Hides every question in the panel."),
+    enableIf: Condition.optional().describe("Makes every question in the panel read-only unless true."),
+    questions: z.array(LeafQuestion).min(1).describe("Ordinary questions: same ids, answers, logic and exports as questions on the page."),
+    collapsed: z.boolean().optional().describe("Start collapsed (the respondent can open it)."),
+  })
+  .strict()
+  .describe("A group of questions on a page (section box). Panels can't contain panels.");
+
+export const DynamicPanelQuestion = z
+  .object({
+    ...base,
+    type: z.literal("dynamic_panel"),
+    template: z
+      .array(LeafQuestion)
+      .min(1)
+      .describe("Questions asked once per entry. Their conditions may use earlier questions and the template questions above them."),
+    minPanels: z.number().int().min(0).optional(),
+    maxPanels: z.number().int().min(1).max(50).optional().describe("Default 10 (also the number of entry slots in exports)."),
+    panelTitle: LocalizedText.optional().describe("Title of each entry; {{panel.index}} is the entry number."),
+    addLabel: LocalizedText.optional(),
+    removeLabel: LocalizedText.optional(),
+  })
+  .strict()
+  .describe("Repeating group: the respondent adds one entry per item (e.g. per child, per car). Answer: [{ questionId: answer }, ...].");
+
+export const Question = z.discriminatedUnion("type", [...LeafQuestion.options, PanelBlock, DynamicPanelQuestion]);
 export type Question = z.infer<typeof Question>;
 export type QuestionType = Question["type"];
 export const QUESTION_TYPES = Question.options.map((o) => o.shape.type.value) as QuestionType[];

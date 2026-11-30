@@ -71,3 +71,32 @@ test("columns for the M1 question types, and a .sav that opens", async () => {
   assert.equal(sav.buffer.subarray(0, 4).toString(), "$FL2");
   assert.ok((await toXlsx(s, [r])).length > 1000);
 });
+
+test("dynamic panel entries export one block of columns per entry slot", () => {
+  const s: Survey = {
+    schemaVersion: 1,
+    title: "T",
+    pages: [
+      {
+        id: "p1",
+        questions: [
+          { id: "sec", type: "panel", questions: [{ id: "name", type: "open_text", title: "Name" }] },
+          {
+            id: "kids",
+            type: "dynamic_panel",
+            title: "Kids",
+            maxPanels: 2,
+            template: [
+              { id: "age", type: "open_text", inputType: "number", title: "Age" },
+              { id: "sport", type: "multiple_choice", title: "Sport", options: [{ id: "cricket", label: "Cricket" }, { id: "rugby", label: "Rugby" }] },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const cols = buildColumns(s, { meta: false });
+  assert.deepEqual(cols.map((c) => c.name), ["name", "kids_count", "kids_1_age", "kids_1_sport_cricket", "kids_1_sport_rugby", "kids_2_age", "kids_2_sport_cricket", "kids_2_sport_rugby"]);
+  const csv = toCsv(s, [resp({ name: "Ann", kids: [{ age: 7, sport: ["rugby"] }] })], { meta: false, bom: false });
+  assert.equal(csv.split("\r\n")[1], "Ann,1,7,0,1,,,");
+});

@@ -27,21 +27,52 @@ export interface RunContext {
   now?: Date;
 }
 
-/** Questions that have a value (everything except statement and image blocks). */
-export type AnswerableQuestion = Exclude<Question, { type: "statement" | "image" }>;
+/** Questions that have a value (everything except statement, image and panel blocks). */
+export type AnswerableQuestion = Exclude<Question, { type: "statement" | "image" | "panel" }>;
+export type PanelQuestion = Extract<Question, { type: "panel" }>;
+export type DynamicPanel = Extract<Question, { type: "dynamic_panel" }>;
 /** Questions the respondent fills in (answerable, minus computed expression blocks). */
 export type InputQuestion = Exclude<AnswerableQuestion, { type: "expression" }>;
 
 export function isAnswerable(q: Question): q is AnswerableQuestion {
-  return q.type !== "statement" && q.type !== "image";
+  return q.type !== "statement" && q.type !== "image" && q.type !== "panel";
 }
 
 export function isInput(q: Question): q is InputQuestion {
   return isAnswerable(q) && q.type !== "expression";
 }
 
+export interface PageItem {
+  q: Question;
+  /** Set for questions inside a panel. */
+  panel?: PanelQuestion;
+}
+
+/** A page's questions in order with panels opened up: the panel, then its questions. */
+export function pageItems(page: Page): PageItem[] {
+  return page.questions.flatMap((q): PageItem[] => (q.type === "panel" ? [{ q }, ...q.questions.map((c) => ({ q: c as Question, panel: q }))] : [{ q }]));
+}
+
+/**
+ * Every question of the survey in order, panels opened up. Questions inside
+ * dynamic panel templates are not included: they are answered per entry and
+ * live inside the dynamic panel's answer.
+ */
 export function allQuestions(survey: Survey): Question[] {
-  return survey.pages.flatMap((p) => p.questions);
+  return survey.pages.flatMap((p) => pageItems(p).map((i) => i.q));
+}
+
+function itemVisible(item: PageItem, ctx: RunContext): boolean {
+  return (!item.panel || isVisible(item.panel, ctx)) && isVisible(item.q, ctx);
+}
+
+function itemEnabled(item: PageItem, ctx: RunContext): boolean {
+  return (!item.panel || isEnabled(item.panel, ctx)) && isEnabled(item.q, ctx);
+}
+
+/** The context inside one dynamic panel entry: its answers on top of the survey's. */
+export function entryContext(ctx: RunContext, entry: Record<string, AnswerValue>): RunContext {
+  return { ...ctx, answers: { ...ctx.answers, ...entry } };
 }
 
 export function findQuestion(survey: Survey, id: string): Question | undefined {
@@ -287,7 +318,19 @@ export function validateAnswer(
   const options = "options" in q ? (survey ? choiceOptions(survey, q, ctx) : q.options) : [];
   const required = ctx ? isRequired(q, ctx) : isInput(q) && q.required === true;
   const msg = checkShape(q, value, otherText, options, required);
-  if (msg !== null || ctx === undefined || isEmpty(value) || !("validators" in q)) return msg;
+  if (msg !== null || isEmpty(value)) return msg;
+  if (q.type === "dynamic_panel") {
+    const entries = value as Record<string, AnswerValue>[];
+    for (let i = 0; i < entries.length; i++) {
+      const sub = ctx ? entryContext(ctx, entries[i]!) : undefined;
+      for (const t of q.template as Question[]) {
+        if (sub && (!isVisible(t, sub) || !isEnabled(t, sub))) continue;
+        const m = validateAnswer(t, entries[i]![t.id], undefined, sub, survey);
+        if (m) return `Entry ${i + 1}, ${text("title" in t ? t.title : t.id, ctx?.language ?? "en")}: ${m}`;
+      }
+    }
+  }
+  if (ctx === undefined || !("validators" in q)) return msg;
   for (const v of q.validators ?? []) {
     if (!truthy(evalExpr(v.expr, exprScope(ctx)))) return text(v.message, ctx.language) || "Invalid answer";
   }
@@ -363,7 +406,7 @@ function checkCells(q: Extract<Question, { type: "matrix_dropdown" | "matrix_dyn
 }
 
 function checkShape(q: Question, value: AnswerValue | undefined, otherText: string | undefined, options: Option[], required: boolean): string | null {
-  if (q.type === "statement" || q.type === "image") return value === undefined ? null : "This item takes no answer";
+  if (q.type === "statement" || q.type === "image" || q.type === "panel") return value === undefined ? null : "This item takes no answer";
   // Computed by the engine; whatever the client sent is replaced.
   if (q.type === "expression") return null;
   if (isEmpty(value)) return required ? "This question is required" : null;
@@ -479,6 +522,16 @@ function checkShape(q: Question, value: AnswerValue | undefined, otherText: stri
       return null;
     case "boolean":
       return typeof v === "boolean" ? null : "Expected true or false";
+    case "dynamic_panel": {
+      if (!Array.isArray(v) || !v.every(isRecord)) return "Expected a list of entries";
+      if (q.minPanels !== undefined && v.length < q.minPanels) return `Add at least ${q.minPanels} entries`;
+      if (v.length > (q.maxPanels ?? 10)) return `At most ${q.maxPanels ?? 10} entries`;
+      for (let i = 0; i < v.length; i++) {
+        const extra = Object.keys(v[i] as object).find((k) => !q.template.some((t) => t.id === k));
+        if (extra) return `Entry ${i + 1}: unknown question ${extra}`;
+      }
+      return null;
+    }
   }
 }
 
@@ -552,8 +605,9 @@ export interface PageIssue {
 /** Validate the visible questions of one page. */
 export function validatePage(page: Page, ctx: RunContext, otherText: Record<string, string> = {}, survey?: Survey): PageIssue[] {
   const issues: PageIssue[] = [];
-  for (const q of page.questions) {
-    if (!isVisible(q, ctx) || !isEnabled(q, ctx)) continue;
+  for (const item of pageItems(page)) {
+    const q = item.q;
+    if (!itemVisible(item, ctx) || !itemEnabled(item, ctx)) continue;
     const msg = validateAnswer(q, ctx.answers[q.id], otherText[q.id], ctx, survey);
     if (msg) issues.push({ pageId: page.id, questionId: q.id, message: msg });
   }
@@ -598,23 +652,48 @@ function computed(v: unknown): AnswerValue | undefined {
   return typeof v === "number" ? Math.round(v * 1e9) / 1e9 : (v as AnswerValue);
 }
 
-function absorbPage(survey: Survey, page: Page, given: Answers, ctx: RunContext): void {
-  for (const q of page.questions) {
-    if (!isVisible(q, ctx)) continue;
-    // A disabled question is read-only: its default stands, whatever was sent.
-    // Expression blocks are computed here, never taken from the client.
-    const value =
-      q.type === "expression"
-        ? computed(evalExpr(q.expression, exprScope(ctx)))
-        : isEnabled(q, ctx)
-          ? given[q.id]
-          : "defaultValue" in q
-            ? q.defaultValue
-            : undefined;
+/**
+ * The value the engine accepts for one question: a disabled question is
+ * read-only (its default stands, whatever was sent) and expression blocks
+ * are computed here, never taken from the client.
+ */
+function acceptedValue(q: AnswerableQuestion, given: AnswerValue | undefined, enabled: boolean, ctx: RunContext): AnswerValue | undefined {
+  if (q.type === "expression") return computed(evalExpr(q.expression, exprScope(ctx)));
+  if (!enabled) return "defaultValue" in q ? q.defaultValue : undefined;
+  if (q.type === "dynamic_panel" && Array.isArray(given)) return given.map((e) => (isRecord(e) ? absorbEntry(q, e, ctx) : e));
+  return given;
+}
+
+/** Same rules inside one dynamic panel entry; unknown keys are kept so validation reports them. */
+function absorbEntry(q: DynamicPanel, entry: Record<string, AnswerValue>, ctx: RunContext): Record<string, AnswerValue> {
+  const sub = entryContext(ctx, {});
+  const out: Record<string, AnswerValue> = {};
+  for (const t of q.template as Question[]) {
+    if (!isAnswerable(t) || !isVisible(t, sub)) continue;
+    const v = acceptedValue(t, entry[t.id], isEnabled(t, sub), sub);
+    if (v === undefined) continue;
+    out[t.id] = v;
+    sub.answers[t.id] = v;
+  }
+  for (const k of Object.keys(entry)) if (!q.template.some((t) => t.id === k)) out[k] = entry[k]!;
+  return out;
+}
+
+/** Returns the ids whose sent answer was replaced (read-only defaults, computed values). */
+function absorbPage(survey: Survey, page: Page, given: Answers, ctx: RunContext): string[] {
+  const replaced: string[] = [];
+  for (const item of pageItems(page)) {
+    const q = item.q;
+    if (!isAnswerable(q) || !itemVisible(item, ctx)) continue;
+    const enabled = itemEnabled(item, ctx);
+    const value = acceptedValue(q, given[q.id], enabled, ctx);
+    // Dynamic panel entries are cleaned, not replaced, while the panel is enabled.
+    if (q.id in given && (q.type === "dynamic_panel" ? !enabled : value !== given[q.id])) replaced.push(q.id);
     if (value === undefined) continue;
     ctx.answers[q.id] = value;
     refreshCalculated(survey, ctx);
   }
+  return replaced;
 }
 
 /**
@@ -628,6 +707,7 @@ function absorbPage(survey: Survey, page: Page, given: Answers, ctx: RunContext)
 export function run(survey: Survey, input: RunInput, finished = true): RunResult {
   const ctx = newContext(survey, { ...input, answers: {} });
   const path: string[] = [];
+  const replaced = new Set<string>();
   const issues: PageIssue[] = [];
   const done = (ending: string | null, ok: boolean, quotaFull?: string): RunResult => ({
     path,
@@ -636,7 +716,7 @@ export function run(survey: Survey, input: RunInput, finished = true): RunResult
     variables: ctx.variables,
     issues,
     answers: ctx.answers,
-    unreachable: Object.keys(input.answers).filter((id) => ctx.answers[id] !== input.answers[id]),
+    unreachable: Object.keys(input.answers).filter((id) => !(id in ctx.answers) || replaced.has(id)),
     quotas: ok && quotaFull === undefined ? matchingQuotas(survey, ctx) : [],
     ...(quotaFull !== undefined ? { quotaFull } : {}),
   });
@@ -646,7 +726,7 @@ export function run(survey: Survey, input: RunInput, finished = true): RunResult
     const pageId = step.pageId;
     const page = survey.pages.find((p) => p.id === pageId)!;
     path.push(page.id);
-    absorbPage(survey, page, input.answers, ctx);
+    for (const id of absorbPage(survey, page, input.answers, ctx)) replaced.add(id);
     const pageIssues = validatePage(page, ctx, input.otherText, survey);
     if (pageIssues.length) {
       if (finished) issues.push(...pageIssues);
