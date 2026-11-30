@@ -128,3 +128,16 @@ test("numbers are never prefixed, and missing fields export as empty cells, not 
   assert.ok(!csv.includes("undefined"), csv);
   assert.equal(csv.split("\r\n")[1], "r1,partial,2026-11-30T10:00:00Z,,,0");
 });
+
+test(".sav keeps open text longer than 255 bytes as an SPSS very long string (QA 1 Dec 2026)", () => {
+  const s: Survey = { schemaVersion: 1, title: "T", pages: [{ id: "p1", questions: [{ id: "comment", type: "open_text", title: "Comment" }, { id: "nps", type: "nps", title: "NPS" }] }] };
+  const long = "තුති ".repeat(80) + "END"; // 403 characters, 1043 bytes
+  const bytes = Buffer.from(long, "utf8");
+  const { buffer, warnings } = toSav(s, [resp({ comment: long, nps: 9 }), resp({ comment: "short", nps: 3 }, { id: "r2" })], { meta: false });
+  assert.deepEqual(warnings, []);
+  // ceil(1043 / 252) = 5 segments: four of width 255 (32 slots each) and a last one of 1043 - 4 * 252 = 35 (5 slots), then nps
+  assert.equal(buffer.readInt32LE(68), 4 * 32 + 5 + 1, "case size in 8-byte slots");
+  assert.ok(buffer.includes(Buffer.from("COMMENT=01043\0\t")), "record 7.14 names the variable and its width");
+  for (let k = 0; k * 255 < bytes.length; k++) assert.ok(buffer.includes(bytes.subarray(k * 255, (k + 1) * 255)), `segment ${k + 1} holds its 255 bytes`);
+  assert.equal(toSav(s, [resp({ comment: "x".repeat(40_000) })]).warnings.length, 1, "only text over SPSS's 32767 bytes is cut");
+});

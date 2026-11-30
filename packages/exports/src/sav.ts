@@ -5,16 +5,18 @@
  * labels, value labels, measurement levels and long variable names. Opens in
  * SPSS Statistics, PSPP, R (haven), Python (pyreadstat) and Stata imports.
  *
- * Limits of this first version (see docs/PLAN.md, milestone M4):
- * strings are capped at 255 bytes (longer open text is truncated and
- * reported in `warnings`); no compression; no missing-value definitions.
+ * Text longer than 255 bytes is written as an SPSS "very long string"
+ * (record 7.14): 255-byte segments the readers join back into one variable,
+ * up to 32767 bytes (longer text is truncated and reported in `warnings`).
+ * Limits: no compression; no missing-value definitions.
  */
 import type { Survey } from "@wexmira/schema";
 import { buildColumns, type Column, type ExportOptions, type ExportResponse } from "./columns.js";
 
 const SYSMIS = -Number.MAX_VALUE;
 const SPSS_EPOCH_OFFSET = 12_219_379_200; // seconds from 1582-10-14 to 1970-01-01
-const MAX_STRING = 255;
+const SEGMENT = 255; // widest single string variable; wider ones are split into segments
+const MAX_STRING = 32_767; // SPSS's widest string
 const RESERVED = new Set(["ALL", "AND", "BY", "EQ", "GE", "GT", "LE", "LT", "NE", "NOT", "OR", "TO", "WITH"]);
 
 class Writer {
@@ -58,7 +60,8 @@ interface SavVar {
   name: string;
   short: string;
   width: number; // 0 = numeric, else string bytes
-  segments: number;
+  segments: number; // 8-byte slots in a case, over all parts
+  parts: { short: string; width: number }[]; // one per variable record set; several for a very long string
   index: number; // 1-based dictionary index of the first segment
 }
 
@@ -83,6 +86,23 @@ function spssNames(cols: Column[]): { name: string; short: string }[] {
   });
 }
 
+/**
+ * Variable records for one column: a single one, or for text wider than 255
+ * bytes ceil(width / 252) segments, each 255 wide but the last (PSPP manual,
+ * "Very Long String Record"). Segments after the first get unique short names.
+ */
+function vlsParts(short: string, width: number, used: Set<string>): { short: string; width: number }[] {
+  if (width <= SEGMENT) return [{ short, width }];
+  const n = Math.ceil(width / 252);
+  return Array.from({ length: n }, (_, k) => {
+    if (k === 0) return { short, width: SEGMENT };
+    let name = `${short.slice(0, 5)}${k}`.slice(0, 8);
+    for (let x = 0; used.has(name); x++) name = `S${x.toString(36).toUpperCase()}_${k}`.slice(0, 8);
+    used.add(name);
+    return { short: name, width: k === n - 1 ? width - (n - 1) * 252 : SEGMENT };
+  });
+}
+
 function toSpssDate(iso: string | null): number {
   if (!iso) return SYSMIS;
   const ms = Date.parse(iso);
@@ -99,7 +119,8 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
   const names = spssNames(cols);
   const warnings: string[] = [];
 
-  // Size every string column to its longest value (bytes), 1..255.
+  // Size every string column to its longest value (bytes), 1..32767.
+  const shorts = new Set(names.map((n) => n.short));
   let index = 1;
   const vars: SavVar[] = cols.map((col, i) => {
     let width = 0;
@@ -112,8 +133,9 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
       if (max > MAX_STRING) warnings.push(`${names[i]!.name}: text longer than ${MAX_STRING} bytes was truncated (longest ${max}).`);
       width = Math.min(max, MAX_STRING);
     }
-    const segments = width === 0 ? 1 : Math.ceil(width / 8);
-    const v: SavVar = { col, ...names[i]!, width, segments, index };
+    const parts = vlsParts(names[i]!.short, width, shorts);
+    const segments = width === 0 ? 1 : parts.reduce((n, p) => n + Math.ceil(p.width / 8), 0);
+    const v: SavVar = { col, ...names[i]!, width, segments, parts, index };
     index += segments;
     return v;
   });
@@ -140,23 +162,25 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
 
   // ---- variable records --------------------------------------------------
   for (const v of vars) {
+    for (const [k, part] of v.parts.entries()) {
+    const label = k === 0 ? truncateUtf8(v.col.label, 255) : Buffer.alloc(0);
+    const width = v.width > 0 ? part.width : 0;
     const f =
-      v.width > 0 ? fmt(1, v.width, 0) : v.col.type === "datetime" ? fmt(22, 20, 0) : v.col.measure === "scale" ? fmt(5, 8, 2) : fmt(5, 8, 0);
-    const label = truncateUtf8(v.col.label, 255);
+      v.width > 0 ? fmt(1, width, 0) : v.col.type === "datetime" ? fmt(22, 20, 0) : v.col.measure === "scale" ? fmt(5, 8, 2) : fmt(5, 8, 0);
     w.int32(2);
-    w.int32(v.width);
+    w.int32(width);
     w.int32(label.length > 0 ? 1 : 0);
     w.int32(0); // no missing values
     w.int32(f);
     w.int32(f);
-    w.text(v.short, 8);
+    w.text(part.short, 8);
     if (label.length > 0) {
       w.int32(label.length);
       const padded = Buffer.alloc(Math.ceil(label.length / 4) * 4, 0x20);
       label.copy(padded);
       w.bytes(padded);
     }
-    for (let s = 1; s < v.segments; s++) {
+    for (let s = 1; s < Math.ceil(width / 8); s++) {
       w.int32(2);
       w.int32(-1);
       w.int32(0);
@@ -164,6 +188,7 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
       w.int32(0);
       w.int32(0);
       w.text("", 8);
+    }
     }
   }
 
@@ -205,11 +230,13 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
   w.int32(7);
   w.int32(11);
   w.int32(4);
-  w.int32(vars.length * 3);
+  w.int32(vars.reduce((n, v) => n + v.parts.length, 0) * 3); // a very long string has one entry per segment
   for (const v of vars) {
-    w.int32(v.col.measure === "scale" ? 3 : v.col.measure === "ordinal" ? 2 : 1);
-    w.int32(v.width > 0 ? Math.min(Math.max(v.width, 8), 40) : v.col.type === "datetime" ? 20 : 8);
-    w.int32(v.width > 0 ? 0 : 1);
+    for (let k = 0; k < v.parts.length; k++) {
+      w.int32(v.col.measure === "scale" ? 3 : v.col.measure === "ordinal" ? 2 : 1);
+      w.int32(v.width > 0 ? Math.min(Math.max(v.width, 8), 40) : v.col.type === "datetime" ? 20 : 8);
+      w.int32(v.width > 0 ? 0 : 1);
+    }
   }
   // 7.13 long variable names
   const longNames = Buffer.from(vars.map((v) => `${v.short}=${v.name}`).join("\t"), "utf8");
@@ -218,6 +245,16 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
   w.int32(1);
   w.int32(longNames.length);
   w.bytes(longNames);
+  // 7.14 very long strings: SHORT=width (5 digits) for each, tuples ended by 00 09
+  const vls = vars.filter((v) => v.parts.length > 1);
+  if (vls.length) {
+    const rec = Buffer.from(vls.map((v) => `${v.short}=${String(v.width).padStart(5, "0")} 	`).join(""), "utf8");
+    w.int32(7);
+    w.int32(14);
+    w.int32(1);
+    w.int32(rec.length);
+    w.bytes(rec);
+  }
   // 7.20 character encoding
   const enc = Buffer.from("UTF-8", "ascii");
   w.int32(7);
@@ -233,7 +270,15 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
   for (const r of responses) {
     for (const v of vars) {
       const value = v.col.get(r);
-      if (v.width > 0) {
+      if (v.parts.length > 1) {
+        // packed 255 bytes per segment, each segment in its own 8-byte-rounded slot
+        const bytes = truncateUtf8(value === null ? "" : String(value), v.width);
+        v.parts.forEach((p, k) => {
+          const slot = Buffer.alloc(Math.ceil(p.width / 8) * 8, 0x20);
+          bytes.subarray(k * SEGMENT, Math.min((k + 1) * SEGMENT, bytes.length)).copy(slot);
+          w.bytes(slot);
+        });
+      } else if (v.width > 0) {
         w.text(value === null ? "" : String(value), v.segments * 8);
       } else if (v.col.type === "datetime") {
         w.float64(toSpssDate(value === null ? null : String(value)));
