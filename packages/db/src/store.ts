@@ -32,6 +32,7 @@ export interface StoredResponse {
   status: ResponseStatus;
   answers: Record<string, unknown>;
   otherText: Record<string, string>;
+  comments: Record<string, string>;
   hidden: Record<string, string>;
   variables: Record<string, unknown>;
   quotas: string[];
@@ -259,8 +260,9 @@ export class Store {
       const result = runSurvey(survey, { ...input, quotaCounts: this.quotaCounts(surveyId) }, finished);
       if (finished && !result.finished) return { response: existing, issues: result.issues };
 
-      const answers = { ...input.answers };
-      for (const id of result.unreachable) delete answers[id];
+      // Store what the engine accepted: no answers to unseen or read-only questions, defaults applied.
+      const answers = result.answers;
+      const comments = Object.fromEntries(Object.entries(input.comments ?? {}).filter(([id]) => !result.unreachable.includes(id)));
       const status: ResponseStatus = !result.finished
         ? "partial"
         : result.quotaFull
@@ -274,6 +276,7 @@ export class Store {
         status,
         JSON.stringify(answers),
         json(input.otherText),
+        json(Object.keys(comments).length ? comments : undefined),
         json(input.hidden),
         json(result.variables),
         json(result.quotas),
@@ -284,12 +287,12 @@ export class Store {
       ];
       if (existing) {
         this.db
-          .prepare("UPDATE responses SET status=?, answers_json=?, other_json=?, hidden_json=?, variables_json=?, quotas_json=?, ending=?, language=?, updated_at=?, completed_at=? WHERE id=?")
+          .prepare("UPDATE responses SET status=?, answers_json=?, other_json=?, comments_json=?, hidden_json=?, variables_json=?, quotas_json=?, ending=?, language=?, updated_at=?, completed_at=? WHERE id=?")
           .run(...values, id);
       } else {
         this.db
           .prepare(
-            "INSERT INTO responses (status, answers_json, other_json, hidden_json, variables_json, quotas_json, ending, language, updated_at, completed_at, id, survey_id, version, contact_id, invite_id, started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO responses (status, answers_json, other_json, comments_json, hidden_json, variables_json, quotas_json, ending, language, updated_at, completed_at, id, survey_id, version, contact_id, invite_id, started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           )
           .run(...values, id, surveyId, version, opts.contactId ?? null, opts.inviteId ?? null, t);
       }
@@ -311,6 +314,7 @@ export class Store {
       status: r.status as ResponseStatus,
       answers: parse(r.answers_json, {}),
       otherText: parse(r.other_json, {}),
+      comments: parse(r.comments_json, {}),
       hidden: parse(r.hidden_json, {}),
       variables: parse(r.variables_json, {}),
       quotas: parse(r.quotas_json, []),

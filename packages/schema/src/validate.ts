@@ -4,7 +4,7 @@
  * jumps). Messages are written for agents: each has a JSON path and says
  * how to fix it.
  */
-import { pipingRefs } from "./engine.js";
+import { choiceOptions, pipingRefs, validateAnswer } from "./engine.js";
 import { ExprError, exprRefs, parseExpr } from "./expression.js";
 import { Survey, type Condition, type Question } from "./survey.js";
 
@@ -50,6 +50,7 @@ export function validateSurvey(input: unknown): ValidationResult {
 
   const pageIndex = new Map<string, number>();
   const questionPage = new Map<string, number>();
+  const questionIndex = new Map<string, number>();
   const questions = new Map<string, Question>();
   survey.pages.forEach((page, pi) => {
     claim(page.id, `$.pages[${pi}]`);
@@ -58,8 +59,9 @@ export function validateSurvey(input: unknown): ValidationResult {
       const path = `$.pages[${pi}].questions[${qi}]`;
       claim(q.id, path);
       questionPage.set(q.id, pi);
+      questionIndex.set(q.id, qi);
       questions.set(q.id, q);
-      checkQuestion(q, path, errors, warnings);
+      checkQuestion(survey, q, path, errors, warnings);
     });
   });
   const endings = new Set<string>();
@@ -81,7 +83,16 @@ export function validateSurvey(input: unknown): ValidationResult {
 
   // ---- expressions ------------------------------------------------------
   const calculated = new Map((survey.variables ?? []).flatMap((v, i) => (v.expression !== undefined ? [[v.id, i] as const] : [])));
-  const checkExpr = (src: string, path: string, atPage: number, sameAllowed: boolean, inVariable?: number) => {
+  /**
+   * upto: on the same page, references may use questions up to this index
+   * (-1: none, e.g. a page's own showIf; Infinity: the whole page, e.g. rules run after the page).
+   */
+  const notYet = (id: string, atPage: number, upto: number) => {
+    const qp = questionPage.get(id)!;
+    return qp > atPage || (qp === atPage && questionIndex.get(id)! > upto);
+  };
+  const where = (upto: number) => (upto < 0 ? "earlier pages" : upto === Infinity ? "earlier pages or this page" : "earlier pages or above this question");
+  const checkExpr = (src: string, path: string, atPage: number, upto: number, inVariable?: number) => {
     let refs: ReturnType<typeof exprRefs>;
     try {
       refs = exprRefs(parseExpr(src));
@@ -96,8 +107,8 @@ export function validateSurvey(input: unknown): ValidationResult {
         const qp = questionPage.get(ref.id);
         if (qp === undefined) errors.push({ path, message: `Expression uses unknown question {q.${ref.id}}.` });
         else if (questions.get(ref.id)!.type === "statement") errors.push({ path, message: `'${ref.id}' is a statement and has no answer.` });
-        else if (qp > atPage || (qp === atPage && !sameAllowed)) {
-          errors.push({ path, message: `Expression uses {q.${ref.id}}, which is not answered yet at this point. Use questions from earlier pages${sameAllowed ? " or the same page" : ""}.` });
+        else if (notYet(ref.id, atPage, upto)) {
+          errors.push({ path, message: `Expression uses {q.${ref.id}}, which is not answered yet at this point. Use questions from ${where(upto)}.` });
         }
       } else if (kind === "var") {
         if (!variables.has(ref.id)) errors.push({ path, message: `Expression uses unknown variable {var.${ref.id}}. Declare it in $.variables.` });
@@ -108,15 +119,15 @@ export function validateSurvey(input: unknown): ValidationResult {
     }
   };
   survey.variables?.forEach((v, i) => {
-    if (v.expression !== undefined) checkExpr(v.expression, `$.variables[${i}].expression`, survey.pages.length, true, i);
+    if (v.expression !== undefined) checkExpr(v.expression, `$.variables[${i}].expression`, survey.pages.length, Infinity, i);
   });
 
   // ---- conditions -------------------------------------------------------
-  const checkCondition = (cond: Condition, path: string, atPage: number, sameAllowed: boolean) => {
-    if ("expr" in cond) return checkExpr(cond.expr, `${path}.expr`, atPage, sameAllowed);
-    if ("all" in cond) return cond.all.forEach((c, i) => checkCondition(c, `${path}.all[${i}]`, atPage, sameAllowed));
-    if ("any" in cond) return cond.any.forEach((c, i) => checkCondition(c, `${path}.any[${i}]`, atPage, sameAllowed));
-    if ("not" in cond) return checkCondition(cond.not, `${path}.not`, atPage, sameAllowed);
+  const checkCondition = (cond: Condition, path: string, atPage: number, upto: number) => {
+    if ("expr" in cond) return checkExpr(cond.expr, `${path}.expr`, atPage, upto);
+    if ("all" in cond) return cond.all.forEach((c, i) => checkCondition(c, `${path}.all[${i}]`, atPage, upto));
+    if ("any" in cond) return cond.any.forEach((c, i) => checkCondition(c, `${path}.any[${i}]`, atPage, upto));
+    if ("not" in cond) return checkCondition(cond.not, `${path}.not`, atPage, upto);
     const needsValue = cond.op !== "answered" && cond.op !== "notAnswered";
     if (needsValue && cond.value === undefined) errors.push({ path, message: `Operator '${cond.op}' needs a value.` });
     if (cond.op === "between" && !(Array.isArray(cond.value) && cond.value.length === 2)) {
@@ -126,13 +137,13 @@ export function validateSurvey(input: unknown): ValidationResult {
       const q = questions.get(cond.question);
       if (!q) return errors.push({ path, message: `Unknown question '${cond.question}'.` });
       if (q.type === "statement") errors.push({ path, message: `'${q.id}' is a statement and has no answer.` });
-      const qp = questionPage.get(cond.question)!;
-      if (qp > atPage || (qp === atPage && !sameAllowed)) {
-        errors.push({ path, message: `'${cond.question}' is not answered yet at this point. Conditions can only use questions from earlier pages${sameAllowed ? " or the same page" : ""}.` });
+      if (notYet(cond.question, atPage, upto)) {
+        errors.push({ path, message: `'${cond.question}' is not answered yet at this point. Conditions can only use questions from ${where(upto)}.` });
       }
       if ("options" in q && typeof cond.value === "string" && needsValue && !["contains", "notContains"].includes(cond.op)) {
-        if (!q.options.some((o) => o.id === cond.value) && cond.value !== "other") {
-          errors.push({ path, message: `'${cond.value}' is not an option id of '${q.id}' (options: ${q.options.map((o) => o.id).join(", ")}).` });
+        const options = choiceOptions(survey, q);
+        if (!options.some((o) => o.id === cond.value) && cond.value !== "other") {
+          errors.push({ path, message: `'${cond.value}' is not an option id of '${q.id}' (options: ${options.map((o) => o.id).join(", ")}).` });
         }
       }
       if (cond.row !== undefined && (q.type !== "matrix" || !q.rows.some((r) => r.id === cond.row))) {
@@ -146,15 +157,27 @@ export function validateSurvey(input: unknown): ValidationResult {
   };
 
   survey.pages.forEach((page, pi) => {
-    if (page.showIf) checkCondition(page.showIf, `$.pages[${pi}].showIf`, pi, false);
+    if (page.showIf) checkCondition(page.showIf, `$.pages[${pi}].showIf`, pi, -1);
     page.questions.forEach((q, qi) => {
-      if (q.showIf) checkCondition(q.showIf, `$.pages[${pi}].questions[${qi}].showIf`, pi, true);
-      if ("validators" in q) q.validators?.forEach((v, vi) => checkExpr(v.expr, `$.pages[${pi}].questions[${qi}].validators[${vi}].expr`, pi, true));
+      if (q.showIf) checkCondition(q.showIf, `$.pages[${pi}].questions[${qi}].showIf`, pi, qi - 1);
+      const qPath = `$.pages[${pi}].questions[${qi}]`;
+      if ("validators" in q) q.validators?.forEach((v, vi) => checkExpr(v.expr, `${qPath}.validators[${vi}].expr`, pi, qi));
+      if ("requiredIf" in q && q.requiredIf) checkCondition(q.requiredIf, `${qPath}.requiredIf`, pi, qi - 1);
+      if ("enableIf" in q && q.enableIf) checkCondition(q.enableIf, `${qPath}.enableIf`, pi, qi - 1);
+      if ("options" in q) q.options.forEach((o, oi) => o.showIf && checkCondition(o.showIf, `${qPath}.options[${oi}].showIf`, pi, qi - 1));
+      if ("optionsFrom" in q && q.optionsFrom) {
+        const src = questions.get(q.optionsFrom.question);
+        const at = `${qPath}.optionsFrom`;
+        if (!src) errors.push({ path: at, message: `Unknown question '${q.optionsFrom.question}'.` });
+        else if (!("options" in src)) errors.push({ path: at, message: `'${src.id}' has no options to carry forward (use a choice question).` });
+        else if (src.id === q.id) errors.push({ path: at, message: "A question can't carry forward its own options." });
+        else if (notYet(src.id, pi, qi - 1)) errors.push({ path: at, message: `'${src.id}' comes after this question; carry forward from an earlier one.` });
+      }
       // Same-page display logic must point backwards within the page.
     });
     page.logic?.forEach((rule, ri) => {
       const path = `$.pages[${pi}].logic[${ri}]`;
-      checkCondition(rule.if, `${path}.if`, pi, true);
+      checkCondition(rule.if, `${path}.if`, pi, Infinity);
       rule.then.forEach((a, ai) => {
         const ap = `${path}.then[${ai}]`;
         if (a.type === "jumpTo") {
@@ -167,7 +190,7 @@ export function validateSurvey(input: unknown): ValidationResult {
           if (!variables.has(a.variable)) errors.push({ path: ap, message: `Unknown variable '${a.variable}'.` });
           if (calculated.has(a.variable)) errors.push({ path: ap, message: `'${a.variable}' is calculated from its expression and can't be set by a rule.` });
           if ([a.value, a.add, a.expr].filter((x) => x !== undefined).length !== 1) errors.push({ path: ap, message: "setVariable needs exactly one of value, add or expr." });
-          if (a.expr !== undefined) checkExpr(a.expr, `${ap}.expr`, pi, true);
+          if (a.expr !== undefined) checkExpr(a.expr, `${ap}.expr`, pi, Infinity);
         }
       });
     });
@@ -189,7 +212,7 @@ export function validateSurvey(input: unknown): ValidationResult {
       if (pi === undefined) errors.push({ path: `$.quotas[${i}].checkAfterPage`, message: `Unknown page '${quota.checkAfterPage}'.` });
       else at = pi;
     }
-    checkCondition(quota.when, `$.quotas[${i}].when`, at, true);
+    checkCondition(quota.when, `$.quotas[${i}].when`, at, Infinity);
     if (quota.ending !== undefined && !endings.has(quota.ending)) errors.push({ path: `$.quotas[${i}].ending`, message: `Unknown ending '${quota.ending}'.` });
     if (quota.ending === undefined && !survey.endings?.some((e) => e.kind === "screenout" || e.kind === "quota_full")) {
       warnings.push({ path: `$.quotas[${i}]`, message: "No quota_full or screenout ending: full quotas will end without a message. Add an ending with kind 'quota_full'." });
@@ -251,7 +274,7 @@ export function validateSurvey(input: unknown): ValidationResult {
   return errors.length ? { ok: false, errors, warnings } : { ok: true, survey, errors: [], warnings };
 }
 
-function checkQuestion(q: Question, path: string, errors: Issue[], warnings: Issue[]) {
+function checkQuestion(survey: Survey, q: Question, path: string, errors: Issue[], warnings: Issue[]) {
   const uniq = (ids: string[], what: string) => {
     const seen = new Set<string>();
     for (const id of ids) {
@@ -259,15 +282,18 @@ function checkQuestion(q: Question, path: string, errors: Issue[], warnings: Iss
       seen.add(id);
     }
   };
+  const options = "options" in q ? choiceOptions(survey, q) : [];
   if ("options" in q) {
-    uniq(q.options.map((o) => o.id), "option");
+    uniq(options.map((o) => o.id), "option");
+    const need = q.type === "dropdown" ? 1 : 2;
+    if (options.length < need) errors.push({ path: `${path}.options`, message: `'${q.id}' needs at least ${need} options${q.optionsFrom ? " (counting carried-forward ones)" : ""}.` });
     if ("allowOther" in q && q.allowOther && q.options.some((o) => o.id === "other")) {
       errors.push({ path, message: "Option id 'other' is reserved when allowOther is true." });
     }
   }
   switch (q.type) {
     case "multiple_choice":
-      if (q.maxSelect !== undefined && q.maxSelect > q.options.length + (q.allowOther ? 1 : 0)) {
+      if (q.maxSelect !== undefined && q.maxSelect > options.length + (q.allowOther ? 1 : 0)) {
         errors.push({ path, message: "maxSelect is larger than the number of options." });
       }
       if (q.minSelect !== undefined && q.maxSelect !== undefined && q.minSelect > q.maxSelect) {
@@ -282,7 +308,7 @@ function checkQuestion(q: Question, path: string, errors: Issue[], warnings: Iss
       uniq(q.columns.map((c) => c.id), "column");
       break;
     case "ranking":
-      if (q.rankTop !== undefined && q.rankTop > q.options.length) errors.push({ path, message: "rankTop is larger than the number of options." });
+      if (q.rankTop !== undefined && q.rankTop > options.length) errors.push({ path, message: "rankTop is larger than the number of options." });
       break;
     case "open_text":
       if (q.validation?.pattern !== undefined) {
@@ -296,6 +322,10 @@ function checkQuestion(q: Question, path: string, errors: Issue[], warnings: Iss
     case "date":
       if (q.minDate && q.maxDate && q.minDate > q.maxDate) errors.push({ path, message: "minDate is after maxDate." });
       break;
+  }
+  if ("defaultValue" in q && q.defaultValue !== undefined) {
+    const msg = validateAnswer(q, q.defaultValue, undefined, undefined, survey);
+    if (msg) errors.push({ path: `${path}.defaultValue`, message: `defaultValue doesn't fit '${q.id}': ${msg}.` });
   }
   if (q.type === "nps" && q.required === undefined) {
     warnings.push({ path, message: "NPS is usually required; set required: true or false explicitly." });

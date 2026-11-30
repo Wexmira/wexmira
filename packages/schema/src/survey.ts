@@ -123,12 +123,29 @@ export type LogicRule = z.infer<typeof LogicRule>;
 // Questions
 // ---------------------------------------------------------------------------
 
+/**
+ * One answer. Shapes per question type:
+ * single_choice / dropdown: option id ("other" with otherText for allowOther)
+ * multiple_choice: option ids; ranking: option ids in rank order
+ * rating / nps / csat / ces: number; open_text: string (number for inputType number)
+ * date: "YYYY-MM-DD"; file_upload: file ids; matrix: { rowId: columnId | columnId[] }
+ */
+export const AnswerValue = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.array(z.string()),
+  z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+]);
+export type AnswerValue = z.infer<typeof AnswerValue>;
+
 export const Option = z
   .object({
     id: Id,
     label: LocalizedText,
     value: z.union([z.string(), z.number()]).optional().describe("Export/code value, defaults to the id."),
     exclusive: z.boolean().optional().describe("Multiple choice: selecting this clears the others (e.g. 'None of these')."),
+    showIf: Condition.optional().describe("Offer this option only when true (hidden options can't be chosen)."),
   })
   .strict();
 export type Option = z.infer<typeof Option>;
@@ -147,7 +164,20 @@ const base = {
   required: z.boolean().optional().describe("Default false."),
   showIf: Condition.optional().describe("Show the question only when this is true."),
   validators: z.array(ExprValidator).optional().describe("Extra checks written as expressions, run when the question is answered."),
+  requiredIf: Condition.optional().describe("Required only when this is true (in addition to required)."),
+  enableIf: Condition.optional().describe("Read-only unless this is true. A disabled question keeps its defaultValue and is never required."),
+  defaultValue: AnswerValue.optional().describe("Pre-filled answer, same shape as the answer."),
+  allowComment: z.boolean().optional().describe("Show a free-text comment box under the question (exported as <id>_comment)."),
+  commentLabel: LocalizedText.optional(),
 };
+
+export const OptionsFrom = z
+  .object({
+    question: Id.describe("A choice question on an earlier page."),
+    mode: z.enum(["selected", "unselected", "all"]).optional().describe("Default selected."),
+  })
+  .strict()
+  .describe("Carry forward options from another question. They come before this question's own options (e.g. 'None of these').");
 
 const ScaleLabels = {
   minLabel: LocalizedText.optional(),
@@ -158,7 +188,8 @@ export const SingleChoiceQuestion = z
   .object({
     ...base,
     type: z.literal("single_choice"),
-    options: z.array(Option).min(2),
+    options: z.array(Option).describe("At least 2, counting carried-forward options."),
+    optionsFrom: OptionsFrom.optional(),
     allowOther: z.boolean().optional(),
     otherLabel: LocalizedText.optional(),
     randomize: z.boolean().optional(),
@@ -170,7 +201,10 @@ export const MultipleChoiceQuestion = z
   .object({
     ...base,
     type: z.literal("multiple_choice"),
-    options: z.array(Option).min(2),
+    options: z.array(Option).describe("At least 2, counting carried-forward options."),
+    optionsFrom: OptionsFrom.optional(),
+    selectAll: z.boolean().optional().describe("Show a 'Select all' shortcut (not stored as an answer)."),
+    selectAllLabel: LocalizedText.optional(),
     allowOther: z.boolean().optional(),
     otherLabel: LocalizedText.optional(),
     randomize: z.boolean().optional(),
@@ -183,7 +217,8 @@ export const DropdownQuestion = z
   .object({
     ...base,
     type: z.literal("dropdown"),
-    options: z.array(Option).min(1),
+    options: z.array(Option).describe("At least 1, counting carried-forward options."),
+    optionsFrom: OptionsFrom.optional(),
     placeholder: LocalizedText.optional(),
     searchable: z.boolean().optional(),
   })
@@ -242,7 +277,8 @@ export const RankingQuestion = z
   .object({
     ...base,
     type: z.literal("ranking"),
-    options: z.array(Option).min(2),
+    options: z.array(Option).describe("At least 2, counting carried-forward options."),
+    optionsFrom: OptionsFrom.optional(),
     randomize: z.boolean().optional(),
     rankTop: z.number().int().min(1).optional().describe("Only rank the top N. Default: all."),
   })
@@ -466,26 +502,12 @@ export type Survey = z.infer<typeof Survey>;
 // Responses
 // ---------------------------------------------------------------------------
 
-/**
- * One answer. Shapes per question type:
- * single_choice / dropdown: option id ("other" with otherText for allowOther)
- * multiple_choice: option ids; ranking: option ids in rank order
- * rating / nps / csat / ces: number; open_text: string (number for inputType number)
- * date: "YYYY-MM-DD"; file_upload: file ids; matrix: { rowId: columnId | columnId[] }
- */
-export const AnswerValue = z.union([
-  z.string(),
-  z.number(),
-  z.boolean(),
-  z.array(z.string()),
-  z.record(z.string(), z.union([z.string(), z.array(z.string())])),
-]);
-export type AnswerValue = z.infer<typeof AnswerValue>;
 
 export const ResponseInput = z
   .object({
     answers: z.record(z.string(), AnswerValue),
     otherText: z.record(z.string(), z.string()).optional(),
+    comments: z.record(z.string(), z.string()).optional().describe("Comment box texts by question id (allowComment)."),
     hidden: z.record(z.string(), z.string()).optional(),
     language: LanguageCode.optional(),
     finished: z.boolean().optional().describe("Default true. false = partial save."),

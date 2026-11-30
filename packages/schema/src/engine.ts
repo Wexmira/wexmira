@@ -7,6 +7,7 @@ import {
   type AnswerValue,
   type Condition,
   type Ending,
+  type Option,
   type Page,
   type Question,
   type Survey,
@@ -114,7 +115,8 @@ export function displayAnswer(survey: Survey, q: Question, value: AnswerValue | 
   if (value === undefined) return "";
   const fb = defaultLanguage(survey);
   if ("options" in q) {
-    const label = (id: string) => text(q.options.find((o) => o.id === id)?.label ?? id, lang, fb);
+    const options = choiceOptions(survey, q);
+    const label = (id: string) => text(options.find((o) => o.id === id)?.label ?? id, lang, fb);
     if (Array.isArray(value)) return value.map(label).join(", ");
     if (typeof value === "string") return label(value);
   }
@@ -209,6 +211,42 @@ export function isVisible(item: { showIf?: Condition | undefined }, ctx: RunCont
   return item.showIf === undefined || evaluate(item.showIf, ctx);
 }
 
+/** A disabled (read-only) question keeps its defaultValue and is never required. */
+export function isEnabled(q: Question, ctx: RunContext): boolean {
+  return !("enableIf" in q) || q.enableIf === undefined || evaluate(q.enableIf, ctx);
+}
+
+export function isRequired(q: Question, ctx: RunContext): boolean {
+  if (!isAnswerable(q) || !isEnabled(q, ctx)) return false;
+  return q.required === true || (q.requiredIf !== undefined && evaluate(q.requiredIf, ctx));
+}
+
+type ChoiceQuestion = Extract<Question, { options: Option[] }>;
+
+/**
+ * The options of a choice question. Carried-forward options (optionsFrom)
+ * come first, then the question's own. Without a context: every option that
+ * can ever appear (exports, labels). With a context: only those offered to
+ * this respondent (carry-forward mode and option showIf applied).
+ */
+export function choiceOptions(survey: Survey, q: ChoiceQuestion, ctx?: RunContext, seen: Set<string> = new Set()): Option[] {
+  let carried: Option[] = [];
+  if (q.optionsFrom && !seen.has(q.id)) {
+    seen.add(q.id);
+    const src = findQuestion(survey, q.optionsFrom.question);
+    if (src && "options" in src) {
+      carried = choiceOptions(survey, src, ctx, seen).map((o) => ({ id: o.id, label: o.label, ...(o.value !== undefined ? { value: o.value } : {}) }));
+      if (ctx) {
+        const mode = q.optionsFrom.mode ?? "selected";
+        const picked = asArray(ctx.answers[src.id]);
+        if (mode !== "all") carried = carried.filter((o) => picked.includes(o.id) === (mode === "selected"));
+      }
+    }
+  }
+  const all = [...carried, ...q.options];
+  return ctx ? all.filter((o) => isVisible(o, ctx)) : all;
+}
+
 // ---------------------------------------------------------------------------
 // Answer validation
 // ---------------------------------------------------------------------------
@@ -232,8 +270,16 @@ function scaleRange(q: Question): [number, number] | null {
  * Returns an error message, or null when the answer is acceptable. With a
  * run context, the question's expression validators run too.
  */
-export function validateAnswer(q: Question, value: AnswerValue | undefined, otherText?: string, ctx?: RunContext): string | null {
-  const msg = checkShape(q, value, otherText);
+export function validateAnswer(
+  q: Question,
+  value: AnswerValue | undefined,
+  otherText?: string,
+  ctx?: RunContext,
+  survey?: Survey,
+): string | null {
+  const options = "options" in q ? (survey ? choiceOptions(survey, q, ctx) : q.options) : [];
+  const required = ctx ? isRequired(q, ctx) : isAnswerable(q) && q.required === true;
+  const msg = checkShape(q, value, otherText, options, required);
   if (msg !== null || ctx === undefined || isEmpty(value) || !("validators" in q)) return msg;
   for (const v of q.validators ?? []) {
     if (!truthy(evalExpr(v.expr, exprScope(ctx)))) return text(v.message, ctx.language) || "Invalid answer";
@@ -241,34 +287,34 @@ export function validateAnswer(q: Question, value: AnswerValue | undefined, othe
   return null;
 }
 
-function checkShape(q: Question, value: AnswerValue | undefined, otherText?: string): string | null {
+function checkShape(q: Question, value: AnswerValue | undefined, otherText: string | undefined, options: Option[], required: boolean): string | null {
   if (q.type === "statement") return value === undefined ? null : "Statements take no answer";
-  if (isEmpty(value)) return q.required ? "This question is required" : null;
+  if (isEmpty(value)) return required ? "This question is required" : null;
 
-  const optionIds = "options" in q ? new Set(q.options.map((o) => o.id)) : null;
+  const optionIds = new Set(options.map((o) => o.id));
   const allowOther = "allowOther" in q && q.allowOther === true;
   const okOption = (id: unknown) =>
-    typeof id === "string" && (optionIds!.has(id) || (allowOther && id === OTHER_OPTION_ID));
+    typeof id === "string" && (optionIds.has(id) || (allowOther && id === OTHER_OPTION_ID));
 
   switch (q.type) {
     case "single_choice":
     case "dropdown":
       if (!okOption(value)) return "Unknown option";
-      if (value === OTHER_OPTION_ID && isEmpty(otherText) && q.required) return "Please describe 'Other'";
+      if (value === OTHER_OPTION_ID && isEmpty(otherText) && required) return "Please describe 'Other'";
       return null;
     case "multiple_choice": {
       if (!Array.isArray(value) || !value.every(okOption)) return "Expected a list of option ids";
       if (new Set(value).size !== value.length) return "Duplicate options";
       if (q.minSelect !== undefined && value.length < q.minSelect) return `Choose at least ${q.minSelect}`;
       if (q.maxSelect !== undefined && value.length > q.maxSelect) return `Choose at most ${q.maxSelect}`;
-      const exclusive = q.options.filter((o) => o.exclusive).map((o) => o.id);
+      const exclusive = options.filter((o) => o.exclusive).map((o) => o.id);
       if (value.length > 1 && value.some((v) => exclusive.includes(v))) return "An exclusive option cannot be combined";
       return null;
     }
     case "ranking": {
       if (!Array.isArray(value) || !value.every(okOption)) return "Expected option ids in rank order";
       if (new Set(value).size !== value.length) return "Each option can be ranked once";
-      const need = q.rankTop ?? q.options.length;
+      const need = Math.min(q.rankTop ?? options.length, options.length);
       if (value.length !== need) return `Rank ${need} options`;
       return null;
     }
@@ -291,7 +337,7 @@ function checkShape(q: Question, value: AnswerValue | undefined, otherText?: str
         if (!q.multiple && Array.isArray(col)) return "One column per row";
         if (!picked.every((c) => cols.has(c))) return `Unknown column in row ${row}`;
       }
-      if (q.required && q.requireAllRows !== false && Object.keys(value).length < rows.size) return "Answer every row";
+      if (required && q.requireAllRows !== false && Object.keys(value).length < rows.size) return "Answer every row";
       return null;
     }
     case "open_text": {
@@ -396,11 +442,11 @@ export interface PageIssue {
 }
 
 /** Validate the visible questions of one page. */
-export function validatePage(page: Page, ctx: RunContext, otherText: Record<string, string> = {}): PageIssue[] {
+export function validatePage(page: Page, ctx: RunContext, otherText: Record<string, string> = {}, survey?: Survey): PageIssue[] {
   const issues: PageIssue[] = [];
   for (const q of page.questions) {
-    if (!isVisible(q, ctx)) continue;
-    const msg = validateAnswer(q, ctx.answers[q.id], otherText[q.id], ctx);
+    if (!isVisible(q, ctx) || !isEnabled(q, ctx)) continue;
+    const msg = validateAnswer(q, ctx.answers[q.id], otherText[q.id], ctx, survey);
     if (msg) issues.push({ pageId: page.id, questionId: q.id, message: msg });
   }
   return issues;
@@ -412,7 +458,9 @@ export interface RunResult {
   finished: boolean;
   variables: RunContext["variables"];
   issues: PageIssue[];
-  /** Answers given to questions the respondent never saw (dropped on save). */
+  /** The answers the run accepted: what the server stores. */
+  answers: Answers;
+  /** Answers given to questions the respondent never saw or could not change (dropped on save). */
   unreachable: string[];
   /** Quotas this response counts towards (only when it completed without a quota screenout). */
   quotas: string[];
@@ -439,10 +487,12 @@ export interface RunInput {
  */
 function absorbPage(survey: Survey, page: Page, given: Answers, ctx: RunContext): void {
   for (const q of page.questions) {
-    if (q.id in given && isVisible(q, ctx)) {
-      ctx.answers[q.id] = given[q.id]!;
-      refreshCalculated(survey, ctx);
-    }
+    if (!isVisible(q, ctx)) continue;
+    // A disabled question is read-only: its default stands, whatever was sent.
+    const value = isEnabled(q, ctx) ? given[q.id] : "defaultValue" in q ? q.defaultValue : undefined;
+    if (value === undefined) continue;
+    ctx.answers[q.id] = value;
+    refreshCalculated(survey, ctx);
   }
 }
 
@@ -464,7 +514,8 @@ export function run(survey: Survey, input: RunInput, finished = true): RunResult
     finished: ok,
     variables: ctx.variables,
     issues,
-    unreachable: Object.keys(input.answers).filter((id) => !(id in ctx.answers)),
+    answers: ctx.answers,
+    unreachable: Object.keys(input.answers).filter((id) => ctx.answers[id] !== input.answers[id]),
     quotas: ok && quotaFull === undefined ? matchingQuotas(survey, ctx) : [],
     ...(quotaFull !== undefined ? { quotaFull } : {}),
   });
@@ -475,7 +526,7 @@ export function run(survey: Survey, input: RunInput, finished = true): RunResult
     const page = survey.pages.find((p) => p.id === pageId)!;
     path.push(page.id);
     absorbPage(survey, page, input.answers, ctx);
-    const pageIssues = validatePage(page, ctx, input.otherText);
+    const pageIssues = validatePage(page, ctx, input.otherText, survey);
     if (pageIssues.length) {
       if (finished) issues.push(...pageIssues);
       return done(null, false);

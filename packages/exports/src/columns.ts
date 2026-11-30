@@ -11,7 +11,7 @@
  * rating / nps / csat / ces / number: numeric; boolean: 1/0 labelled Yes/No
  * open_text / date / file_upload: string
  */
-import { allQuestions, defaultLanguage, isAnswerable, text, type Survey } from "@wexmira/schema";
+import { allQuestions, choiceOptions, defaultLanguage, isAnswerable, text, type Survey } from "@wexmira/schema";
 
 export type Measure = "nominal" | "ordinal" | "scale";
 
@@ -33,6 +33,7 @@ export interface ExportResponse {
   language: string | null;
   answers: Record<string, unknown>;
   otherText?: Record<string, string>;
+  comments?: Record<string, string>;
   hidden?: Record<string, string>;
   variables?: Record<string, unknown>;
 }
@@ -70,10 +71,11 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
     if (!isAnswerable(q)) continue;
     const title = t(q.title);
     const a = (r: ExportResponse) => r.answers[q.id];
+    const options = "options" in q ? choiceOptions(survey, q) : [];
     switch (q.type) {
       case "single_choice":
       case "dropdown": {
-        const vl = q.options.map((o, i) => ({ value: code(o.value, i), label: t(o.label) }));
+        const vl = options.map((o, i) => ({ value: code(o.value, i), label: t(o.label) }));
         const other = "allowOther" in q && q.allowOther;
         if (other) vl.push({ value: 99, label: t(q.otherLabel ?? "Other") });
         cols.push({
@@ -85,15 +87,15 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
           get: (r) => {
             const v = a(r);
             if (v === "other" && other) return 99;
-            const i = q.options.findIndex((o) => o.id === v);
-            return i < 0 ? null : code(q.options[i]!.value, i);
+            const i = options.findIndex((o) => o.id === v);
+            return i < 0 ? null : code(options[i]!.value, i);
           },
         });
         if (other) cols.push({ name: `${q.id}_other`, label: `${title} - Other (text)`, type: "string", measure: "nominal", get: (r) => r.otherText?.[q.id] ?? null });
         break;
       }
       case "multiple_choice": {
-        const opts01 = [...q.options.map((o) => ({ id: o.id, label: t(o.label) })), ...(q.allowOther ? [{ id: "other", label: t(q.otherLabel ?? "Other") }] : [])];
+        const opts01 = [...options.map((o) => ({ id: o.id, label: t(o.label) })), ...(q.allowOther ? [{ id: "other", label: t(q.otherLabel ?? "Other") }] : [])];
         for (const o of opts01) {
           cols.push({
             name: `${q.id}_${o.id}`,
@@ -114,7 +116,7 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
         break;
       }
       case "ranking":
-        for (const o of q.options) {
+        for (const o of options) {
           cols.push({
             name: `${q.id}_${o.id}`,
             label: `${title} - rank of ${t(o.label)}`,
@@ -209,6 +211,9 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
       case "file_upload":
         cols.push({ name: q.id, label: title, type: "string", measure: "nominal", get: (r) => (Array.isArray(a(r)) ? (a(r) as string[]).join(";") : null) });
         break;
+    }
+    if ("allowComment" in q && q.allowComment) {
+      cols.push({ name: `${q.id}_comment`, label: `${title} - Comment`, type: "string", measure: "nominal", get: (r) => r.comments?.[q.id] ?? null });
     }
   }
 

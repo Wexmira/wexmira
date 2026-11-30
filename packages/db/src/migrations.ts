@@ -161,4 +161,12 @@ CREATE TABLE audit_log (
 );
 `,
   },
+  {
+    id: 2,
+    sql: `
+-- M1: comment boxes (allowComment) and per-response metadata (quiz score, randomisation seed, timings).
+ALTER TABLE responses ADD COLUMN comments_json TEXT;
+ALTER TABLE responses ADD COLUMN meta_json TEXT;
+`,
+  },
 ];
