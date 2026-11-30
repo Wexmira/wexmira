@@ -13,7 +13,7 @@ import { Secrets } from "./secrets.js";
 import { Store } from "./store.js";
 
 /** Child tables first, so deletes and drops never break a foreign key. */
-export const TABLES = ["audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "responses", "survey_versions", "surveys"];
+export const TABLES = ["sessions", "users", "audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "responses", "survey_versions", "surveys"];
 
 /** Remove every Wexmira table (test databases only). */
 export async function dropAll(target: string): Promise<void> {
@@ -83,10 +83,10 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       const store = await fresh();
       const info = await store.ping();
       assert.ok(info.version.length > 0);
-      assert.deepEqual(await store.migrations(), [1, 2]);
+      assert.deepEqual(await store.migrations(), [1, 2, 3]);
       if (reopen) {
         const again = await reopen();
-        assert.deepEqual(await again.migrations(), [1, 2]);
+        assert.deepEqual(await again.migrations(), [1, 2, 3]);
         await again.close();
       }
       await store.close();
@@ -214,6 +214,66 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       assert.deepEqual((await store.listSuppressions()).map((s) => s.reason), ["unsubscribe"]);
       assert.equal((await store.enqueueEmail({ toEmail: "zed@example.com", subject: "s", bodyHtml: "b" }).then((e) => store.findByToken(e.token)))!.status, "suppressed");
       assert.equal((await store.enqueueEmail({ toEmail: "zed@example.com", kind: "test", subject: "s", bodyHtml: "b" }).then((e) => store.findByToken(e.token)))!.status, "queued");
+      await store.close();
+    });
+
+    test("users, roles, sign-in sessions and the last-admin guard", async () => {
+      const store = await fresh();
+      assert.equal(await store.countUsers(), 0);
+      const admin = await store.createUser({ email: " Admin@Example.com ", name: "Ada", role: "admin", password: "correct horse" });
+      assert.equal(admin.email, "admin@example.com", "emails are stored lower-case");
+      await assert.rejects(store.createUser({ email: "ADMIN@example.com", role: "viewer", password: "another-pass" }), /already exists/);
+      await assert.rejects(store.createUser({ email: "x@example.com", role: "viewer", password: "short" }), /8 characters/);
+      await assert.rejects(store.createUser({ email: "not-an-email", role: "viewer", password: "long enough" }), /Invalid email/);
+      const ed = await store.createUser({ email: "ed@example.com", role: "editor", password: "editor-pass" });
+
+      assert.equal(await store.verifyLogin("ADMIN@example.com", "wrong pass"), null);
+      assert.equal((await store.verifyLogin("ADMIN@example.com", "correct horse"))!.id, admin.id);
+      assert.equal(await store.verifyLogin("nobody@example.com", "correct horse"), null);
+      assert.ok((await store.getUser(admin.id)).lastLoginAt);
+
+      const s = await store.createSession(ed.id);
+      assert.equal((await store.sessionUser(s.token))!.email, "ed@example.com");
+      assert.equal(await store.sessionUser(s.token + "x"), null);
+      await store.updateUser(ed.id, { password: "new-editor-pass" });
+      assert.equal(await store.sessionUser(s.token), null, "a new password ends existing sessions");
+      const s2 = await store.createSession(ed.id);
+      await store.updateUser(ed.id, { disabled: true });
+      assert.equal(await store.sessionUser(s2.token), null);
+      assert.equal(await store.verifyLogin("ed@example.com", "new-editor-pass"), null, "disabled users can't sign in");
+      const s3 = await store.createSession(admin.id);
+      await store.deleteSession(s3.token);
+      assert.equal(await store.sessionUser(s3.token), null);
+      const old = await store.createSession(admin.id, -1);
+      assert.equal(await store.sessionUser(old.token), null, "expired sessions are refused");
+
+      await assert.rejects(store.updateUser(admin.id, { role: "viewer" }), /last active admin/);
+      await assert.rejects(store.deleteUser(admin.id), /last active admin/);
+      await store.updateUser(ed.id, { disabled: false, role: "admin", name: "Ed" });
+      assert.equal((await store.updateUser(admin.id, { role: "viewer" })).role, "viewer");
+      await store.deleteUser(admin.id);
+      assert.deepEqual((await store.listUsers()).map((u) => [u.email, u.role, u.name]), [["ed@example.com", "admin", "Ed"]]);
+      await store.close();
+    });
+
+    test("duplicating and deleting surveys", async () => {
+      const store = await fresh();
+      await store.createSurvey(quotaSurvey);
+      const copy = await store.duplicateSurvey("qs");
+      assert.equal(copy.title, "ප්‍රශ්නාවලිය — Quota survey ✓ (copy)");
+      assert.notEqual(copy.id, "qs");
+      assert.equal((await store.getDraft(copy.id)).survey.id, copy.id);
+      assert.equal((await store.duplicateSurvey("qs", { newId: "qs-two", title: "Two" })).id, "qs-two");
+      await store.publish("qs");
+      assert.equal((await store.submitResponse("qs", { answers: { role: "buyer" } })).response!.status, "complete");
+      await store.setStatus("qs-two", "archived");
+      assert.ok(!(await store.listSurveys()).some((s) => s.id === "qs-two"));
+      assert.ok((await store.listSurveys({ includeArchived: true })).some((s) => s.id === "qs-two"));
+      await store.deleteSurvey("qs");
+      await assert.rejects(store.getDraft("qs"), /No survey/);
+      assert.deepEqual(await store.listResponses("qs"), []);
+      assert.deepEqual(await store.listVersions("qs"), []);
+      await assert.rejects(store.deleteSurvey("qs"), /No survey/);
       await store.close();
     });
 

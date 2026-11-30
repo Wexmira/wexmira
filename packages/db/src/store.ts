@@ -8,7 +8,7 @@
  * Methods that other methods call inside a transaction take an optional last
  * argument `q` (the transaction). Callers outside this file leave it out.
  */
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { sql, type Kysely, type SelectQueryBuilder, type Transaction } from "kysely";
 import { run as runSurvey, validateSurvey, type ResponseInput, type Survey } from "@wexmira/schema";
 import { parseDbUrl, type DbConfig, type DialectName, type EngineName } from "./config.js";
@@ -90,6 +90,19 @@ export class StoreError extends Error {
   }
 }
 
+export type UserRole = "admin" | "editor" | "viewer";
+export const USER_ROLES: UserRole[] = ["admin", "editor", "viewer"];
+
+export interface UserRow {
+  id: string;
+  email: string;
+  name: string | null;
+  role: UserRole;
+  disabled: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
 type Row = Record<string, unknown>;
 /** The database or an open transaction. */
 type Q = Kysely<any> | Transaction<any>;
@@ -110,6 +123,32 @@ const slug = (s: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40) || "survey";
+
+const normEmail = (e: string, strict = true) => {
+  const email = e.trim().toLowerCase();
+  if (strict && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new StoreError(`Invalid email '${e}'`);
+  return email;
+};
+const checkPassword = (p: string) => {
+  if (p.length < 8) throw new StoreError("Passwords need at least 8 characters");
+};
+
+// Passwords: scrypt (N=16384, r=8, p=1) with a random salt, stored as scrypt$N$r$p$salt$hash.
+const scryptAsync = (pw: string, salt: Buffer, n: number, r: number, p: number) =>
+  new Promise<Buffer>((ok, fail) => scrypt(pw.normalize("NFKC"), salt, 32, { N: n, r, p, maxmem: 64 * 1024 * 1024 }, (e, key) => (e ? fail(e) : ok(key))));
+async function hashPassword(pw: string): Promise<string> {
+  const salt = randomBytes(16);
+  return `scrypt$16384$8$1$${salt.toString("base64")}$${(await scryptAsync(pw, salt, 16384, 8, 1)).toString("base64")}`;
+}
+async function verifyPassword(pw: string, stored: string): Promise<boolean> {
+  const [kind, n, r, p, salt, hash] = stored.split("$");
+  if (kind !== "scrypt" || !salt || !hash) return false;
+  const want = Buffer.from(hash, "base64");
+  const got = await scryptAsync(pw, Buffer.from(salt, "base64"), Number(n), Number(r), Number(p));
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+const DUMMY_HASH = "scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export class Store {
   private constructor(
@@ -241,11 +280,12 @@ export class Store {
     return { row: this.surveyRow(r), survey: JSON.parse(String(r.draft_json)) as Survey };
   }
 
-  async listSurveys(opts: { status?: SurveyStatus } = {}): Promise<SurveyRow[]> {
+  /** Surveys, newest first. Archived ones only with status "archived" or includeArchived. */
+  async listSurveys(opts: { status?: SurveyStatus; includeArchived?: boolean } = {}): Promise<SurveyRow[]> {
     const rows = await this.db
       .selectFrom("surveys")
       .select(["id", "title", "status", "revision", "published_version", "created_at", "updated_at"])
-      .$call((b) => (opts.status ? b.where("status", "=", opts.status) : b.where("status", "!=", "archived")))
+      .$call((b) => (opts.status ? b.where("status", "=", opts.status) : opts.includeArchived ? b : b.where("status", "!=", "archived")))
       .orderBy("updated_at", "desc")
       .execute();
     return rows.map((r) => this.surveyRow(r));
@@ -302,6 +342,30 @@ export class Store {
     await this.getSurveyRow(id);
     await this.db.updateTable("surveys").set({ status, updated_at: now() }).where("id", "=", id).execute();
     return this.getSurveyRow(id);
+  }
+
+  /** A new draft with the same content (not its versions or responses), titled "<title> (copy)" unless a title is given. */
+  async duplicateSurvey(id: string, opts: { newId?: string; title?: string } = {}): Promise<SurveyRow> {
+    const { survey } = await this.getDraft(id);
+    const title = opts.title ?? (typeof survey.title === "string" ? `${survey.title} (copy)` : Object.fromEntries(Object.entries(survey.title).map(([k, v]) => [k, `${v} (copy)`])));
+    const { id: _old, ...rest } = survey;
+    return this.createSurvey({ ...rest, title, ...(opts.newId ? { id: opts.newId } : {}) } as Survey);
+  }
+
+  /** Delete a survey with its versions, responses, quota counts, campaigns and their queued emails. */
+  async deleteSurvey(id: string): Promise<{ responses: number }> {
+    return this.tx(async (q) => {
+      await this.getSurveyRow(id, q);
+      const n = await q.selectFrom("responses").select((eb) => eb.fn.countAll().as("n")).where("survey_id", "=", id).executeTakeFirst();
+      const campaigns = q.selectFrom("campaigns").select("id").where("survey_id", "=", id);
+      await q.deleteFrom("email_queue").where("campaign_id", "in", campaigns).execute();
+      await q.deleteFrom("campaigns").where("survey_id", "=", id).execute();
+      await q.deleteFrom("quota_counts").where("survey_id", "=", id).execute();
+      await q.deleteFrom("responses").where("survey_id", "=", id).execute();
+      await q.deleteFrom("survey_versions").where("survey_id", "=", id).execute();
+      await q.deleteFrom("surveys").where("id", "=", id).execute();
+      return { responses: Number(n?.n ?? 0) };
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -902,5 +966,124 @@ export class Store {
       }
       return n;
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Users and sign-in sessions (web UI)
+  // -------------------------------------------------------------------------
+
+  private userRow(r: Row): UserRow {
+    return {
+      id: String(r.id),
+      email: String(r.email),
+      name: str(r.name),
+      role: r.role as UserRole,
+      disabled: Number(r.disabled) === 1,
+      createdAt: String(r.created_at),
+      lastLoginAt: str(r.last_login_at),
+    };
+  }
+
+  async countUsers(): Promise<number> {
+    const r = await this.db.selectFrom("users").select((eb) => eb.fn.countAll().as("n")).executeTakeFirst();
+    return Number(r?.n ?? 0);
+  }
+
+  async listUsers(): Promise<UserRow[]> {
+    return (await this.db.selectFrom("users").selectAll().orderBy("created_at").execute()).map((r) => this.userRow(r));
+  }
+
+  async getUser(id: string, q: Q = this.db): Promise<UserRow> {
+    const r = await q.selectFrom("users").selectAll().where("id", "=", id).executeTakeFirst();
+    if (!r) throw new StoreError(`No user '${id}'`, "not_found");
+    return this.userRow(r);
+  }
+
+  async createUser(u: { email: string; name?: string; role: UserRole; password: string }): Promise<UserRow> {
+    const email = normEmail(u.email);
+    checkPassword(u.password);
+    if (!USER_ROLES.includes(u.role)) throw new StoreError(`Role must be one of ${USER_ROLES.join(", ")}`);
+    if (await this.db.selectFrom("users").select("id").where("email", "=", email).executeTakeFirst()) throw new StoreError(`A user with email ${email} already exists`, "conflict");
+    const id = randomUUID();
+    await this.db
+      .insertInto("users")
+      .values({ id, email, name: u.name?.trim() || null, role: u.role, password_hash: await hashPassword(u.password), disabled: 0, created_at: now() })
+      .execute();
+    return this.getUser(id);
+  }
+
+  /** Change name, role, disabled or password. The last active admin can't be demoted or disabled. */
+  async updateUser(id: string, patch: { name?: string | null; role?: UserRole; disabled?: boolean; password?: string; email?: string }): Promise<UserRow> {
+    return this.tx(async (q) => {
+      const cur = await this.getUser(id, q);
+      if (patch.role && !USER_ROLES.includes(patch.role)) throw new StoreError(`Role must be one of ${USER_ROLES.join(", ")}`);
+      const losesAdmin = cur.role === "admin" && !cur.disabled && ((patch.role && patch.role !== "admin") || patch.disabled === true);
+      if (losesAdmin && (await this.activeAdmins(q)) <= 1) throw new StoreError("This is the last active admin; make someone else admin first", "conflict");
+      const set: Row = {};
+      if (patch.name !== undefined) set.name = patch.name?.trim() || null;
+      if (patch.role) set.role = patch.role;
+      if (patch.disabled !== undefined) set.disabled = patch.disabled ? 1 : 0;
+      if (patch.email !== undefined) {
+        const email = normEmail(patch.email);
+        const taken = await q.selectFrom("users").select("id").where("email", "=", email).where("id", "!=", id).executeTakeFirst();
+        if (taken) throw new StoreError(`A user with email ${email} already exists`, "conflict");
+        set.email = email;
+      }
+      if (patch.password !== undefined) {
+        checkPassword(patch.password);
+        set.password_hash = await hashPassword(patch.password);
+      }
+      if (Object.keys(set).length) await q.updateTable("users").set(set).where("id", "=", id).execute();
+      // A new password or a disabled account signs the user out everywhere.
+      if (patch.password !== undefined || patch.disabled === true) await q.deleteFrom("sessions").where("user_id", "=", id).execute();
+      return this.getUser(id, q);
+    });
+  }
+
+  async deleteUser(id: string): Promise<void> {
+    await this.tx(async (q) => {
+      const cur = await this.getUser(id, q);
+      if (cur.role === "admin" && !cur.disabled && (await this.activeAdmins(q)) <= 1) throw new StoreError("This is the last active admin and can't be deleted", "conflict");
+      await q.deleteFrom("sessions").where("user_id", "=", id).execute();
+      await q.deleteFrom("users").where("id", "=", id).execute();
+    });
+  }
+
+  private async activeAdmins(q: Q): Promise<number> {
+    const r = await q.selectFrom("users").select((eb) => eb.fn.countAll().as("n")).where("role", "=", "admin").where("disabled", "=", 0).executeTakeFirst();
+    return Number(r?.n ?? 0);
+  }
+
+  /** Check an email and password. Returns the user, or null (unknown email, wrong password or disabled). */
+  async verifyLogin(email: string, password: string): Promise<UserRow | null> {
+    const r = await this.db.selectFrom("users").selectAll().where("email", "=", normEmail(email, false)).executeTakeFirst();
+    // Hash anyway for unknown emails, so timing does not reveal which accounts exist.
+    const ok = await verifyPassword(password, r ? String(r.password_hash) : DUMMY_HASH);
+    if (!r || !ok || Number(r.disabled) === 1) return null;
+    await this.db.updateTable("users").set({ last_login_at: now() }).where("id", "=", String(r.id)).execute();
+    return this.getUser(String(r.id));
+  }
+
+  /** A new session; returns the token for the cookie (the database keeps only its hash). */
+  async createSession(userId: string, ttlHours = 24 * 7): Promise<{ token: string; expiresAt: string }> {
+    const token = randomBytes(32).toString("base64url");
+    const expiresAt = new Date(Date.now() + ttlHours * 3_600_000).toISOString();
+    await this.db.insertInto("sessions").values({ id: tokenHash(token), user_id: userId, created_at: now(), expires_at: expiresAt }).execute();
+    // Housekeeping: drop expired sessions.
+    await this.db.deleteFrom("sessions").where("expires_at", "<", new Date().toISOString()).execute();
+    return { token, expiresAt };
+  }
+
+  /** The signed-in user for a session token, or null when it is unknown, expired or the user is disabled. */
+  async sessionUser(token: string): Promise<UserRow | null> {
+    if (!token) return null;
+    const s = await this.db.selectFrom("sessions").select(["user_id", "expires_at"]).where("id", "=", tokenHash(token)).executeTakeFirst();
+    if (!s || String(s.expires_at) < new Date().toISOString()) return null;
+    const user = await this.getUser(String(s.user_id)).catch(() => null);
+    return user && !user.disabled ? user : null;
+  }
+
+  async deleteSession(token: string): Promise<void> {
+    await this.db.deleteFrom("sessions").where("id", "=", tokenHash(token)).execute();
   }
 }

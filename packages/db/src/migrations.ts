@@ -370,6 +370,31 @@ ALTER TABLE responses ADD COLUMN meta_json TEXT;
       await db.schema.alterTable("responses").addColumn("meta_json", T.long).execute();
     },
   },
+  {
+    id: 3,
+    // Web UI: local users with a role, and sign-in sessions (only a hash of the session token is stored).
+    // Emails are stored lower-case, so the unique key is case-insensitive on every engine.
+    up: async (db, d) => {
+      const T = columnTypes(d);
+      await table(db, d, "users")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("email", T.short, (c) => c.notNull().unique())
+        .addColumn("name", T.short)
+        .addColumn("role", T.short, (c) => c.notNull().check(inList("role", ["admin", "editor", "viewer"])))
+        .addColumn("password_hash", T.short, nn)
+        .addColumn("disabled", T.int, (c) => c.notNull().defaultTo(0))
+        .addColumn("created_at", T.short, nn)
+        .addColumn("last_login_at", T.short)
+        .execute();
+      await table(db, d, "sessions")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("user_id", T.id, (c) => c.notNull().references("users.id").onDelete("cascade"))
+        .addColumn("created_at", T.short, nn)
+        .addColumn("expires_at", T.short, nn)
+        .execute();
+      await db.schema.createIndex("sessions_user").on("sessions").column("user_id").execute();
+    },
+  },
 ];
 
 /** Split a multi-statement SQLite script (no semicolons inside strings or comments here). */
