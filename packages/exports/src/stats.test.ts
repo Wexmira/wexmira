@@ -44,3 +44,17 @@ test("summarize counts options, scores NPS and CSAT, fills matrices and keeps te
   assert.deepEqual(by.m!.matrix!.rows[0]!.counts, { c1: 1, c2: 1 });
   assert.deepEqual(by.why!.samples, ["cheap", "fast"]);
 });
+
+test("results titles: piping tokens show as [id], not raw {{...}} (QA final pass bug 8)", () => {
+  const piped: Survey = {
+    schemaVersion: 1,
+    title: "P",
+    hiddenFields: [{ id: "segment" }],
+    pages: [{ id: "p1", questions: [{ id: "why", type: "open_text", title: "What do you like most, {{hidden.segment}} customer?" }, { id: "pick", type: "single_choice", title: "Hi {{ q.why }}", options: [{ id: "a", label: "Like {{var.x}}" }] }] }],
+  };
+  const st = summarize(piped, []);
+  assert.equal(st.find((q) => q.id === "why")!.title, "What do you like most, [segment] customer?");
+  const pick = st.find((q) => q.id === "pick")! as { title: string; counts?: { label: string }[] };
+  assert.equal(pick.title, "Hi [why]");
+  assert.equal(pick.counts?.[0]?.label, "Like [x]");
+});

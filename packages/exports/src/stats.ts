@@ -3,7 +3,7 @@
  * mean (plus NPS / CSAT / CES scores), matrix row-by-column counts and text
  * samples. Used by the MCP tool response_stats and the web UI's results page.
  */
-import { allQuestions, choiceOptions, defaultLanguage, isAnswerable, text, type ChoiceQuestion, type Question, type Survey } from "@wexmira/schema";
+import { allQuestions, choiceOptions, defaultLanguage, isAnswerable, staticText, text, type ChoiceQuestion, type Question, type Survey } from "@wexmira/schema";
 import type { ExportResponse } from "./columns.js";
 
 export interface CountRow {
@@ -48,7 +48,7 @@ export function summarize(survey: Survey, responses: ExportResponse[], opts: { l
   for (const q of allQuestions(survey)) {
     if (!isAnswerable(q)) continue;
     const values = responses.map((r) => r.answers[q.id]).filter((v) => !empty(v));
-    const base = { id: q.id, type: q.type, title: text("title" in q ? q.title : undefined, lang), answered: values.length };
+    const base = { id: q.id, type: q.type, title: staticText(text("title" in q ? q.title : undefined, lang)), answered: values.length };
 
     if (CHOICE.has(q.type) || q.type === "boolean") {
       const options: { id: string; label: string }[] =
@@ -57,7 +57,7 @@ export function summarize(survey: Survey, responses: ExportResponse[], opts: { l
               { id: "true", label: text(q.trueLabel, lang) || "Yes" },
               { id: "false", label: text(q.falseLabel, lang) || "No" },
             ]
-          : choiceOptions(survey, q as ChoiceQuestion).map((o) => ({ id: o.id, label: text(o.label, lang) }));
+          : choiceOptions(survey, q as ChoiceQuestion).map((o) => ({ id: o.id, label: staticText(text(o.label, lang)) }));
       if ("allowOther" in q && q.allowOther) options.push({ id: "other", label: text(q.otherLabel, lang) || "Other" });
       const counts = new Map(options.map((o) => [o.id, 0]));
       for (const v of values) {

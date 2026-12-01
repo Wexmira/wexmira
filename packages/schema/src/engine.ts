@@ -201,6 +201,14 @@ export function pipe(survey: Survey, s: string, ctx: RunContext): string {
   });
 }
 
+/**
+ * A text shown outside one response (results, dashboards, PDFs): there is no
+ * single answer to pipe in, so each {{kind.id}} token becomes [id].
+ */
+export function staticText(s: string): string {
+  return s.replace(PIPE_RE, (_, _kind: string, id: string) => `[${id}]`);
+}
+
 /** Localise and pipe in one step: what the respondent actually sees. */
 export function render(survey: Survey, value: string | Record<string, string> | undefined, ctx: RunContext): string {
   return pipe(survey, text(value, ctx.language, defaultLanguage(survey)), ctx);

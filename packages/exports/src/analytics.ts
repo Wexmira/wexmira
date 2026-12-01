@@ -7,7 +7,7 @@
  * evaluated per response with the engine, so "click a bar to filter" and an
  * agent's filter mean exactly the same thing.
  */
-import { allQuestions, choiceOptions, conditionQuestionIds, defaultLanguage, evaluate, isAnswerable, newContext, text, type ChoiceQuestion, type Condition, type Question, type Survey } from "@wexmira/schema";
+import { allQuestions, choiceOptions, conditionQuestionIds, defaultLanguage, evaluate, isAnswerable, newContext, staticText, text, type ChoiceQuestion, type Condition, type Question, type Survey } from "@wexmira/schema";
 import type { ExportResponse } from "./columns.js";
 import { summarize, type CountRow, type QuestionStats } from "./stats.js";
 
@@ -265,7 +265,7 @@ function categories(survey: Survey, q: Question, lang: string, npsGroups: boolea
     };
   }
   if ("options" in q && Array.isArray(q.options)) {
-    const opts = choiceOptions(survey, q as ChoiceQuestion).map((o) => ({ id: o.id, label: text(o.label, lang) }));
+    const opts = choiceOptions(survey, q as ChoiceQuestion).map((o) => ({ id: o.id, label: staticText(text(o.label, lang)) }));
     if ("allowOther" in q && q.allowOther) opts.push({ id: "other", label: text("otherLabel" in q ? q.otherLabel : undefined, lang) || "Other" });
     return { cats: opts, of: (v) => (q.type === "ranking" ? (Array.isArray(v) && v.length ? [String(v[0])] : []) : Array.isArray(v) ? v.map(String) : v === undefined || v === null ? [] : [String(v)]) };
   }
@@ -339,8 +339,8 @@ export function crosstab(survey: Survey, all: ExportResponse[], rowId: string, c
     chi = df > 0 ? { value: round(x2, 3), df, p: round(chiSquareP(x2, df), 4) } : null;
   }
   return {
-    row: { id: rowId, title: text("title" in rq ? rq.title : undefined, lang) },
-    column: { id: columnId, title: text("title" in cq ? cq.title : undefined, lang) },
+    row: { id: rowId, title: staticText(text("title" in rq ? rq.title : undefined, lang)) },
+    column: { id: columnId, title: staticText(text("title" in cq ? cq.title : undefined, lang)) },
     rows: R.cats,
     columns: C.cats.map((c, i) => ({ ...c, letter: letters[i]!, base: colBase[i]! })),
     counts,
@@ -362,8 +362,8 @@ export function npsBySegment(survey: Survey, all: ExportResponse[], npsId: strin
   const responses = filterResponses(survey, all, opts.filters);
   const scoreOf = (rs: ExportResponse[]) => npsScore(rs.map((r) => r.answers[npsId]).filter((v): v is number => typeof v === "number"));
   return {
-    question: { id: npsId, title: text(nq.title, lang) },
-    segment: { id: segmentId, title: text("title" in sq ? sq.title : undefined, lang) },
+    question: { id: npsId, title: staticText(text(nq.title, lang)) },
+    segment: { id: segmentId, title: staticText(text("title" in sq ? sq.title : undefined, lang)) },
     total: scoreOf(responses),
     segments: seg.cats.map((c) => ({ ...c, ...scoreOf(responses.filter((r) => seg.of(r.answers[segmentId]).includes(c.id))) })),
   };
