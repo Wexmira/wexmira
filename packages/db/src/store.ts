@@ -485,7 +485,8 @@ export class Store {
         ...(result.timedOut ? { timedOut: result.timedOut } : {}),
       };
       const comments = Object.fromEntries(Object.entries(input.comments ?? {}).filter(([id]) => !result.unreachable.includes(id)));
-      const status: ResponseStatus = !result.finished
+      // A partial save (finished: false) stays partial even when the remaining questions are optional and the engine could already end.
+      const status: ResponseStatus = !finished || !result.finished
         ? "partial"
         : result.quotaFull
           ? "quota_full"

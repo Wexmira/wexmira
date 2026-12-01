@@ -382,6 +382,11 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       assert.deepEqual([r2.response!.contactId, r2.response!.inviteId], [ids[1], links[1]!.token]);
       assert.ok(await store.submitResponse("fb", { answers: { score: 5 } }, { testMode: true }), "test mode ignores the rules");
 
+      // A partial save stays partial even when every question is answered and the engine could end (the runner saves page by page).
+      const saved = await store.submitResponse("fb", { answers: { score: 2 }, finished: false }, { testMode: true });
+      assert.equal(saved.response!.status, "partial");
+      await store.deleteResponse(saved.response!.id);
+
       // Response limit: new responses stop at the limit; a partial started before may still finish.
       await store.saveDraft("fb", { ...feedback, settings: { responseLimit: 4 } });
       const partial = await store.submitResponse("fb", { answers: {}, finished: false });
