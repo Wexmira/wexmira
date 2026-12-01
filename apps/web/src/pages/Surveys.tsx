@@ -109,8 +109,8 @@ export function Surveys() {
           <tr>
             <th>Title</th>
             <th>Status</th>
-            <th className="hide-sm">Revision</th>
-            <th className="hide-sm">Published</th>
+            <th className="hide-sm hide-md">Revision</th>
+            <th className="hide-sm hide-md">Published</th>
             <th className="hide-sm">Updated</th>
             <th />
           </tr>
@@ -134,8 +134,8 @@ export function Surveys() {
               <td>
                 <span className={`pill pill-${r.status}`}>{r.status}</span>
               </td>
-              <td className="hide-sm">{r.revision}</td>
-              <td className="hide-sm">{r.publishedVersion ? `v${r.publishedVersion}` : <span className="muted">–</span>}</td>
+              <td className="hide-sm hide-md">{r.revision}</td>
+              <td className="hide-sm hide-md">{r.publishedVersion ? `v${r.publishedVersion}` : <span className="muted">–</span>}</td>
               <td className="hide-sm">{fmtDate(r.updatedAt)}</td>
               <td className="actions">
                 {canEdit && (
