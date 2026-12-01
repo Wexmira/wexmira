@@ -126,6 +126,7 @@ The web app has its own design system (`apps/web/src/styles/`: `tokens.css` firs
 
 - **Home** (`/`): a welcome with the date and a one-line status, key numbers (surveys, responses, completed with the completion rate, today), responses over the last 14 days, recent surveys with their response counts and completion bars, and quick actions (new survey, import JSON, email, media, connect an agent, settings).
 - **App shell**: a white sidebar with a **New survey** button, Workspace (Home, Surveys, Email, Media) and Manage (Users, Admin) groups and icons (an icon rail on tablets, a slide-in menu on phones), a top bar with breadcrumbs, **quick search** (surveys and pages; `Ctrl K` or `/`), the light/dark switch and the signed-in user.
+- **Full-width layout**: pages use the whole width beside the sidebar with an even 24 px side padding (20 px below 1180 px, 16 px on tablets, 12 px on phones) and 16 px gutters between cards and columns. Surveys, the editor, results, dashboards and the layout editor stretch to any screen; only reading-heavy text and forms keep a max width (settings forms 1100 px, account 560 px, respondent pages the survey's card width). Wide cross-tab tables scroll inside their card, and the surveys list drops the Revision and Published columns on tablets.
 - **Light and dark mode**: the app opens in **light** mode; the sun/moon button steps through light, dark and "same as device", and the choice is kept in the browser. Respondent pages are not affected: they always use the survey's own theme.
 - Cards, tables, forms, status pills, tabs, **empty states**, **loading skeletons**, **toasts** (publish, save draft, copied link), drawers and dialogs share the same tokens; charts use a matching palette; transitions are short and switch off with the system's "reduce motion"; every control shows a visible keyboard focus ring and text keeps WCAG AA contrast in both modes.
 - **Default survey look** for respondents: soft serif headings, roomy answer tiles with a clear selected state, 44 px touch targets, a faint glow of the survey colour behind the card, and a matching dark palette for `mode: "auto"` / `"dark"`. Any theme (Theme tab or `update_survey_theme`) overrides it.
@@ -175,6 +176,15 @@ The local instance on :8787 with the Brightcart sample survey and its responses.
 |---|---|
 | ![Home](docs/screenshots/live-home-light.png) Home: welcome, key numbers, recent surveys, responses chart, quick actions. | ![Surveys](docs/screenshots/live-surveys-light.png) Surveys list. |
 | ![Results](docs/screenshots/live-results-light.png) Results of the Brightcart survey. | ![Settings](docs/screenshots/live-settings-light.png) Admin › General settings. |
+
+### Full-width layout at 1366, 1920 and 2560 px and on a tablet (1 Dec 2026)
+
+The live instance with the Brightcart sample; all sizes are in `docs/screenshots/width-<page>-<size>.png` (home, surveys, editor, results, layout, settings, respond).
+
+| | |
+|---|---|
+| ![Home 1920](docs/screenshots/width-home-1920.png) Home at 1920 px. | ![Editor 1366](docs/screenshots/width-editor-1366.png) Editor at 1366 px. |
+| ![Dashboard layout 2560](docs/screenshots/width-layout-2560.png) Dashboard layout editor at 2560 px. | ![Surveys tablet](docs/screenshots/width-surveys-tablet.png) Surveys on a tablet (820 px). |
 
 ### Redesigned web app, light and dark (1 Dec 2026)
 
