@@ -34,7 +34,7 @@ pre { background: #f6f7fb; border: 1px solid var(--line); border-radius: 6px; pa
 .row { display: flex; gap: 8px; align-items: center; }
 .wrap { flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
-.error { color: var(--red); background: #fff5f5; border: 1px solid #ffc9c9; padding: 8px 12px; border-radius: 8px; }
+.error { color: #c92a2a; background: #fff5f5; border: 1px solid #ffc9c9; padding: 8px 12px; border-radius: 8px; }
 .success { color: #087f5b; background: #e6fcf5; border: 1px solid #96f2d7; padding: 8px 12px; border-radius: 8px; }
 .notice { color: #1864ab; background: #e7f5ff; border: 1px solid #a5d8ff; padding: 8px 12px; border-radius: 8px; margin: 0; }
 .ok { color: var(--green); }

@@ -102,6 +102,14 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // <html lang> follows the respondent's language, so screen readers read Sinhala or Tamil with the right voice (WCAG 3.1.1).
+  useEffect(() => {
+    const html = document.documentElement;
+    const before = html.lang;
+    html.lang = r.language;
+    return () => { html.lang = before; };
+  }, [r.language]);
+
   // Keep unfinished answers on this device, so a reload or a later visit continues where the person left off.
   useEffect(() => {
     if (done || already) return;
