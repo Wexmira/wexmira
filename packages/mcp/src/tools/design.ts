@@ -26,7 +26,7 @@ import {
   validateSurvey,
   type QuestionType,
 } from "@wexmira/schema";
-import { edit, ToolError, type Ctx } from "../context.js";
+import { edit, newSurveyDefaults, ToolError, type Ctx } from "../context.js";
 import { tool } from "../registry.js";
 
 const surveyId = Id.describe("Survey id (see list_surveys).");
@@ -81,8 +81,12 @@ export function designTools(ctx: Ctx) {
       handler: async ({ surveyId, format }) => {
         const { row, survey } = await ctx.store.getDraft(surveyId);
         const check = validateSurvey(survey);
+        const changes = await ctx.store.draftChanges(surveyId);
         return {
           ...row,
+          liveVersion: row.status === "draft" ? null : row.publishedVersion,
+          unpublishedChanges: changes ? !changes.same : null,
+          changeSummary: changes?.summary ?? null,
           outline: ops.outline(survey),
           errors: check.errors,
           warnings: check.warnings,
@@ -128,7 +132,8 @@ export function designTools(ctx: Ctx) {
           doc = shape.data;
         } else {
           if (!title) throw new ToolError("Give a title or a full survey.");
-          doc = ops.newSurvey(title, { ...(id ? { id } : {}), ...(defaultLanguage ? { defaultLanguage } : {}) });
+          const defaults = await newSurveyDefaults(ctx.store);
+          doc = { ...ops.newSurvey(title, { ...(id ? { id } : {}), ...(defaultLanguage ?? defaults.defaultLanguage ? { defaultLanguage: defaultLanguage ?? defaults.defaultLanguage! } : {}) }), ...(defaults.settings ? { settings: defaults.settings } : {}), ...(defaults.theme ? { theme: defaults.theme } : {}) };
         }
         const row = await ctx.store.createSurvey(doc);
         await ctx.store.audit(ctx.actor ?? "mcp", "create_survey", row.id);

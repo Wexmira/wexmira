@@ -17,7 +17,8 @@ export const exportFilter = {
   status: statuses,
   since: z.string().datetime({ offset: true }).optional().describe("Only responses last changed at or after this time (ISO)."),
   until: z.string().datetime({ offset: true }).optional().describe("Only responses last changed before this time (ISO)."),
-  version: z.number().int().optional().describe("Survey version for the column layout. Default: latest published."),
+  version: z.number().int().optional().describe("Survey version for the column layout. Default: the live version."),
+  versions: z.array(z.number().int().min(1)).optional().describe("Only responses given to these survey versions. Default: all versions."),
   language: LanguageCode.optional().describe("Language of variable and value labels. Default: the survey's default language."),
   questions: z.array(z.string()).optional().describe("Only these question ids (a panel id brings its questions). Default: all."),
   meta: z.boolean().optional().describe("Include response_id, status, started_at, completed_at, language. Default true."),
@@ -29,6 +30,7 @@ export interface ExportArgs {
   since?: string | undefined;
   until?: string | undefined;
   version?: number | undefined;
+  versions?: number[] | undefined;
   language?: string | undefined;
   questions?: string[] | undefined;
   meta?: boolean | undefined;
@@ -43,7 +45,7 @@ export async function exportData(ctx: Ctx, a: ExportArgs, labels = false) {
     if (bad.length) throw new ToolError(`Not questions of version ${version}: ${bad.join(", ")}`);
   }
   if (a.language && !(survey.languages ?? [survey.defaultLanguage ?? "en"]).includes(a.language)) throw new ToolError(`The survey has no '${a.language}' translation.`);
-  const responses = await ctx.store.listResponses(a.surveyId, { status: a.status ?? ["complete"], ...(a.since ? { since: a.since } : {}), ...(a.until ? { until: a.until } : {}) });
+  const responses = await ctx.store.listResponses(a.surveyId, { status: a.status ?? ["complete"], ...(a.since ? { since: a.since } : {}), ...(a.until ? { until: a.until } : {}), ...(a.versions?.length ? { versions: a.versions } : {}) });
   const opts: ExportOptions = { labels, ...(a.language ? { language: a.language } : {}), ...(a.questions ? { questions: a.questions } : {}), ...(a.meta === false ? { meta: false } : {}) };
   return { survey, version, responses, opts };
 }
@@ -53,10 +55,11 @@ export function dataTools(ctx: Ctx) {
     tool({
       name: "publish_survey",
       title: "Publish survey",
-      description: "Freeze the draft as a new version and open it for responses. Refused while the draft has errors. Earlier responses keep pointing at the version they answered.",
-      input: z.object({ surveyId, note: z.string().optional().describe("What changed, for the version history.") }),
+      description:
+        "Freeze the draft as a new immutable version (v1, v2, ...), make it the live version respondents get and open the survey. Refused while the draft has errors. Earlier responses keep pointing at the version they answered; the draft stays editable. See what will change first with compare_versions (live vs draft).",
+      input: z.object({ surveyId, note: z.string().max(2000).optional().describe("What changed, for the version history.") }),
       handler: async ({ surveyId, note }) => {
-        const r = await ctx.store.publish(surveyId, note);
+        const r = await ctx.store.publish(surveyId, note, ctx.actor ?? "mcp");
         await ctx.store.audit(ctx.actor ?? "mcp", "publish_survey", surveyId, r);
         return { ...r, link: `${ctx.baseUrl.replace(/\/$/, "")}/s/${surveyId}` };
       },
@@ -88,10 +91,22 @@ export function dataTools(ctx: Ctx) {
     tool({
       name: "list_versions",
       title: "Version history",
-      description: "Published versions of a survey with dates and notes.",
-      input: z.object({ surveyId }),
+      description:
+        "Published versions (number, date, author, note, responses, which one is live), whether the draft has unpublished changes, and the history of publishes, live switches, restores, unpublishes and draft saves.",
+      input: z.object({ surveyId, events: z.number().int().min(0).max(500).optional().describe("History entries to include, newest first. Default 50.") }),
       readOnly: true,
-      handler: async ({ surveyId }) => await ctx.store.listVersions(surveyId),
+      handler: async ({ surveyId, events }) => {
+        const row = await ctx.store.getSurveyRow(surveyId);
+        const changes = await ctx.store.draftChanges(surveyId);
+        return {
+          surveyId,
+          status: row.status,
+          liveVersion: row.status === "draft" ? null : row.publishedVersion,
+          draft: { revision: row.revision, savedAt: row.draftSavedAt, savedRevision: row.draftSavedRevision, note: row.draftNote, unpublishedChanges: changes ? !changes.same : null, changeSummary: changes?.summary ?? null },
+          versions: await ctx.store.listVersions(surveyId),
+          history: (await ctx.store.surveyEvents(surveyId, events ?? 50)),
+        };
+      },
     }),
     tool({
       name: "response_summary",
@@ -102,7 +117,7 @@ export function dataTools(ctx: Ctx) {
       handler: async ({ surveyId }) => {
         const counts = await ctx.store.responseCounts(surveyId);
         const started = Object.values(counts).reduce((a, b) => a + b, 0);
-        return { counts, started, completionRate: started ? counts.complete / started : null, quotas: await ctx.store.quotaCounts(surveyId) };
+        return { counts, started, completionRate: started ? counts.complete / started : null, quotas: await ctx.store.quotaCounts(surveyId), byVersion: await ctx.store.responseCountsByVersion(surveyId) };
       },
     }),
     tool({
@@ -122,10 +137,17 @@ export function dataTools(ctx: Ctx) {
       name: "list_responses",
       title: "List responses",
       description: "Stored responses (answers, hidden fields, variables, ending). Paged with limit/offset.",
-      input: z.object({ surveyId, status: statuses, since: z.string().optional().describe("ISO time; only responses updated since."), limit: z.number().int().min(1).max(500).optional(), offset: z.number().int().min(0).optional() }),
+      input: z.object({
+        surveyId,
+        status: statuses,
+        since: z.string().optional().describe("ISO time; only responses updated since."),
+        versions: exportFilter.versions,
+        limit: z.number().int().min(1).max(500).optional(),
+        offset: z.number().int().min(0).optional(),
+      }),
       readOnly: true,
-      handler: async ({ surveyId, status, since, limit, offset }) =>
-        await ctx.store.listResponses(surveyId, { status: status ?? ["complete"], ...(since ? { since } : {}), limit: limit ?? 50, offset: offset ?? 0 }),
+      handler: async ({ surveyId, status, since, versions, limit, offset }) =>
+        await ctx.store.listResponses(surveyId, { status: status ?? ["complete"], ...(since ? { since } : {}), ...(versions?.length ? { versions } : {}), limit: limit ?? 50, offset: offset ?? 0 }),
     }),
     tool({
       name: "delete_response",

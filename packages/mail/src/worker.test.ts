@@ -100,3 +100,34 @@ test("the per-minute rate limit defers the rest", async () => {
   }
   assert.equal(sink.messages.length, before + 1);
 });
+
+test("admin email settings: pause all sending, attempts before failing, no bounce suppression, account defaults", async () => {
+  await store.updateSettings({ "email.defaultRatePerMinute": 7, "email.defaultFromName": "CX Team", "email.defaultDailyLimit": 400 });
+  const acct = await store.addMailAccount({ name: "Defaults", provider: "smtp", fromEmail: "me@example.com", config: { host: "127.0.0.1", port, secure: false, user: "me", pass: "app-pass" } });
+  const a = (await store.listMailAccounts()).find((x) => x.id === acct)!;
+  assert.deepEqual([a.ratePerMinute, a.dailyLimit], [7, 400]);
+  assert.equal((await store.getMailAccountSecret(acct)).fromName, "CX Team");
+
+  const q = await store.enqueueEmail({ accountId: acct, toEmail: "paused@example.com", kind: "test", subject: "s", bodyHtml: "<p>x</p>", sendAt: new Date(Date.now() - 60_000).toISOString() });
+  const worker = new MailWorker(store, { baseUrl: "https://surveys.example.com" });
+  try {
+    await store.updateSettings({ "email.queuePaused": true });
+    assert.deepEqual(await worker.tick(), { sent: 0, failed: 0, deferred: 0, suppressed: 0 });
+    assert.equal((await store.findByToken(q.token))!.status, "queued", "paused: the email waits");
+    await store.updateSettings({ "email.queuePaused": null });
+    assert.equal((await worker.tick()).sent, 1);
+
+    // One attempt only, and a 550 no longer suppresses the address.
+    await store.updateSettings({ "email.maxAttempts": 1, "email.suppressHardBounces": false });
+    const t = await store.enqueueEmail({ accountId: acct, toEmail: "later@example.com", kind: "test", subject: "s", bodyHtml: "x", sendAt: new Date(Date.now() - 60_000).toISOString() });
+    const g = await store.enqueueEmail({ accountId: acct, toEmail: "gone@example.com", kind: "test", subject: "s", bodyHtml: "x", sendAt: new Date(Date.now() - 60_000).toISOString() });
+    await store.unsuppress("gone@example.com").catch(() => {});
+    await worker.tick();
+    assert.equal((await store.findByToken(t.token))!.status, "failed", "451 with maxAttempts 1 fails at once");
+    assert.equal((await store.findByToken(g.token))!.status, "failed");
+    assert.equal(await store.isSuppressed("gone@example.com"), false);
+  } finally {
+    worker.stop();
+    await store.updateSettings({ "email.maxAttempts": null, "email.suppressHardBounces": null, "email.defaultRatePerMinute": null, "email.defaultFromName": null, "email.defaultDailyLimit": null });
+  }
+});

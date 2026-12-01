@@ -351,3 +351,93 @@ test("export tools: codebook, preview and filtered exports", async () => {
   assert.deepEqual([ex.rows, ex.columns], [2, 4]);
   assert.match(readFileSync(ex.path, "utf8").split("\r\n")[0]!, /How likely/);
 });
+
+test("drafts and versions: save_draft, publish, compare, restore (live and draft), unpublish, responses per version", async () => {
+  await call("create_survey", { survey: { ...JSON.parse(example), id: "ver" } });
+  const p1 = await call<{ version: number; previous: number | null }>("publish_survey", { surveyId: "ver", note: "launch" });
+  assert.deepEqual([p1.version, p1.previous], [1, null]);
+  let s = await call<{ revision: number; liveVersion: number; unpublishedChanges: boolean }>("get_survey", { surveyId: "ver", format: "outline" });
+  assert.deepEqual([s.liveVersion, s.unpublishedChanges], [1, false]);
+
+  // Edit the draft: respondents still get v1.
+  await call("update_survey_settings", { surveyId: "ver", title: "How are we doing in 2027?", expectedRevision: s.revision });
+  s = await call("get_survey", { surveyId: "ver", format: "outline" });
+  assert.equal(s.unpublishedChanges, true);
+  const live = await call<{ version: number; survey: { title: string } }>("get_version", { surveyId: "ver", version: "live" });
+  assert.deepEqual([live.version, live.survey.title], [1, "How are we doing?"]);
+  const diff = await call<{ from: number; to: string; changes: { area: string; fields: { path: string; before: string; after: string }[] }[] }>("compare_versions", { surveyId: "ver" });
+  assert.deepEqual([diff.from, diff.to], [1, "draft"]);
+  assert.deepEqual(diff.changes[0]!.fields[0], { path: "title", before: "How are we doing?", after: "How are we doing in 2027?" });
+
+  const saved = await call<{ draftNote: string; unpublishedChanges: { changed: number } }>("save_draft", { surveyId: "ver", note: "new title for review" });
+  assert.equal(saved.draftNote, "new title for review");
+  assert.equal(saved.unpublishedChanges.changed, 1);
+  await assert.rejects(call("save_draft", { surveyId: "ver", survey: { title: "no pages" } }), /does not fit/);
+  assert.equal((await call<{ version: number }>("publish_survey", { surveyId: "ver", note: "2027 title" })).version, 2);
+
+  // A response to v2, then roll the live version back to v1 and answer again.
+  const store = await Store.open(db, new Secrets(secret));
+  const answers = { nps: 9, csat: 5, role: "buyer", use_case: ["reporting"] };
+  const r2 = await store.submitResponse("ver", { answers, finished: false });
+  assert.equal(r2.response!.version, 2);
+  const back = await call<{ publishedVersion: number; message: string }>("restore_version", { surveyId: "ver", version: 1, target: "live", note: "title confused people" });
+  assert.equal(back.publishedVersion, 1);
+  assert.equal((await store.submitResponse("ver", { answers, finished: false })).response!.version, 1);
+
+  const hist = await call<{ liveVersion: number; draft: { unpublishedChanges: boolean }; versions: { version: number; live: boolean; responses: number; publishedBy: string; note: string }[]; history: { action: string; version: number; fromVersion: number | null }[] }>("list_versions", { surveyId: "ver" });
+  assert.equal(hist.liveVersion, 1);
+  assert.equal(hist.draft.unpublishedChanges, true, "the draft (v2 content) differs from the live v1");
+  assert.deepEqual(hist.versions.map((v) => [v.version, v.live, v.responses, v.publishedBy, v.note]), [[1, true, 1, "mcp", "launch"], [2, false, 1, "mcp", "2027 title"]]);
+  assert.deepEqual(hist.history.map((h) => [h.action, h.version, h.fromVersion]), [["switch", 1, 2], ["publish", 2, 1], ["save_draft", null, null], ["publish", 1, null]]);
+  const onlyV2 = await call<{ version: number }[]>("list_responses", { surveyId: "ver", status: ["partial"], versions: [2] });
+  assert.deepEqual(onlyV2.map((r) => r.version), [2]);
+  assert.deepEqual((await call<{ byVersion: Record<string, number> }>("response_summary", { surveyId: "ver" })).byVersion, { 1: 1, 2: 1 });
+
+  // Copy v1 into the draft, then unpublish and bring v2 back.
+  await call("restore_version", { surveyId: "ver", version: 1, target: "draft" });
+  assert.equal((await call<{ title: string }>("get_survey", { surveyId: "ver", format: "outline" })).title, "How are we doing?");
+  const off = await call<{ status: string }>("unpublish_survey", { surveyId: "ver" });
+  assert.equal(off.status, "draft");
+  await assert.rejects(store.submitResponse("ver", { answers }), /is draft/);
+  await assert.rejects(call("unpublish_survey", { surveyId: "ver" }), /already unpublished/);
+  const on = await call<{ status: string; publishedVersion: number }>("restore_version", { surveyId: "ver", version: 2, target: "live" });
+  assert.deepEqual([on.status, on.publishedVersion], ["open", 2]);
+  await assert.rejects(call("restore_version", { surveyId: "ver", version: 7, target: "live" }), /no version 7/);
+  await store.close();
+});
+
+test("admin tools: settings (no secrets over MCP), overview, health, audit log, connection test", async () => {
+  const general = await call<{ key: string; value: unknown; source: string }[]>("get_settings", { group: "general" });
+  assert.equal(general.find((s) => s.key === "general.baseUrl")!.source, "env");
+  const up = await call<{ changed: string[]; settings: { key: string; value: unknown }[] }>("update_settings", { settings: { "general.name": "CX Lab", "themes.defaultPreset": "dark", "general.timezone": "Asia/Colombo" } });
+  assert.deepEqual(up.changed, ["general.name", "themes.defaultPreset", "general.timezone"]);
+  await assert.rejects(call("update_settings", { settings: { "email.bounceWebhookSecret": "x" } }), /only be changed in the web admin/);
+  await assert.rejects(call("update_settings", { settings: { "general.baseUrl": "https://x.io" } }), /environment variable/);
+  await assert.rejects(call("update_settings", { settings: { "security.sessionHours": 0 } }), /at least 1/);
+
+  // New surveys start with the admin's defaults.
+  const fresh = await call<{ id: string }>("create_survey", { title: "Defaults" });
+  const doc = await call<{ survey: { theme?: { preset: string }; settings?: { timeZone: string } } }>("get_survey", { surveyId: fresh.id });
+  assert.deepEqual([doc.survey.theme?.preset, doc.survey.settings?.timeZone], ["dark", "Asia/Colombo"]);
+  await call("update_settings", { settings: { "themes.defaultPreset": null, "general.timezone": null } });
+
+  const o = await call<{ surveys: { total: number }; versions: number; responses: { perDay: unknown[] } }>("admin_overview");
+  assert.ok(o.surveys.total >= 2 && o.versions >= 2);
+  assert.equal(o.responses.perDay.length, 14);
+  const h = await call<{ app: { version: string }; database: { migrations: { pending: number[]; latest: number } }; tables: Record<string, number>; queue: { paused: boolean } }>("system_health");
+  assert.deepEqual(h.database.migrations.pending, []);
+  assert.equal(h.database.migrations.latest, 5);
+  assert.match(h.app.version, /^\d+\.\d+\.\d+/);
+  assert.equal(h.queue.paused, false);
+  const log = await call<{ total: number; entries: { action: string; actor: string }[]; actions: string[] }>("list_audit_log", { action: "update_settings" });
+  assert.ok(log.total >= 2 && log.entries.every((e) => e.action === "update_settings" && e.actor === "mcp"));
+  assert.ok(log.actions.includes("publish_survey"));
+
+  const ok = await call<{ ok: boolean; contents: string }>("test_database_connection", { url: `sqlite:${join(dir, "not-there-yet.db")}` });
+  assert.deepEqual([ok.ok, ok.contents], [true, "empty"]);
+  const bad = await call<{ ok: boolean; error: string; target: string }>("test_database_connection", { url: "postgres://wx:hunter2secret@127.0.0.1:1/wx" });
+  assert.equal(bad.ok, false);
+  assert.ok(!JSON.stringify(bad).includes("hunter2secret"), "the password never comes back");
+  const weird = await call<{ ok: boolean; error: string }>("test_database_connection", { url: "oracle://x" });
+  assert.match(weird.error, /Unsupported/);
+});

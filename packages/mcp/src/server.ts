@@ -15,14 +15,17 @@ import { pdfTools } from "./tools/pdf.js";
 import { designTools } from "./tools/design.js";
 import { logicTools } from "./tools/logic.js";
 import { mailTools } from "./tools/mail.js";
+import { adminTools } from "./tools/admin.js";
+import { versionTools } from "./tools/versions.js";
 
 export const INSTRUCTIONS = `Wexmira: design, run and analyse surveys.
-Workflow: create_survey -> add pages/questions -> set_welcome_page, set_ending (complete, screenout, quota_full) -> add_logic_rule / set_display_condition for skip logic and branching -> set_quota -> simulate_response for every path -> publish_survey -> get_share_links (public link, embed) or set_collection_settings (close date, limit, identification) -> import_contacts, add_mail_account, create_campaign, preview_campaign_email, send_campaign (confirm with the user first), or create_personal_links for SMS/chat -> response_summary, export_responses (csv, xlsx, sav).
+Workflow: create_survey -> add pages/questions -> set_welcome_page, set_ending (complete, screenout, quota_full) -> add_logic_rule / set_display_condition for skip logic and branching -> set_quota -> simulate_response for every path -> publish_survey (a new immutable version; the draft stays editable) -> get_share_links (public link, embed) or set_collection_settings (close date, limit, identification) -> import_contacts, add_mail_account, create_campaign, preview_campaign_email, send_campaign (confirm with the user first), or create_personal_links for SMS/chat -> response_summary, export_responses (csv, xlsx, sav).
 Existing SurveyJS surveys: import_surveyjs_json. Panels group questions (add_question with a panel id); dynamic_panel repeats a template per entry. Calculated values, custom conditions and validators use expressions (get_survey_format part 'expressions'). Quizzes: correctAnswer on questions. Translations: get_translations / set_translation.
+Drafts and versions: edits change the draft only; respondents get the live version until you publish again. compare_versions shows what changed, list_versions the history, restore_version rolls the live version back (or copies a version into the draft), unpublish_survey takes it offline, save_draft marks a checkpoint. Admin: get_settings / update_settings, system_health, admin_overview, list_audit_log.
 Every edit returns the new revision, an outline and open problems; publishing is blocked until errors are fixed. Read get_survey_format before writing survey JSON by hand.`;
 
 export function allTools(ctx: Ctx): ToolDef[] {
-  return [...designTools(ctx), ...logicTools(ctx), ...dataTools(ctx), ...analyticsTools(ctx), ...pdfTools(ctx), ...collectTools(ctx), ...mailTools(ctx)];
+  return [...designTools(ctx), ...logicTools(ctx), ...dataTools(ctx), ...versionTools(ctx), ...analyticsTools(ctx), ...pdfTools(ctx), ...collectTools(ctx), ...mailTools(ctx), ...adminTools(ctx)];
 }
 
 /** The package version (dist/server.js sits next to ../package.json, also in the npm tarball). */
@@ -66,4 +69,5 @@ export function createServer(ctx: Ctx, version = VERSION): Server {
 export { ToolError, edit, type Ctx, type EditResult } from "./context.js";
 export { exportData, type ExportArgs } from "./tools/data.js";
 export { makePdf, PdfArgs } from "./tools/pdf.js";
+export { systemHealth } from "./tools/admin.js";
 export type { ToolDef } from "./registry.js";

@@ -21,10 +21,27 @@ export interface Ctx {
 export async function openContext(env = process.env): Promise<Ctx> {
   const secret = env.WEXMIRA_SECRET;
   const store = await Store.open(dbConfigFromEnv(env), secret ? new Secrets(secret) : undefined);
+  store.env = env;
+  // The environment wins; else Admin > Settings (general.baseUrl, exports.dir).
   return {
     store,
-    baseUrl: env.WEXMIRA_BASE_URL ?? "http://localhost:8787",
-    exportDir: env.WEXMIRA_EXPORT_DIR ?? "exports",
+    baseUrl: (await store.setting<string>("general.baseUrl")) || "http://localhost:8787",
+    exportDir: (await store.setting<string>("exports.dir")) || "exports",
+  };
+}
+
+/** What Admin > Settings asks new surveys to start with (only settings an admin has set: defaults change nothing). */
+export async function newSurveyDefaults(store: Store): Promise<Partial<Survey>> {
+  const set = new Map((await store.listSettings()).filter((s) => s.source !== "default").map((s) => [s.key, s.value]));
+  const theme = {
+    ...(set.get("themes.defaultPreset") ? { preset: set.get("themes.defaultPreset") as "light" | "dark" | "minimal" } : {}),
+    ...(set.get("themes.defaultPrimaryColor") ? { primaryColor: set.get("themes.defaultPrimaryColor") as string } : {}),
+    ...(set.get("themes.hideBranding") ? { hideBranding: true } : {}),
+  };
+  return {
+    ...(set.get("general.language") ? { defaultLanguage: set.get("general.language") as string } : {}),
+    ...(set.get("general.timezone") ? { settings: { timeZone: set.get("general.timezone") as string } } : {}),
+    ...(Object.keys(theme).length ? { theme } : {}),
   };
 }
 
