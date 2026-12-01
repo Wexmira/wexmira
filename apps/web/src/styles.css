@@ -544,3 +544,6 @@ a.kpi:hover { border-color: #bac8ff; }
   .admin-nav nav { flex-direction: row; flex-wrap: wrap; }
   .setting { grid-template-columns: 1fr; }
 }
+.diff-fields td:first-child { white-space: nowrap; width: 1%; }
+.survey-head button { white-space: nowrap; }
+.survey-head .row { flex-wrap: wrap; justify-content: flex-end; }
