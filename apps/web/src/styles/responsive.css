@@ -9,6 +9,10 @@
 @media (max-width: 1180px) {
   .app { --page-pad: 20px; }
 }
+/* Tables marked scroll-sm scroll inside their card on tablets and phones. */
+@media (max-width: 1080px) {
+  .table.scroll-sm { display: block; overflow-x: auto; }
+}
 @media (max-width: 1080px) and (min-width: 721px) {
   .app { --sidebar-w: 68px; --page-pad: 16px; }
   .sidebar { padding: var(--s-3) 10px; align-items: stretch; }
@@ -67,7 +71,7 @@
   .hide-sm { display: none; }
   .table th, .table td { padding: 10px var(--s-3); }
   .table .actions { white-space: normal; text-align: left; }
-  .table.compact, .table.scroll-sm, .matrix { display: block; overflow-x: auto; }
+  .table.compact, .matrix { display: block; overflow-x: auto; }
   .grid-2, .grid-3, .dash-grid { grid-template-columns: minmax(0, 1fr); }
   .hbar-row { grid-template-columns: minmax(60px, 34%) minmax(0, 1fr) 70px; }
   .login-side { padding: var(--s-4) var(--s-3); }

@@ -258,7 +258,7 @@ export function SurveyDetail() {
           {error}
         </p>
       )}
-      <nav className="tabs" aria-label="Survey sections">
+      <nav className="tabs wrap" aria-label="Survey sections">
         {SURVEY_TABS.map(([to, label]) => [
           // Build tabs, then collecting and analysing.
           to === "collect" && <span key="sep" className="tab-sep" aria-hidden="true" />,
