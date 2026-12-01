@@ -48,6 +48,8 @@ interface Drag {
   last: string;
 }
 
+const tabId = (tabsId: string, itemId: string) => `ltab-${tabsId}-${itemId}`;
+const panelId = (tabsId: string) => `lpanel-${tabsId}`;
 const LABEL: Record<string, string> = { section: "Section", card: "Card", row: "Row", column: "Column", tabs: "Tabs" };
 
 export function LayoutCanvas(p: CanvasProps) {
@@ -221,11 +223,33 @@ export function LayoutCanvas(p: CanvasProps) {
                 {it.title && <h3 className="lc-title">{it.title}</h3>}
                 {!it.title && editing && <span className="muted small">{LABEL[it.type]}</span>}
                 {it.type === "tabs" && !it.collapsed && ri.inner && (
-                  <div className="tabs lc-tabs" role="tablist">
-                    {ri.inner.items.map((c, i) => {
-                      const on = (tabs[it.id] ?? ri.inner!.items[0]?.item.id) === c.item.id;
+                  <div className="tabs lc-tabs" role="tablist" aria-label={it.title || "Tabs"}>
+                    {ri.inner.items.map((c, i, all) => {
+                      const on = (tabs[it.id] ?? all[0]?.item.id) === c.item.id;
+                      // WAI-ARIA tabs: arrows, Home and End move between the tabs (and show them).
+                      const key = (e: KeyboardEvent<HTMLButtonElement>) => {
+                        const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key];
+                        if (to === undefined) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const next = all[(to + all.length) % all.length]!.item.id;
+                        setTabs({ ...tabs, [it.id]: next });
+                        (e.currentTarget.parentElement?.querySelector(`[data-tab="${CSS.escape(next)}"]`) as HTMLElement | null)?.focus();
+                      };
                       return (
-                        <button key={c.item.id} type="button" role="tab" aria-selected={on} className={`tab${on ? " active" : ""}`} onClick={() => setTabs({ ...tabs, [it.id]: c.item.id })}>
+                        <button
+                          key={c.item.id}
+                          type="button"
+                          role="tab"
+                          id={tabId(it.id, c.item.id)}
+                          data-tab={c.item.id}
+                          aria-selected={on}
+                          aria-controls={panelId(it.id)}
+                          tabIndex={on ? 0 : -1}
+                          className={`tab${on ? " active" : ""}`}
+                          onClick={() => setTabs({ ...tabs, [it.id]: c.item.id })}
+                          onKeyDown={key}
+                        >
                           {c.item.title || (c.item.kind === "widget" ? widgetTitle(c.item, p.data) : "") || `Tab ${i + 1}`}
                         </button>
                       );
@@ -246,7 +270,16 @@ export function LayoutCanvas(p: CanvasProps) {
                 )}
               </div>
             )}
-            {!it.collapsed && ri.inner && <div className="lc-body">{grid(ri.inner.items, ri.inner.columns, ri.inner.rows, it)}</div>}
+            {!it.collapsed && ri.inner && (
+              <div
+                className="lc-body"
+                {...(it.type === "tabs" && ri.inner.items.length
+                  ? { role: "tabpanel", id: panelId(it.id), "aria-labelledby": tabId(it.id, (ri.inner.items.find((c) => c.item.id === tabs[it.id]) ?? ri.inner.items[0])!.item.id) }
+                  : {})}
+              >
+                {grid(ri.inner.items, ri.inner.columns, ri.inner.rows, it)}
+              </div>
+            )}
             {editing && ri.inner && ri.inner.items.length === 0 && !it.collapsed && <p className="muted small lc-empty">Empty container: add widgets into it with “Add to”.</p>}
           </section>
         )}
