@@ -20,6 +20,7 @@
  * API keys made in Admin > API keys work as Authorization: Bearer wxk_... with the key's role.
  * MCP over HTTP: POST /mcp with Authorization: Bearer wxm_... (an MCP access token); tools are limited to its role.
  * Pictures, themes, templates and previews: see look.ts (GET /media/:id is public).
+ * Dashboards, layouts, dashboard PDFs and read-only links: see dashboards.ts (GET /api/share/dashboards/:token is public).
  * Everything else under GET / serves the web app (apps/web/dist) when webDir is set.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -34,6 +35,7 @@ import type { Secrets } from "@wexmira/db";
 import { adminRoutes } from "./admin.js";
 import { versionRoutes } from "./versions.js";
 import { lookRoutes } from "./look.js";
+import { dashboardRoutes } from "./dashboards.js";
 import { toolRole, webRoutes } from "./web.js";
 
 export interface AppOptions {
@@ -133,6 +135,7 @@ export function createApp(opts: AppOptions) {
   adminRoutes(route, opts);
   versionRoutes(route, store);
   lookRoutes(route, opts);
+  dashboardRoutes(route, opts);
 
   const authorised = (req: IncomingMessage) => {
     if (!apiKey) return false;
