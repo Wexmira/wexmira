@@ -210,3 +210,19 @@ test("editors have no Admin link and can't open admin pages", { skip }, async ()
   await page.getByRole("heading", { name: "Surveys" }).waitFor();
   assert.equal((await ui.inPage("GET", "/api/admin/settings")).status, 403);
 });
+
+test("no CSP console errors on page loads (QA: zod's eval probe logged one on every navigation)", { skip }, async () => {
+  const { page, base } = ui;
+  const errors = [];
+  const onConsole = (m) => m.type() === "error" && errors.push(m.text());
+  page.on("console", onConsole);
+  try {
+    for (const path of ["/", "/surveys/cx-nps-2027q1", "/s/cx-nps-2027q1"]) {
+      await page.goto(base + path);
+      await page.waitForLoadState("networkidle");
+    }
+  } finally {
+    page.off("console", onConsole);
+  }
+  assert.deepEqual(errors.filter((t) => /script-src|Content Security Policy|unsafe-eval/i.test(t)), []);
+});

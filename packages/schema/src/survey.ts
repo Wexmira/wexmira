@@ -10,6 +10,10 @@
 import { z } from "zod";
 import { checkCustomCss } from "./css.js";
 
+// In the browser the app's CSP has no 'unsafe-eval'. Zod's fast path first probes `new Function("")`,
+// which Chrome logs as a CSP error on every page load, so browsers use the plain parser.
+if (typeof (globalThis as { document?: unknown }).document !== "undefined") z.config({ jitless: true });
+
 export const SCHEMA_VERSION = 1 as const;
 
 /** Ids for pages, questions, options, endings, variables. Stable, human readable. */
