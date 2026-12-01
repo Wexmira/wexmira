@@ -394,6 +394,8 @@ test("session expiry while the page is open: the next action must send the user 
   await page.goto(base);
   await signIn("editor@example.com", "reset-password-1");
   await page.getByRole("heading", { name: "Surveys" }).waitFor();
+  await page.goto(`${base}/surveys`);
+  await page.getByRole("table", { name: "Surveys" }).waitFor();
   const db = new DatabaseSync(join(s.dir, "qa.db"));
   db.exec("UPDATE sessions SET expires_at = '2020-01-01T00:00:00.000Z'");
   db.close();

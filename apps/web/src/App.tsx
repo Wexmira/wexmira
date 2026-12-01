@@ -6,6 +6,7 @@ import { PageSkeleton, ToastProvider } from "./components/ui";
 import { Admin } from "./pages/admin/Admin";
 import { Account } from "./pages/Account";
 import { Email } from "./pages/Email";
+import { Home } from "./pages/Home";
 import { Login } from "./pages/Login";
 import { Respond } from "./pages/Respond";
 import { PreviewFrame } from "./pages/PreviewFrame";
@@ -62,7 +63,7 @@ function Shell() {
   return (
     <AppShell>
       <Routes>
-        <Route path="/" element={<Navigate to="/surveys" replace />} />
+        <Route path="/" element={<Home />} />
         <Route path="/surveys" element={<Surveys />} />
         <Route path="/surveys/:id/*" element={<SurveyDetail />} />
         <Route path="/email/*" element={<Email />} />

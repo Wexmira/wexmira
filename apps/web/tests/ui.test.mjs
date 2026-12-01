@@ -113,7 +113,7 @@ test("surveys list: create from JSON, duplicate, archive, delete", { skip }, asy
   await inPage("POST", "/api/tools/publish_survey", { surveyId: "web-feedback" });
   await inPage("POST", "/api/tools/set_survey_status", { surveyId: "web-feedback", status: "closed" });
 
-  await page.reload();
+  await page.goto(`${base}/surveys`);
   await page.getByRole("button", { name: "Paste survey JSON instead" }).click();
   await page.getByLabel("Survey JSON").fill(JSON.stringify(example));
   await page.getByRole("button", { name: "Create from JSON" }).click();
@@ -136,6 +136,33 @@ test("surveys list: create from JSON, duplicate, archive, delete", { skip }, asy
   await page.getByRole("tab", { name: /active/ }).click();
   await page.getByPlaceholder("Search surveys").fill("pulse");
   assert.equal(await rows.count(), 1);
+});
+
+test("home: welcome, key numbers, recent surveys, quick actions; light mode by default even on a dark device", { skip }, async () => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.evaluate(() => localStorage.removeItem("wexmira.theme"));
+  await page.goto(base);
+  await page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Dinuka$/ }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
+  await page.getByRole("heading", { name: "Recent surveys" }).waitFor();
+  await page.locator(".recent-list").getByRole("link", { name: /How are we doing\?/ }).waitFor();
+  for (const label of ["Surveys", "Responses", "Completed", "Today"]) assert.equal(await page.locator(".stat-label", { hasText: label }).count(), 1, label);
+  await page.getByRole("link", { name: /^Connect an agent/ }).waitFor();
+  await page.getByRole("link", { name: "Home", exact: true }).waitFor();
+  // New survey from home opens the list with the title field focused; Import JSON opens the JSON box.
+  await page.locator(".home-hero").getByRole("link", { name: "New survey" }).click();
+  await page.waitForURL(/\/surveys#new$/);
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "New survey title");
+  await page.goto(base);
+  await page.locator(".home-hero").getByRole("link", { name: "Import JSON" }).click();
+  await page.getByLabel("Survey JSON").waitFor();
+  // Dark stays a choice.
+  await page.evaluate(() => localStorage.setItem("wexmira.theme", "dark"));
+  await page.goto(base);
+  await page.getByRole("heading", { name: "Recent surveys" }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+  await page.evaluate(() => localStorage.removeItem("wexmira.theme"));
+  await page.emulateMedia({ colorScheme: "light" });
 });
 
 test("survey detail: edit titles, options and questions through the tools", { skip }, async () => {
@@ -362,6 +389,9 @@ test("phone width (375px): sign-in, admin's surveys and users pages and every su
     await inPage("POST", "/api/tools/create_survey", { title: "W".repeat(400), id: "very-long-title" });
     await page.reload();
     await page.getByRole("heading", { name: "Surveys" }).waitFor();
+    assert.equal(await overflow(), 0, "home (with a 400-character title)");
+    await page.goto(`${base}/surveys`);
+    await page.getByRole("table", { name: "Surveys" }).waitFor();
     assert.equal(await overflow(), 0, "surveys list (with a 400-character title)");
     await page.goto(`${base}/users`);
     await page.getByRole("heading", { name: "Users" }).waitFor();

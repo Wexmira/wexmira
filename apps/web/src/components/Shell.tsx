@@ -5,9 +5,9 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
-import { ClipboardList, FileText, Image, LogOut, Mail, Menu, Search, Settings, UserRound, Users, type LucideIcon } from "lucide-react";
+import { ClipboardList, FileText, House, Image, LogOut, Mail, Menu, Plus, Search, Settings, UserRound, Users, type LucideIcon } from "lucide-react";
 import { tool, type SurveyRow } from "../api";
-import { useAuth } from "../auth";
+import { useAuth, useCan } from "../auth";
 import { Brand } from "./Brand";
 import { ThemeToggle } from "./ui";
 
@@ -83,12 +83,13 @@ function crumbsFor(path: string, labels: Record<string, string>): Crumb[] {
     case "account":
       return [{ label: "Your account" }];
     default:
-      return [];
+      return [{ label: "Home" }];
   }
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
+  const canEdit = useCan("editor");
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   const [labels, setLabels] = useState<Record<string, string>>({});
@@ -106,16 +107,18 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (!user) return null;
   const crumbs = crumbsFor(pathname, labels);
   const nav: [string, string, LucideIcon][] = [
+    ["/", "Home", House],
     ["/surveys", "Surveys", ClipboardList],
     ["/email", "Email", Mail],
     ["/media", "Media", Image],
-    ...(user.role === "admin"
-      ? ([
+  ];
+  const manage: [string, string, LucideIcon][] =
+    user.role === "admin"
+      ? [
           ["/users", "Users", Users],
           ["/admin", "Admin", Settings],
-        ] as [string, string, LucideIcon][])
-      : []),
-  ];
+        ]
+      : [];
   const initials = (user.name || user.email)
     .split(/[\s@._-]+/)
     .filter(Boolean)
@@ -127,12 +130,25 @@ export function AppShell({ children }: { children: ReactNode }) {
     <CrumbCtx.Provider value={setLabel}>
       <div className={`app${open ? " nav-open" : ""}`}>
         <aside className="sidebar" aria-label="Sidebar">
-          <NavLink to="/" className="brand">
-            <Brand size={28} />
-          </NavLink>
+          <Link to="/" className="brand">
+            <Brand size={30} />
+          </Link>
+          {canEdit && (
+            <Link to="/surveys#new" className="button primary side-new" title="New survey">
+              <Plus size={17} aria-hidden="true" />
+              <span>New survey</span>
+            </Link>
+          )}
           <div className="nav-label">Workspace</div>
           <nav className="side-nav" aria-label="Main">
             {nav.map(([to, label, Icon]) => (
+              <NavLink key={to} to={to} title={label} end={to === "/"}>
+                <Icon size={18} strokeWidth={1.9} aria-hidden="true" />
+                <span>{label}</span>
+              </NavLink>
+            ))}
+            {manage.length > 0 && <div className="nav-label">Manage</div>}
+            {manage.map(([to, label, Icon]) => (
               <NavLink key={to} to={to} title={label}>
                 <Icon size={18} strokeWidth={1.9} aria-hidden="true" />
                 <span>{label}</span>
@@ -225,6 +241,7 @@ function QuickSearch() {
   const hits = useMemo<Hit[]>(() => {
     const needle = q.trim().toLowerCase();
     const pages: Hit[] = [
+      { key: "p-home", label: "Home", sub: "Page", to: "/", icon: House },
       { key: "p-surveys", label: "Surveys", sub: "Page", to: "/surveys", icon: ClipboardList },
       { key: "p-email", label: "Email", sub: "Page", to: "/email", icon: Mail },
       { key: "p-media", label: "Media library", sub: "Page", to: "/media", icon: Image },

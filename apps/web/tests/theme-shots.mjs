@@ -41,6 +41,7 @@ try {
   }
 
   const pages = [
+    ["home", "/"],
     ["surveys", "/surveys"],
     ["design", `/surveys/${id}/design`],
     ["logic", `/surveys/${id}/logic`],
@@ -91,6 +92,9 @@ try {
   // Phone: the app shell with the drawer menu open, and the survey list.
   await page.evaluate(() => localStorage.setItem("wexmira.theme", "light"));
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base);
+  await settle();
+  await page.screenshot({ path: join(out, "ui-home-phone.png") });
   await page.goto(`${base}/surveys`);
   await settle();
   await page.screenshot({ path: join(out, "ui-surveys-phone.png") });
