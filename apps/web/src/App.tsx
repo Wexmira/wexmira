@@ -1,6 +1,7 @@
 import { NavLink, Navigate, Route, Routes } from "react-router";
 import { AuthProvider, useAuth } from "./auth";
 import { Account } from "./pages/Account";
+import { Email } from "./pages/Email";
 import { Login } from "./pages/Login";
 import { SurveyDetail } from "./pages/SurveyDetail";
 import { Surveys } from "./pages/Surveys";
@@ -27,6 +28,7 @@ function Shell() {
         </NavLink>
         <nav>
           <NavLink to="/surveys">Surveys</NavLink>
+          <NavLink to="/email">Email</NavLink>
           {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
         </nav>
         <div className="me">
@@ -43,6 +45,7 @@ function Shell() {
           <Route path="/" element={<Navigate to="/surveys" replace />} />
           <Route path="/surveys" element={<Surveys />} />
           <Route path="/surveys/:id/*" element={<SurveyDetail />} />
+          <Route path="/email/*" element={<Email />} />
           <Route path="/users" element={user.role === "admin" ? <Users /> : <Navigate to="/surveys" replace />} />
           <Route path="/account" element={<Account />} />
           <Route path="*" element={<p className="muted">Page not found.</p>} />
