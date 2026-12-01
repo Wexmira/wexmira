@@ -5,6 +5,7 @@ export * from "./expression.js";
 export * from "./quiz.js";
 export * from "./ui-strings.js";
 export * from "./random.js";
+export * from "./limits.js";
 export { importSurveyJs, type ImportResult } from "./import-surveyjs.js";
 export * as ops from "./ops.js";
 export { OpError } from "./ops.js";

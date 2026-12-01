@@ -339,9 +339,15 @@ export const RankingQuestion = z
     options: z.array(Option).describe("At least 2, counting carried-forward options."),
     optionsFrom: OptionsFrom.optional(),
     randomize: z.boolean().optional(),
-    rankTop: z.number().int().min(1).optional().describe("Only rank the top N. Default: all."),
+    rankMode: z
+      .enum(["all", "top"])
+      .optional()
+      .describe("all: put every item in order. top: pick and order only the top items (rankTop, at least rankMin). Default all (top when rankTop is set)."),
+    rankTop: z.number().int().min(1).optional().describe("Top mode: the most items a respondent ranks (top N). Default: all items."),
+    rankMin: z.number().int().min(1).optional().describe("Top mode: the fewest items a respondent must rank. Default rankTop (exactly N)."),
   })
-  .strict();
+  .strict()
+  .describe("Put items in order (drag and drop, or move buttons). Answer: option ids, first = rank 1.");
 
 export const OpenTextQuestion = z
   .object({

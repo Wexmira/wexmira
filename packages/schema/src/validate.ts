@@ -466,6 +466,11 @@ function checkQuestion(survey: Survey, q: Question, path: string, errors: Issue[
       break;
     case "ranking":
       if (q.rankTop !== undefined && q.rankTop > options.length) errors.push({ path, message: "rankTop is larger than the number of options." });
+      if (q.rankMin !== undefined && q.rankTop !== undefined && q.rankMin > q.rankTop) errors.push({ path, message: "rankMin is larger than rankTop." });
+      if (q.rankMode === "all" && (q.rankTop !== undefined || q.rankMin !== undefined)) {
+        warnings.push({ path, message: "rankTop/rankMin only apply when rankMode is 'top'; every item is ranked now." });
+      }
+      if (q.rankMode === "top" && q.rankTop === undefined) warnings.push({ path, message: "rankMode 'top' without rankTop ranks every item; set rankTop (top N)." });
       break;
     case "open_text":
       if (q.validation?.pattern !== undefined) {

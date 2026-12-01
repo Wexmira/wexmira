@@ -15,6 +15,7 @@ import {
 import { evalExpr, isEmptyValue, truthy, type ExprScope } from "./expression.js";
 import { scoreQuiz, type QuizResult } from "./quiz.js";
 import { shuffle } from "./random.js";
+import { rankingLimits, rankingMessage } from "./limits.js";
 
 export type Answers = Record<string, AnswerValue>;
 
@@ -467,8 +468,8 @@ function checkShape(q: Question, value: AnswerValue | undefined, otherText: stri
     case "ranking": {
       if (!Array.isArray(v) || !v.every(okOption)) return "Expected option ids in rank order";
       if (new Set(v).size !== v.length) return "Each option can be ranked once";
-      const need = Math.min(q.rankTop ?? options.length, options.length);
-      if (v.length !== need) return `Rank ${need} options`;
+      const lim = rankingLimits(q, options.length);
+      if (v.length < lim.min || v.length > lim.max) return rankingMessage(lim);
       return null;
     }
     case "rating":

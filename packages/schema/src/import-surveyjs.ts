@@ -519,6 +519,12 @@ export function importSurveyJs(input: unknown, opts: { id?: string } = {}): Impo
         if (el.type === "checkbox" && (el.showSelectAllItem || el.hasSelectAll)) q.selectAll = true;
         if (el.maxSelectedChoices && el.type !== "ranking") q.maxSelect = el.maxSelectedChoices;
         if (el.minSelectedChoices && el.type !== "ranking") q.minSelect = el.minSelectedChoices;
+        // Select-to-rank with a limit is a top-N ranking.
+        if (el.type === "ranking" && typeof el.maxSelectedChoices === "number" && el.maxSelectedChoices > 0) {
+          q.rankMode = "top";
+          q.rankTop = el.maxSelectedChoices;
+          if (typeof el.minSelectedChoices === "number" && el.minSelectedChoices > 0) q.rankMin = Math.min(el.minSelectedChoices, el.maxSelectedChoices);
+        }
         if (el.placeholder && (el.type === "dropdown" || el.type === "tagbox")) q.placeholder = text(el.placeholder);
         validators(el.validators);
         break;
