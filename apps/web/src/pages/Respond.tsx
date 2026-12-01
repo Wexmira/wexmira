@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from
 import { useParams, useSearchParams } from "react-router";
 import { runnerState, type Survey } from "@wexmira/schema";
 import { RunnerScreen, useRunner, type RunnerInit } from "../components/Runner";
+import { newId } from "../util";
 
 interface Loaded {
   version: number;
@@ -90,7 +91,8 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
   }, [survey, params, data.hidden]);
   const fresh = !saved.responseId || saved.done;
   const r = useRunner(survey, fresh ? { ...(langs.includes(wanted) ? { language: wanted } : {}) } : saved, { hidden });
-  const [responseId, setResponseId] = useState<string | undefined>(fresh ? undefined : saved.responseId);
+  // The browser picks the response id up front, so a double-clicked Submit (two identical POSTs) saves one response, not two.
+  const [responseId, setResponseId] = useState<string>(() => (fresh ? newId() : saved.responseId!));
   const [done, setDone] = useState<{ ending: string | null } | null>(null);
   // Answered before on this device, and the survey allows one response per person.
   const already = !!saved.done && data.oneResponsePerPerson;
@@ -100,7 +102,7 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
   // Keep unfinished answers on this device, so a reload or a later visit continues where the person left off.
   useEffect(() => {
     if (done || already) return;
-    const s: Saved = { answers: r.answers, otherText: r.otherText, submitted: r.submitted, started: r.started, seed: r.seed, language: r.language, ...(responseId ? { responseId } : {}) };
+    const s: Saved = { answers: r.answers, otherText: r.otherText, submitted: r.submitted, started: r.started, seed: r.seed, language: r.language, responseId };
     localStorage.setItem(storageKey, JSON.stringify(s));
   }, [r.answers, r.otherText, r.submitted, r.started, r.language, responseId, done]);
 
@@ -108,7 +110,7 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
     const res = await fetch(`/api/public/surveys/${encodeURIComponent(id)}/responses`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...(responseId ? { responseId } : {}), ...(token ? { token } : {}), answers: r.answers, otherText: r.otherText, hidden, language: r.language, seed: r.seed, finished }),
+      body: JSON.stringify({ responseId, ...(token ? { token } : {}), answers: r.answers, otherText: r.otherText, hidden, language: r.language, seed: r.seed, finished }),
     });
     const body = await res.json().catch(() => ({}));
     if (res.status === 422) {

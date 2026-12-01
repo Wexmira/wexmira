@@ -144,6 +144,7 @@ const now = () => {
 };
 const json = (v: unknown) => (v === undefined ? null : JSON.stringify(v));
 const parse = <T>(v: unknown, fallback: T): T => (typeof v === "string" ? (JSON.parse(v) as T) : fallback);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
 const slug = (s: string) =>
   s
@@ -459,7 +460,7 @@ export class Store {
     return this.tx(async (q) => {
       const row = await this.getSurveyRow(surveyId, q);
       if (row.status !== "open" && !opts.testMode) throw new StoreError(`Survey '${surveyId}' is ${row.status}`, "closed");
-      const existing = opts.responseId ? await this.getResponse(opts.responseId, q) : null;
+      const existing = opts.responseId ? await this.getResponse(UUID.test(opts.responseId) ? opts.responseId.toLowerCase() : opts.responseId, q) : null;
       if (existing && existing.surveyId !== surveyId) throw new StoreError("This response belongs to another survey", "conflict");
       if (existing && existing.status !== "partial") throw new StoreError("This response is already complete", "conflict");
       const rules = await this.collectionRules(surveyId, q);
@@ -494,7 +495,8 @@ export class Store {
             ? "screenout"
             : "complete";
       const t = now();
-      const id = existing?.id ?? randomUUID();
+      // A client-chosen UUID is used for the first save, so a repeated POST (double-click on Submit) finds the same response.
+      const id = existing?.id ?? (opts.responseId && UUID.test(opts.responseId) ? opts.responseId.toLowerCase() : randomUUID());
       const values = {
         status,
         answers_json: JSON.stringify(result.answers),
@@ -512,10 +514,16 @@ export class Store {
       if (existing) {
         await q.updateTable("responses").set(values).where("id", "=", id).execute();
       } else {
-        await q
-          .insertInto("responses")
-          .values({ ...values, id, survey_id: surveyId, version, contact_id: identify ? (opts.contactId ?? null) : null, invite_id: identify ? (opts.inviteId ?? null) : null, started_at: t })
-          .execute();
+        try {
+          await q
+            .insertInto("responses")
+            .values({ ...values, id, survey_id: surveyId, version, contact_id: identify ? (opts.contactId ?? null) : null, invite_id: identify ? (opts.inviteId ?? null) : null, started_at: t })
+            .execute();
+        } catch (e) {
+          // Two identical first saves racing on a database server: the second one loses on the primary key.
+          if (await this.getResponse(id).catch(() => null)) throw new StoreError("This response was already saved", "conflict");
+          throw e;
+        }
       }
       if (status === "complete") for (const quota of result.quotas) await this.bumpQuota(q, surveyId, quota);
       if (opts.inviteId && status !== "partial") {

@@ -40,6 +40,24 @@ test("partial responses can be continued", async () => {
   assert.equal(done.status, "complete");
 });
 
+test("a double-clicked Submit with a client-chosen response id saves one response (QA 1 Dec 2026)", async () => {
+  const id = "6f1c2b9e-0d7a-4c3e-9b1a-2f5e8d7c6a41";
+  const send = () => fetch(`${base}/api/public/surveys/cx-nps-2027q1/responses`, { method: "POST", body: JSON.stringify({ responseId: id, answers: { role: "user", nps: 9 } }) });
+  const before = (await store.responseCounts("cx-nps-2027q1")).complete;
+  const [a, b] = await Promise.all([send(), send()]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  assert.equal((await store.responseCounts("cx-nps-2027q1")).complete, before + 1);
+  assert.equal((await store.getResponse(id))?.status, "complete");
+  // A partial saved under a client id continues under the same id; something that is not a UUID is ignored (a new id is issued).
+  const pid = "0b5a3c6d-1e2f-4a7b-8c9d-0e1f2a3b4c5d";
+  const p = await body(await fetch(`${base}/api/public/surveys/cx-nps-2027q1/responses`, { method: "POST", body: JSON.stringify({ responseId: pid.toUpperCase(), answers: { role: "buyer" }, finished: false }) }));
+  assert.equal(p.responseId, pid);
+  const fin = await body(await fetch(`${base}/api/public/surveys/cx-nps-2027q1/responses`, { method: "POST", body: JSON.stringify({ responseId: pid, answers: { role: "buyer", nps: 7 } }) }));
+  assert.deepEqual([fin.responseId, fin.status], [pid, "complete"]);
+  const odd = await body(await fetch(`${base}/api/public/surveys/cx-nps-2027q1/responses`, { method: "POST", body: JSON.stringify({ responseId: "my-id", answers: { role: "user", nps: 1 } }) }));
+  assert.notEqual(odd.responseId, "my-id");
+});
+
 test("one-click unsubscribe (RFC 8058) suppresses the address", async () => {
   const { token } = await store.enqueueEmail({ toEmail: "x@example.com", subject: "s", bodyHtml: "b" });
   const page = await fetch(`${base}/u/${token}`);
