@@ -129,6 +129,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <CrumbCtx.Provider value={setLabel}>
       <div className={`app${open ? " nav-open" : ""}`}>
+        <a className="skip-link" href="#main" onClick={(e) => (e.preventDefault(), document.getElementById("main")?.focus())}>
+          Skip to content
+        </a>
         <aside className="sidebar" aria-label="Sidebar">
           <Link to="/" className="brand">
             <Brand size={30} />
@@ -191,7 +194,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
             </div>
           </header>
-          <main className="app-content" key={pathname.split("/").slice(0, 3).join("/")}>
+          <main className="app-content" id="main" tabIndex={-1} key={pathname.split("/").slice(0, 3).join("/")}>
             {children}
           </main>
         </div>

@@ -120,3 +120,8 @@
 .login-card button.primary { height: 46px; border-radius: var(--radius); font-size: 15px; }
 .login-card input { height: 44px; border-radius: var(--radius); }
 .login-card .brand.big { display: none; }
+
+/* Skip link: the first Tab stop, shown only when focused. */
+.skip-link { position: fixed; left: var(--s-3); top: -60px; z-index: 60; padding: 8px 14px; border-radius: var(--r-sm); background: var(--card); color: var(--brand-ink); font-weight: 600; box-shadow: var(--shadow-md); text-decoration: none; }
+.skip-link:focus { top: var(--s-3); }
+.app-content:focus { outline: none; }
