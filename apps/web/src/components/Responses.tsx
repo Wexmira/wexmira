@@ -1,5 +1,6 @@
-/** Responses table with status, date and text filters, paging, a detail view, deletion and exports. */
+/** Responses table with status, version, date and text filters, paging, a detail view, deletion and exports. */
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { allQuestions, displayAnswer, isAnswerable, type AnswerValue } from "@wexmira/schema";
 import { errorText, tool, type StoredResponse } from "../api";
 import { useSurvey } from "../pages/SurveyDetail";
@@ -20,31 +21,36 @@ export function Responses() {
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [open, setOpen] = useState<StoredResponse | null>(null);
   const [error, setError] = useState("");
+  const [params, setParams] = useSearchParams();
+  const version = Number(params.get("version")) || null;
+  const [byVersion, setByVersion] = useState<Record<string, number>>({});
 
   const load = async () => {
     setError("");
     try {
       const [list, summary] = await Promise.all([
-        tool<StoredResponse[]>("list_responses", { surveyId: detail.id, status, limit: PAGE, offset, ...(since ? { since: new Date(since).toISOString() } : {}) }),
-        tool<{ counts: Record<string, number> }>("response_summary", { surveyId: detail.id }),
+        tool<StoredResponse[]>("list_responses", { surveyId: detail.id, status, limit: PAGE, offset, ...(since ? { since: new Date(since).toISOString() } : {}), ...(version ? { versions: [version] } : {}) }),
+        tool<{ counts: Record<string, number>; byVersion: Record<string, number> }>("response_summary", { surveyId: detail.id }),
       ]);
       setRows(list);
       setCounts(summary.counts);
+      setByVersion(summary.byVersion ?? {});
     } catch (e) {
       setError(errorText(e));
     }
   };
   useEffect(() => {
     void load();
-  }, [detail.id, status.join(), since, offset]);
+  }, [detail.id, status.join(), since, offset, version]);
 
   const show = (q: (typeof questions)[number], v: unknown) => (v === undefined ? "" : displayAnswer(survey, q, v as AnswerValue, lang));
   const shown = search
     ? rows.filter((r) => [r.id, r.ending ?? "", ...questions.map((q) => show(q, r.answers[q.id])), ...Object.values(r.otherText), ...Object.values(r.hidden)].join(" ").toLowerCase().includes(search.toLowerCase()))
     : rows;
-  const total = status.reduce((n, s) => n + (counts[s] ?? 0), 0);
+  // With a version filter the per-status counts don't apply: page on what came back.
+  const total = version ? offset + rows.length + (rows.length === PAGE ? 1 : 0) : status.reduce((n, s) => n + (counts[s] ?? 0), 0);
   const cols = questions.slice(0, 6);
-  const exportUrl = (format: string) => `/api/surveys/${encodeURIComponent(detail.id)}/export?format=${format}&status=${status.join(",")}`;
+  const exportUrl = (format: string) => `/api/surveys/${encodeURIComponent(detail.id)}/export?format=${format}&status=${status.join(",")}${version ? `&versions=${version}&version=${version}` : ""}`;
 
   const remove = async (r: StoredResponse) => {
     if (!confirm("Delete this response permanently? Its quota slot is released.")) return;
@@ -87,6 +93,27 @@ export function Responses() {
             aria-label="Updated since"
           />
         </label>
+        <label className="small">
+          Version{" "}
+          <select
+            aria-label="Survey version"
+            value={version ?? ""}
+            onChange={(e) => {
+              setOffset(0);
+              setParams(e.target.value ? { version: e.target.value } : {});
+            }}
+          >
+            <option value="">all versions</option>
+            {Object.keys(byVersion)
+              .map(Number)
+              .sort((a, b) => b - a)
+              .map((v) => (
+                <option key={v} value={v}>
+                  v{v} ({byVersion[v]})
+                </option>
+              ))}
+          </select>
+        </label>
         <input type="search" placeholder="Search answers on this page" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search answers" />
         <span className="spacer" />
         {detail.publishedVersion !== null && (
@@ -111,6 +138,7 @@ export function Responses() {
           <thead>
             <tr>
               <th>Started</th>
+              <th>Version</th>
               <th>Status</th>
               <th>Ending</th>
               {cols.map((q) => (
@@ -124,6 +152,7 @@ export function Responses() {
             {shown.map((r) => (
               <tr key={r.id} className="clickable" onClick={() => setOpen(r)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setOpen(r)}>
                 <td>{fmtDate(r.startedAt)}</td>
+                <td className="small">v{r.version}</td>
                 <td>
                   <span className={`pill pill-r-${r.status}`}>{r.status.replace("_", " ")}</span>
                 </td>
@@ -137,7 +166,7 @@ export function Responses() {
             ))}
             {!shown.length && (
               <tr>
-                <td colSpan={3 + cols.length} className="muted center">
+                <td colSpan={4 + cols.length} className="muted center">
                   No responses match.
                 </td>
               </tr>

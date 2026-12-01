@@ -11,6 +11,7 @@ import { InlineText } from "../components/InlineText";
 import { JsonEditor } from "../components/JsonEditor";
 import { ThemeTab } from "../components/ThemeTab";
 import { Translations } from "../components/Translations";
+import { Versions } from "../components/Versions";
 import { Logic } from "../components/Logic";
 import { Preview } from "../components/Preview";
 import { Responses } from "../components/Responses";
@@ -36,6 +37,7 @@ export function SurveyDetail() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [showProblems, setShowProblems] = useState(false);
+  const [versionNote, setVersionNote] = useState("");
   // Undo/redo: whole drafts before each of this session's edits (ops are pure, so a step back is the previous document).
   const [past, setPast] = useState<Survey[]>([]);
   const [future, setFuture] = useState<Survey[]>([]);
@@ -123,10 +125,13 @@ export function SurveyDetail() {
       await tool(name, { surveyId: id, ...args });
       await reload();
       setNotice(done);
+      return true;
     } catch (e) {
       setError(errorText(e));
+      return false;
     }
   };
+  const withNote = () => (versionNote.trim() ? { note: versionNote.trim() } : {});
 
   if (!detail) return error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>;
   const s = detail.survey;
@@ -143,9 +148,15 @@ export function SurveyDetail() {
             <InlineText value={lt(s.title, lang)} label="Survey title" disabled={!canEdit} onSave={(v) => edit("update_survey_settings", { title: setLt(s.title, lang, v, lang) })} />
           </h1>
           <div className="meta">
-            <span className={`pill pill-${detail.status}`}>{detail.status}</span>
-            <span>revision {detail.revision}</span>
-            <span>{detail.publishedVersion ? `published v${detail.publishedVersion}` : "not published"}</span>
+            {detail.status === "draft" && detail.publishedVersion !== null ? <span className="pill pill-draft">unpublished</span> : <span className={`pill pill-${detail.status}`}>{detail.status}</span>}
+            <span title="Every edit is saved to the draft">draft revision {detail.revision}</span>
+            <span>{detail.liveVersion ? `live v${detail.liveVersion}` : detail.publishedVersion ? `last live v${detail.publishedVersion}` : "not published"}</span>
+            {detail.unpublishedChanges && (
+              <Link className="pill pill-changes" to={`/surveys/${encodeURIComponent(detail.id)}/versions?from=live&to=draft`} title="The draft differs from the live version: see what changed">
+                unpublished changes
+              </Link>
+            )}
+            {detail.draftSavedAt && detail.draftSavedRevision === detail.revision && <span className="muted small">draft saved</span>}
             <span>
               {s.pages.length} pages · {s.pages.reduce((n, p) => n + p.questions.length, 0)} questions
             </span>
@@ -165,7 +176,16 @@ export function SurveyDetail() {
             <button className="ghost" disabled={!future.length} onClick={() => void redo()} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
               ↷ Redo
             </button>
-            <button className="primary" disabled={detail.errors.length > 0} title={detail.errors.length ? "Fix the errors first" : "Freeze this draft as a new version"} onClick={() => run("publish_survey", {}, "Published. New responses use this version.")}>
+            <input className="version-note" placeholder="Note (optional)" value={versionNote} maxLength={500} onChange={(e) => setVersionNote(e.target.value)} aria-label="Version note" title="Saved with Save draft or Publish, shown in the version history" />
+            <button title="Every edit is already saved; this marks a checkpoint with the note" onClick={async () => (await run("save_draft", withNote(), "Draft saved. Respondents still get the live version.")) && setVersionNote("")}>
+              Save draft
+            </button>
+            <button
+              className="primary"
+              disabled={detail.errors.length > 0}
+              title={detail.errors.length ? "Fix the errors first" : "Freeze this draft as a new version and make it live"}
+              onClick={async () => (await run("publish_survey", withNote(), "Published. New responses use this version.")) && setVersionNote("")}
+            >
               Publish{detail.publishedVersion ? " new version" : ""}
             </button>
             {detail.publishedVersion !== null && detail.status !== "open" && (
@@ -211,6 +231,7 @@ export function SurveyDetail() {
           ["translations", "Translations"],
           ["json", "JSON"],
           ["preview", "Preview"],
+          ["versions", "Versions"],
           ["collect", "Collect"],
           ["responses", "Responses"],
           ["results", "Results"],
@@ -230,6 +251,7 @@ export function SurveyDetail() {
         <Route path="translations" element={<Translations />} />
         <Route path="json" element={<JsonEditor />} />
         <Route path="preview" element={<Preview />} />
+        <Route path="versions" element={<Versions />} />
         <Route path="collect" element={<Collect />} />
         <Route path="responses" element={<Responses />} />
         <Route path="results" element={<Results />} />

@@ -3,7 +3,12 @@
  * tool handlers an agent calls, so the UI has no survey logic of its own
  * beyond the shared engine (@wexmira/schema) used for preview.
  */
-import type { Issue, Survey } from "@wexmira/schema";
+import type { Issue, Survey, SurveyDiff } from "@wexmira/schema";
+
+export type { SurveyDiff };
+
+/** Public instance settings from /api/auth/state (name, branding, export defaults, languages, date format). */
+export type Instance = Record<string, unknown>;
 
 export type Role = "admin" | "editor" | "viewer";
 
@@ -41,6 +46,42 @@ export interface SurveyDetail extends SurveyRow {
   outline: string;
   errors: Issue[];
   warnings: Issue[];
+  /** The version respondents get (null: never published or unpublished). */
+  liveVersion: number | null;
+  /** Whether the draft differs from the live version (null: never published). */
+  unpublishedChanges: boolean | null;
+  changeSummary: { added: number; removed: number; changed: number; moved: number } | null;
+  draftSavedAt: string | null;
+  draftSavedRevision: number | null;
+  draftNote: string | null;
+}
+
+export interface VersionRow {
+  version: number;
+  publishedAt: string;
+  note: string | null;
+  publishedBy: string | null;
+  source: string | null;
+  live: boolean;
+  responses: number;
+}
+
+export interface SurveyEvent {
+  at: string;
+  actor: string;
+  action: "publish" | "switch" | "restore" | "unpublish" | "save_draft";
+  version: number | null;
+  fromVersion: number | null;
+  note: string | null;
+}
+
+export interface VersionsInfo {
+  surveyId: string;
+  status: SurveyRow["status"];
+  liveVersion: number | null;
+  draft: { revision: number; savedAt: string | null; savedRevision: number | null; note: string | null; unpublishedChanges: boolean | null; changeSummary: SurveyDetail["changeSummary"] };
+  versions: VersionRow[];
+  history: SurveyEvent[];
 }
 
 export interface StoredResponse {

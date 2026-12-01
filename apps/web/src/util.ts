@@ -60,7 +60,31 @@ export function actionText(a: Action, survey: Survey): string {
   }
 }
 
-export const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "–");
+let dateFormat = "locale";
+/** Admin > Localisation > Date format (set when the instance settings load). */
+export const setDateFormat = (f: unknown) => void (dateFormat = typeof f === "string" ? f : "locale");
+
+export const fmtDate = (iso: string | null | undefined) => {
+  if (!iso) return "–";
+  const d = new Date(iso);
+  if (dateFormat === "locale") return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const p = (n: number) => String(n).padStart(2, "0");
+  const [y, m, day, time] = [d.getFullYear(), p(d.getMonth() + 1), p(d.getDate()), `${p(d.getHours())}:${p(d.getMinutes())}`];
+  return dateFormat === "dmy" ? `${day}/${m}/${y} ${time}` : dateFormat === "mdy" ? `${m}/${day}/${y} ${time}` : `${y}-${m}-${day} ${time}`;
+};
+
+/** Bytes as KB / MB / GB. */
+export const fmtBytes = (n: number | null | undefined) => {
+  if (n === null || n === undefined) return "–";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(v < 10 && i ? 1 : 0)} ${units[i]}`;
+};
 
 /** A free id like q3 / q4 for a new question or page. */
 export function freeId(survey: Survey, prefix: string): string {

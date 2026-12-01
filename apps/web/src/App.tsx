@@ -1,5 +1,7 @@
 import { NavLink, Navigate, Route, Routes } from "react-router";
 import { AuthProvider, useAuth } from "./auth";
+import { Brand } from "./components/Brand";
+import { Admin } from "./pages/admin/Admin";
 import { Account } from "./pages/Account";
 import { Email } from "./pages/Email";
 import { Login } from "./pages/Login";
@@ -33,13 +35,13 @@ function Shell() {
     <div className="shell">
       <header className="topbar">
         <NavLink to="/" className="brand">
-          <img src="/favicon.svg" alt="" width={26} height={26} />
-          Wexmira
+          <Brand />
         </NavLink>
         <nav>
           <NavLink to="/surveys">Surveys</NavLink>
           <NavLink to="/email">Email</NavLink>
           {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
+          {user.role === "admin" && <NavLink to="/admin">Admin</NavLink>}
         </nav>
         <div className="me">
           <NavLink to="/account" className="who" title="Your account">
@@ -57,6 +59,7 @@ function Shell() {
           <Route path="/surveys/:id/*" element={<SurveyDetail />} />
           <Route path="/email/*" element={<Email />} />
           <Route path="/users" element={user.role === "admin" ? <Users /> : <Navigate to="/surveys" replace />} />
+          <Route path="/admin/*" element={user.role === "admin" ? <Admin /> : <Navigate to="/surveys" replace />} />
           <Route path="/account" element={<Account />} />
           <Route path="*" element={<p className="muted">Page not found.</p>} />
         </Routes>

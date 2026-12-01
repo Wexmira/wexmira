@@ -44,7 +44,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "general.baseUrl", group: "general", label: "Base URL", type: "url", default: "", env: "WEXMIRA_BASE_URL", help: "Public address respondents use, for survey and unsubscribe links. Read when the server starts." },
   { key: "general.language", group: "general", label: "Default language", type: "string", default: "en", help: "Language code (en, si, ta, ...) for new surveys.", public: true, max: 35 },
   { key: "general.timezone", group: "general", label: "Time zone", type: "select", default: "UTC", options: ["UTC", ...tz.filter((z) => z !== "UTC")], help: "Default time zone of new surveys (close dates, today() and age())." },
-  { key: "general.brandColor", group: "general", label: "Brand colour", type: "color", default: "#2f6fed", public: true },
+  { key: "general.brandColor", group: "general", label: "Brand colour", type: "color", default: "#3b5bdb", public: true, help: "Buttons, links and the active tab in the web app." },
   { key: "general.logoUrl", group: "general", label: "Logo URL", type: "url", default: "", public: true, help: "Shown in the top bar instead of the Wexmira mark." },
   { key: "general.supportEmail", group: "general", label: "Support email", type: "email", default: "", public: true, help: "Shown to signed-in users who need help." },
 
@@ -83,7 +83,7 @@ export const SETTINGS: SettingDef[] = [
 
   // Localisation
   { key: "localisation.languages", group: "localisation", label: "Languages offered", type: "list", default: ["en", "si", "ta"], public: true, help: "Language codes suggested when adding a translation." },
-  { key: "localisation.dateFormat", group: "localisation", label: "Date format", type: "select", default: "iso", options: ["iso", "dmy", "mdy"], public: true, help: "How dates appear in the web app: 2026-12-01, 01/12/2026 or 12/01/2026." },
+  { key: "localisation.dateFormat", group: "localisation", label: "Date format", type: "select", default: "locale", options: ["locale", "iso", "dmy", "mdy"], public: true, help: "How dates appear in the web app: the browser's own style, 2026-12-01, 01/12/2026 or 12/01/2026." },
 ];
 
 export const SETTING_BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));

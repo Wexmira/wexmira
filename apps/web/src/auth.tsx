@@ -1,5 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { api, setSignedOutHandler, type Role, type User } from "./api";
+import { api, setSignedOutHandler, type Instance, type Role, type User } from "./api";
+import { setDateFormat } from "./util";
+
+/** Brand colour and date format from the instance settings. */
+function applyInstance(i: Instance) {
+  const color = typeof i["general.brandColor"] === "string" && /^#[0-9a-f]{6}$/i.test(i["general.brandColor"]) ? i["general.brandColor"] : null;
+  if (color) {
+    document.documentElement.style.setProperty("--brand", color);
+    document.documentElement.style.setProperty("--brand-soft", `${color}1a`);
+  }
+  setDateFormat(i["localisation.dateFormat"]);
+  if (typeof i["general.name"] === "string" && i["general.name"]) document.title = i["general.name"];
+}
 
 interface AuthState {
   user: User | null;
@@ -7,6 +19,8 @@ interface AuthState {
   loading: boolean;
   /** Set when the session ended on its own (shown on the sign-in page). */
   notice: string;
+  /** Public instance settings: name, branding, export defaults, languages, date format. */
+  instance: Instance;
   setUser: (u: User | null) => void;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
@@ -19,12 +33,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
+  const [instance, setInstance] = useState<Instance>({});
   const setUser = useCallback((u: User | null) => {
     setUserState(u);
     if (u) setNotice("");
   }, []);
   const refresh = useCallback(async () => {
-    const s = await api<{ setupNeeded: boolean; user: User | null }>("GET", "/api/auth/state");
+    const s = await api<{ setupNeeded: boolean; user: User | null; instance?: Instance }>("GET", "/api/auth/state");
+    setInstance(s.instance ?? {});
+    applyInstance(s.instance ?? {});
     setUser(s.user);
     setSetupNeeded(s.setupNeeded);
     setLoading(false);
@@ -47,7 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
     return () => setSignedOutHandler(null);
   }, []);
-  return <Ctx.Provider value={{ user, setupNeeded, loading, notice, setUser, refresh, logout }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, setupNeeded, loading, notice, instance, setUser, refresh, logout }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth(): AuthState {

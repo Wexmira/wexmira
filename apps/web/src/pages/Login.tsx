@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, errorText, type User } from "../api";
 import { useAuth } from "../auth";
+import { Brand } from "../components/Brand";
 
 /** Sign-in, or (on a new install with no users) creating the first admin. */
 export function Login() {
@@ -30,7 +31,7 @@ export function Login() {
     <div className="login">
       <form className="card login-card" onSubmit={submit}>
         <div className="brand big">
-          <img src="/favicon.svg" alt="" width={36} height={36} /> Wexmira
+          <Brand size={36} />
         </div>
         <h1>{setupNeeded ? "Create the admin account" : "Sign in"}</h1>
         {notice && !error && (
