@@ -16,8 +16,8 @@ type Colors = Partial<Pick<Theme, "primaryColor" | "backgroundColor" | "textColo
 
 /** Wexmira's own colours, per mode. */
 export const BASE_COLORS: Record<"light" | "dark", Required<Colors>> = {
-  light: { primaryColor: "#3b5bdb", backgroundColor: "#f6f7fb", textColor: "#1b1f24", surfaceColor: "#ffffff", mutedColor: "#6a7280", borderColor: "#e3e6ee", fieldColor: "#ffffff", buttonTextColor: "#ffffff", errorColor: "#c92a2a" },
-  dark: { primaryColor: "#74c0fc", backgroundColor: "#14161c", textColor: "#e8eaf0", surfaceColor: "#1e2129", mutedColor: "#9aa3b2", borderColor: "#2f3440", fieldColor: "#262a34", buttonTextColor: "#0b1220", errorColor: "#ff8787" },
+  light: { primaryColor: "#4c4fd9", backgroundColor: "#f4f5f9", textColor: "#171a24", surfaceColor: "#ffffff", mutedColor: "#5e6677", borderColor: "#e2e5ec", fieldColor: "#ffffff", buttonTextColor: "#ffffff", errorColor: "#c4322b" },
+  dark: { primaryColor: "#a3a6ff", backgroundColor: "#0e1016", textColor: "#e8eaf1", surfaceColor: "#161922", mutedColor: "#9ba2b4", borderColor: "#2a2f3d", fieldColor: "#12151d", buttonTextColor: "#0e0f1d", errorColor: "#ff8f87" },
 };
 
 const VAR: Record<keyof Colors, string> = {
@@ -39,7 +39,7 @@ export function themeMode(theme: Theme | undefined): "light" | "dark" | "auto" {
   return theme?.mode ?? (theme?.preset === "dark" ? "dark" : "light");
 }
 
-/** "#3b5bdb" + alpha -> rgba(...) (for soft brand backgrounds and overlays). */
+/** "#4c4fd9" + alpha -> rgba(...) (for soft brand backgrounds and overlays). */
 export function rgba(hex: string, alpha: number): string {
   let h = hex.replace("#", "");
   if (h.length === 3) h = [...h].map((c) => c + c).join("");
@@ -72,14 +72,17 @@ export function themeVars(theme: Theme | undefined, mode: "light" | "dark"): Rec
   vars["--error-bg"] = mode === "dark" ? "#2c1618" : "#fff5f5";
   vars["--radius"] = `${t.radius ?? 10}px`;
   vars["--btn-radius"] = `${t.button?.radius ?? Math.round((t.radius ?? 10) * 0.6)}px`;
-  vars["--gap"] = { compact: "10px", normal: "16px", relaxed: "26px" }[t.spacing ?? "normal"];
-  vars["--pad"] = { compact: "16px", normal: "24px", relaxed: "34px" }[t.spacing ?? "normal"];
+  vars["--gap"] = { compact: "12px", normal: "18px", relaxed: "26px" }[t.spacing ?? "normal"];
+  vars["--pad"] = { compact: "18px", normal: "32px", relaxed: "44px" }[t.spacing ?? "normal"];
   vars["--card-width"] = `${t.cardWidth ?? 680}px`;
   vars["--font-size"] = `${t.fontSize ?? 16}px`;
-  vars["--shadow"] = t.preset === "minimal" && !t.cardShadow ? "none" : { none: "none", soft: "0 8px 30px rgba(30, 40, 90, 0.08)", strong: "0 18px 50px rgba(15, 20, 50, 0.28)" }[t.cardShadow ?? "soft"];
+  vars["--shadow"] = t.preset === "minimal" && !t.cardShadow ? "none" : { none: "none", soft: "0 1px 2px rgba(16, 24, 40, 0.04), 0 12px 32px -8px rgba(16, 24, 40, 0.14)", strong: "0 18px 50px rgba(15, 20, 50, 0.28)" }[t.cardShadow ?? "soft"];
   vars["--progress"] = t.progressBar?.color ?? c.primaryColor;
   vars["--progress-h"] = `${t.progressBar?.height ?? 6}px`;
   vars["--logo-h"] = `${t.logoHeight ?? 40}px`;
+  // Headings use the theme's own font when it has one; otherwise the default look's display serif.
+  const heading = t.headingFontFamily ?? t.fontFamily;
+  if (heading) vars["--heading-font"] = heading;
   return vars;
 }
 

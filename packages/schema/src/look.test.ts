@@ -72,8 +72,8 @@ test("theme CSS: colours per mode, auto follows the device, backgrounds layer", 
   const t: Theme = { primaryColor: "#0c8599", mode: "auto", dark: { surfaceColor: "#10171a" }, background: { color: "#eeeeee", image: { url: "/media/bg1", blur: 4 }, overlay: { color: "#000000", opacity: 0.5 } } };
   assert.equal(themeColors(t, "light").primaryColor, "#0c8599");
   assert.equal(themeColors(t, "dark").surfaceColor, "#10171a");
-  assert.equal(themeColors({ preset: "dark" }, "dark").backgroundColor, "#14161c");
-  assert.equal(themeVars({ spacing: "compact" }, "light")["--gap"], "10px");
+  assert.equal(themeColors({ preset: "dark" }, "dark").backgroundColor, "#0e1016");
+  assert.equal(themeVars({ spacing: "compact" }, "light")["--gap"], "12px");
   const css = themeCss(t, ".wx-survey");
   assert.match(css, /@media \(prefers-color-scheme: dark\) \{ \.wx-survey \{ [^}]*--card: #10171a/);
   assert.match(css, /\.wx-survey::before \{ [^}]*background-image: url\("\/media\/bg1"\); [^}]*filter: blur\(4px\)/);
