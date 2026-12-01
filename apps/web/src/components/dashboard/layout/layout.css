@@ -1,0 +1,103 @@
+/*
+ * Dashboard layout grid and its editor. Colours, radius and spacing come
+ * from the app's design tokens (styles/tokens.css), with fallbacks, so the
+ * grid follows the app's light and dark look; widgets are ordinary .card
+ * elements with .card-head, so the shared card styles apply to them.
+ */
+.lcanvas { position: relative; min-height: 120px; }
+.lcanvas-empty { padding: 40px 0; text-align: center; }
+.lgrid { display: grid; position: relative; min-width: 0; }
+.lgrid.editing {
+  background-image:
+    linear-gradient(to right, var(--brand-soft, rgba(76, 79, 217, 0.07)) calc(100% - var(--gap)), transparent 0),
+    linear-gradient(to bottom, transparent calc(100% - var(--gap)), transparent 0);
+  background-size: calc((100% + var(--gap)) / var(--cols)) calc(var(--rh) + var(--gap));
+  border-radius: 6px;
+}
+.litem { position: relative; min-width: 0; min-height: 0; display: flex; }
+.litem > .lsurface { flex: 1; min-width: 0; min-height: 0; margin: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+.litem.selected > .lsurface { outline: 2px solid var(--brand, #4c4fd9); outline-offset: 1px; }
+.litem.dragging > .lsurface { box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); opacity: 0.92; }
+.lcanvas.editing .litem:focus-visible { outline: none; }
+.lcanvas.editing .litem:focus-visible > .lsurface { outline: 2px dashed var(--brand, #4c4fd9); outline-offset: 2px; }
+
+/* Widgets */
+.litem > .lw.card { padding: 12px 14px; margin: 0; }
+.litem .lw-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; min-height: 22px; }
+.lw-head h3 { margin: 0; font-size: 14px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lw-body { flex: 1; min-height: 0; overflow: auto; }
+.lw-kpi { display: flex; flex-direction: column; justify-content: center; height: 100%; gap: 2px; }
+.lw-kpi .kpi-value { font-size: 28px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.lw-kpi-detail { font-weight: 600; }
+.lw-text h3 { margin: 0 0 6px; font-size: 18px; }
+.lw-text h4 { margin: 8px 0 4px; }
+.lw-text p { margin: 0 0 6px; }
+.lw-text ul { margin: 0 0 6px; padding-left: 20px; }
+.lw-image { width: 100%; height: 100%; display: block; border-radius: 6px; }
+.lw-error { color: var(--danger, #c4322b); }
+.lw-grip { cursor: grab; user-select: none; touch-action: none; color: var(--muted, #6a7280); padding: 0 4px; border-radius: 4px; font-size: 14px; line-height: 1; }
+.lw-grip:hover { background: var(--hover, #eef0f6); color: var(--text, #171a24); }
+.lw-grip.fixed { cursor: default; opacity: 0.6; }
+.lcanvas.editing .lw-grip:active { cursor: grabbing; }
+
+/* Containers */
+.lc { border-radius: var(--radius, 10px); }
+.litem > .lc-section { border: 1px solid var(--line, #e3e6ec); padding: 12px; }
+.litem > .lc-card.card { padding: 12px; margin: 0; }
+.lc-row, .lc-column, .lc-tabs { padding: 0; }
+.lcanvas.editing .lc-row, .lcanvas.editing .lc-column, .lcanvas.editing .lc-tabs { outline: 1px dashed var(--line-strong, #cfd4dd); outline-offset: 3px; }
+.lc-head { display: flex; align-items: center; gap: 8px; height: 30px; margin-bottom: 6px; flex: none; }
+.lc-title { margin: 0; font-size: 15px; }
+.lc-tabs.tabs, .lc-head .tabs { display: flex; gap: 2px; border: 0; margin: 0; overflow-x: auto; }
+.lc-head .tab { font-size: 13px; padding: 3px 10px; }
+.lc-body { flex: 1; min-height: 0; overflow: auto; }
+.lc-empty { position: absolute; inset: 44px 12px auto; text-align: center; pointer-events: none; }
+
+/* Resize handles (edit mode) */
+.lr { position: absolute; z-index: 3; touch-action: none; }
+.lr-e { top: 8px; bottom: 14px; right: -5px; width: 10px; cursor: ew-resize; }
+.lr-s { left: 8px; right: 14px; bottom: -5px; height: 10px; cursor: ns-resize; }
+.lr-se { right: -6px; bottom: -6px; width: 16px; height: 16px; cursor: nwse-resize; }
+.lr-se::after { content: ""; position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px; border-right: 2px solid var(--muted, #8a91a1); border-bottom: 2px solid var(--muted, #8a91a1); border-radius: 0 0 3px 0; }
+.litem.selected .lr-e, .litem.selected .lr-s { background: var(--brand-soft, rgba(76, 79, 217, 0.12)); border-radius: 4px; }
+
+/* Editor chrome */
+.ledit { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
+.ledit-stage { min-width: 0; }
+.ledit-frame { margin: 0 auto; transition: max-width 0.2s; }
+.ledit-frame.bp-tablet { max-width: 820px; }
+.ledit-frame.bp-phone { max-width: 390px; }
+.ledit-frame.bp-tablet, .ledit-frame.bp-phone { border: 1px solid var(--line, #e3e6ec); border-radius: 14px; padding: 10px; background: var(--bg, #f5f6f9); }
+.ledit-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; margin-bottom: 12px; }
+.ledit-bar .seg { display: inline-flex; border: 1px solid var(--line, #e3e6ec); border-radius: 8px; overflow: hidden; }
+.ledit-bar .seg button { border: 0; border-radius: 0; }
+.ledit-bar .seg button[aria-pressed="true"] { background: var(--brand-soft, #edf2ff); color: var(--brand, #4c4fd9); font-weight: 600; }
+.ledit-side { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 24px); overflow: auto; }
+.ledit-side .card { margin: 0; padding: 12px; }
+.ledit-side h4 { margin: 4px 0 6px; }
+.ledit-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+.ledit-fields label, .ledit-field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted, #6a7280); }
+.ledit-fields label.wide, .ledit-field.wide { grid-column: 1 / -1; }
+.ledit-fields input, .ledit-fields select, .ledit-fields textarea { width: 100%; font-size: 13px; padding: 4px 6px; }
+.ledit-fields label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--text, #171a24); }
+.ledit-fields label.check input { width: auto; }
+.ledit-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ledit-unsaved { font-size: 12px; }
+.share-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.share-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.share-new { word-break: break-all; }
+.dash-head-shared { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 0 0 12px; }
+.dash-head-shared h1 { margin: 0; }
+.shared-page { padding: 20px; max-width: 1600px; margin: 0 auto; }
+.shared-page.fixed { max-width: none; }
+
+@media (max-width: 1100px) {
+  .ledit { grid-template-columns: minmax(0, 1fr); }
+  .ledit-side { position: static; max-height: none; }
+}
+
+@media print {
+  .litem { break-inside: avoid; }
+  .no-print, .lr, .lw-grip { display: none !important; }
+  .lw-body, .lc-body { overflow: visible; }
+}

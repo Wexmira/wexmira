@@ -12,6 +12,7 @@ import { useCan } from "../../auth";
 import { useSurvey } from "../../pages/SurveyDetail";
 import { conditionText } from "../../util";
 import { Bars, ChartCard, Columns, Gauge, Pie, Stacked, WordCloud, type Datum } from "./charts";
+import { SavedDashboard as LayoutDashboard } from "./layout/SavedDashboard";
 
 type ChartType = NonNullable<SavedDashboard["charts"]>[string];
 type Status = "partial" | "complete" | "screenout" | "quota_full";
@@ -155,6 +156,9 @@ export function Dashboard() {
   };
 
   if (detail.publishedVersion === null) return <p className="muted">Publish the survey to collect responses; the dashboard appears here.</p>;
+  // A saved dashboard shows its own layout (and its layout editor).
+  const currentDash = saved.find((x) => x.id === current);
+  if (currentDash) return <LayoutDashboard surveyId={detail.id} survey={s} revision={detail.revision} dashboards={saved} current={currentDash} canEdit={canEdit} onOpen={open} reload={reload} />;
   const shown = (data?.questions ?? []).filter((q) => !hiddenQs.includes(q.id));
 
   return (

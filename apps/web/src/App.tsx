@@ -7,6 +7,7 @@ import { Email } from "./pages/Email";
 import { Login } from "./pages/Login";
 import { Respond } from "./pages/Respond";
 import { PreviewFrame } from "./pages/PreviewFrame";
+import { DashboardFrame, SharedDashboard } from "./pages/SharedDashboard";
 import { MediaPage } from "./pages/Media";
 import { SurveyDetail } from "./pages/SurveyDetail";
 import { Surveys } from "./pages/Surveys";
@@ -19,6 +20,9 @@ export function App() {
       <Route path="/s/:id" element={<Respond />} />
       {/* The screenshot renderer's page: one screen, handed over in window.__WX_PREVIEW__. */}
       <Route path="/__preview" element={<PreviewFrame />} />
+      {/* Read-only dashboard links, and the dashboard renderer's page (window.__WX_DASHBOARD__). */}
+      <Route path="/share/d/:token" element={<SharedDashboard />} />
+      <Route path="/__dashboard" element={<DashboardFrame />} />
       <Route
         path="*"
         element={
