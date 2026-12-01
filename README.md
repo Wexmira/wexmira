@@ -4,6 +4,21 @@ Free, open-source survey builder that coding agents can drive. Design surveys (p
 
 > Status (1 Dec 2026): **v0.2.0.** Survey format and engine, web UI (Home, Creator, logic and quotas, theme and screens, translations, preview, versions, responses, results, customisable dashboards, users and roles) in a light/dark design system, an **admin dashboard** (settings for everything, database with backup/restore and engine switching, email queue, API keys and MCP tokens, audit log, system health), **drafts and published versions** (publish v1, v2, v3 with notes, compare, switch the live version back, restore into the draft, unpublish), **survey look by agents** (media library, backgrounds, themes, welcome/end/closed pages, screenshots), **dashboard layouts** (widgets and containers on a grid, tablet/phone sizes, share links, PDFs), email (own mail server, queue, unsubscribes), answer collection, exports (CSV, Excel, SPSS .sav), PDF generation, 6 database engines and an MCP server with 142 tools over stdio or HTTP. Still to come: file uploads, fillable PDFs, a full WCAG 2.2 audit. See [CHANGELOG.md](CHANGELOG.md), [docs/PLAN.md](docs/PLAN.md) and [docs/PROGRESS.md](docs/PROGRESS.md).
 
+## Screenshots
+
+![Three showcase surveys with their own themes: Quillstack Product Pulse, Fernhollow Team Pulse and Kaleido Summit feedback](docs/screenshots/readme/hero-showcase.png)
+
+Three showcase surveys, each designed end to end by an AI agent using only Wexmira's MCP tools: its own theme, original illustrations and backgrounds, designed welcome, thank-you, screen-out, quota-full and closed pages, skip logic, a quota and a mix of question types. **Quillstack Product Pulse** (tech product NPS, CSAT and effort), **Fernhollow Team Pulse** (employee engagement) and **Kaleido Summit** (conference feedback). The brands are made up for the demo.
+
+| | |
+|---|---|
+| ![Question pages on a phone](docs/screenshots/readme/surveys-mobile.png) **On a phone:** question pages of the three surveys and a welcome page at 390 px. | ![A question page, a thank-you page, a quota-full page and a closed page](docs/screenshots/readme/survey-screens.png) **Designed screens:** a question page, a thank-you page, a quota-full page and a closed page with a countdown. |
+| ![Home page](docs/screenshots/readme/app-home.png) **Home:** key numbers, recent surveys, responses over time, quick actions. | ![Survey editor](docs/screenshots/readme/app-editor.png) **Editor:** question toolbox, pages and questions, properties; undo, save draft, publish. |
+| ![Theme designer](docs/screenshots/readme/app-theme.png) **Theme designer:** built-in and saved themes, colours, fonts, header, custom CSS, live preview. | ![Results dashboard with a custom layout](docs/screenshots/readme/app-dashboard.png) **Dashboard:** a custom layout of KPI cards, an NPS gauge, NPS by plan, charts in a card, a cross-tab in tabs. |
+| ![Version history](docs/screenshots/readme/app-versions.png) **Versions:** every published version with its note and responses; make one live again or restore it into the draft. | ![Admin settings](docs/screenshots/readme/app-admin.png) **Admin:** settings for the instance, database, email, users, API keys and MCP tokens, security, storage and more. |
+
+More screenshots (dark mode, every admin page, terminals, earlier versions) are [further down](#more-screenshots).
+
 ## Quick start
 
 Needs **Node 22.12 or newer** (Node 24 LTS is fine; 22.9 to 22.11 also work, the web build only prints a Vite warning) and git. Chrome or Edge is used for PDFs and the browser tests, if installed.
@@ -166,7 +181,7 @@ The UI has no survey logic of its own: every action is a call to `/api/tools/<na
 
 Tables are created and migrated automatically. `npm run db:check` tests a connection; **Admin › Database** (or `npm run db:copy -- <url>`) copies everything to another engine and makes JSON backups; `npm run test:engines` runs the storage and MCP tests on every engine in throwaway Docker containers. Not supported: Oracle, MongoDB, D1/libSQL (yet). Details: [docs/DATABASES.md](docs/DATABASES.md).
 
-## Screenshots
+## More screenshots
 
 ### Live instance, light mode (1 Dec 2026)
 
