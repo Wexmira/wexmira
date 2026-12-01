@@ -8,7 +8,8 @@
  * @supports, @container, @keyframes and @font-face are kept), url() other than
  * https, /media/ and data:image, expression(), javascript:/vbscript:,
  * behavior/-moz-binding, position: fixed (no full-screen overlays), CSS
- * escapes (they hide all of the above) and "</" (it would end a <style> tag).
+ * escapes (they hide all of the above), "</" (it would end a <style> tag) and
+ * + or ~ right after html/body/:root (they would reach the survey's siblings).
  */
 
 const KEEP_AT = ["media", "supports", "container"];
@@ -44,6 +45,12 @@ export function checkCustomCss(css: string): string[] {
     if (c === "}" && --depth < 0) break;
   }
   if (depth !== 0) out.push("Braces { } don't balance.");
+  else
+    scopeBlock(text, "", (sel) => {
+      const rest = rootRest(sel);
+      if (rest !== null && leavesRoot(rest)) out.push(`'${sel.slice(0, 60)}' would style elements next to the survey: + and ~ can't follow html, body or :root.`);
+      return sel;
+    });
   return [...new Set(out)];
 }
 
@@ -64,10 +71,37 @@ function splitSelectors(s: string): string[] {
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 
+/** For a selector starting with :root, html or body: the rest after them (else null). */
+function rootRest(sel: string): string | null {
+  const m = /^(:root|html|body)\b(.*)$/i.exec(sel);
+  return m ? m[2]!.replace(/^\s*body\b/i, "") : null;
+}
+
+/**
+ * True when the rest after the root reaches the root's siblings: a + or ~
+ * combinator right after the root's own part (body + div, html:not(.x) ~ p)
+ * or inside :has() on the root (body:has(+ div)).
+ */
+function leavesRoot(rest: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < rest.length; i++) {
+    const c = rest[i]!;
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if (c === "+" || c === "~") {
+      if (depth === 0 || /:has\(/i.test(rest.slice(0, i))) return true;
+    } else if (depth === 0 && (/\s/.test(c) || c === ">")) {
+      const next = rest.slice(i).trimStart()[0];
+      return next === "+" || next === "~";
+    }
+  }
+  return false;
+}
+
 function scopeSelector(sel: string, scope: string): string {
   // :root, html and body mean the survey's root here.
-  const m = /^(:root|html|body)\b(.*)$/i.exec(sel);
-  if (m) return `${scope}${m[2]!.replace(/^\s*body\b/i, "")}`;
+  const rest = rootRest(sel);
+  if (rest !== null) return `${scope}${rest}`;
   return `${scope} ${sel}`;
 }
 
@@ -88,7 +122,7 @@ function blockEnd(text: string, open: number): number {
   return text.length;
 }
 
-function scopeBlock(text: string, scope: string): string {
+function scopeBlock(text: string, scope: string, visit: (sel: string, scope: string) => string = scopeSelector): string {
   let out = "";
   let i = 0;
   while (i < text.length) {
@@ -101,11 +135,11 @@ function scopeBlock(text: string, scope: string): string {
     if (!prelude) continue;
     if (prelude.startsWith("@")) {
       const name = /^@([A-Za-z-]+)/.exec(prelude)?.[1]?.toLowerCase() ?? "";
-      if (KEEP_AT.includes(name)) out += `${prelude}{${scopeBlock(body, scope)}}\n`;
+      if (KEEP_AT.includes(name)) out += `${prelude}{${scopeBlock(body, scope, visit)}}\n`;
       else if (VERBATIM_AT.includes(name)) out += `${prelude}{${body}}\n`;
       continue; // anything else was refused by checkCustomCss
     }
-    out += `${splitSelectors(prelude).map((s) => scopeSelector(s, scope)).join(", ")}{${body.trim()}}\n`;
+    out += `${splitSelectors(prelude).map((s) => visit(s, scope)).join(", ")}{${body.trim()}}\n`;
   }
   return out;
 }

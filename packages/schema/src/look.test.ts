@@ -32,12 +32,22 @@ test("custom CSS: harmless rules are scoped, dangerous ones refused", () => {
     [".a { color: red } </style><script>alert(1)</script>", /'<\/'/],
     ["@font-feature-values Font { }", /@font-feature-values/],
     [".a { color: red", /Braces/],
+    // QA21-1: + and ~ after the root would reach the survey's siblings
+    ["body + div { color: red }", /next to the survey/],
+    ["html ~ div { color: red }", /next to the survey/],
+    [":root + * { color: red }", /next to the survey/],
+    ["body:has(+ div) { color: red }", /next to the survey/],
+    ["html body+div { color: red }", /next to the survey/],
+    ["body:not(.x) ~ p { color: red }", /next to the survey/],
+    ["@media (min-width: 1px) { .a { color: red } body ~ div { color: red } }", /next to the survey/],
   ];
   for (const [css, why] of bad) {
     const problems = checkCustomCss(css);
     assert.ok(problems.some((p) => why.test(p)), `${css} -> ${problems.join(" | ")}`);
     assert.equal(scopeCss(css, ".s"), "", "refused CSS never runs");
   }
+  // Siblings inside the survey are fine.
+  assert.deepEqual(checkCustomCss("body .a + .b { color: red } html > .x ~ .y { color: red } .a:has(+ .b) { color: red } body:nth-child(2n+1) .q { color: red }"), []);
   // https pictures, media library pictures and data:image URLs are fine.
   assert.deepEqual(checkCustomCss(".a { background: url(https://cdn.example/x.png) } .b { background: url('/media/abc') } .c { background: url(data:image/png;base64,AAAA) }"), []);
 });
