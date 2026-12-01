@@ -52,3 +52,16 @@ test("results report: ranking table with score and positions", () => {
   assert.ok(h.includes("Top 2 ranking"));
   assert.match(h, /<td>Delta<\/td><td>2<\/td><td>1<\/td><td>2<\/td><td>2<\/td><td>0<\/td>/, "Delta: score 2, mean rank 1, ranked by 2, #1 = 2, #2 = 0");
 });
+
+test("QA 2 Dec: results report says '1 point' for a top-1 ranking, uses the survey language and an entity dash for unranked items", () => {
+  const one: Survey = { schemaVersion: 1, title: "One", pages: [{ id: "p", questions: [{ id: "t1", type: "ranking", title: "Top one", rankMode: "top", rankTop: 1, options: items }] }] };
+  const rows: ExportResponse[] = [{ id: "a", status: "complete", startedAt: "", completedAt: "", language: "en", answers: { t1: ["i2"] } }];
+  const h = resultsHtml(one, { total: 1, ...analyze(one, rows, ["t1"]) });
+  assert.ok(h.includes("rank 1 earns 1 point,"), "singular");
+  assert.ok(!h.includes("1 points"));
+  assert.match(h, /<td>Alpha<\/td><td>0<\/td><td>&ndash;<\/td>/, "nobody ranked Alpha: mean rank shows an HTML-entity dash");
+  const si: Survey = { ...one, defaultLanguage: "si", languages: ["si"] } as Survey;
+  const hs = resultsHtml(si, { total: 1, ...analyze(si, rows, ["t1"]) });
+  assert.ok(hs.includes("ඉහළම 1 පෙළගැස්ම"), "Sinhala summary");
+  assert.ok(!/Top 1 ranking|earns/.test(hs), "no English summary in a Sinhala survey");
+});

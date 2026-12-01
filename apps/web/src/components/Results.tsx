@@ -1,6 +1,7 @@
 /** Results summary: response counts, completion rate, quotas and one chart per question (response_stats). */
 import { useEffect, useState } from "react";
 import { errorText, tool } from "../api";
+import { defaultLanguage, rankingResultSummary } from "@wexmira/schema";
 import { useSurvey } from "../pages/SurveyDetail";
 
 interface Stats {
@@ -101,7 +102,7 @@ export function Results() {
                 )}
               </div>
             )}
-            {q.ranking ? <RankingTable r={q.ranking} answered={q.answered} /> : q.counts && <Bars rows={q.counts} total={Math.max(1, q.answered)} vertical={q.kind === "scale"} />}
+            {q.ranking ? <RankingTable r={q.ranking} answered={q.answered} lang={defaultLanguage(detail.survey)} /> : q.counts && <Bars rows={q.counts} total={Math.max(1, q.answered)} vertical={q.kind === "scale"} />}
             {q.matrix && (
               <table className="table compact heat">
                 <thead>
@@ -182,13 +183,13 @@ function Bars({ rows, total, vertical }: { rows: { id: string; label: string; co
 }
 
 /** Ranking results: items by score (rank 1 = most points), mean rank and how many put each item at each position. */
-function RankingTable({ r, answered }: { r: Ranking; answered: number }) {
+function RankingTable({ r, answered, lang }: { r: Ranking; answered: number; lang: string }) {
   const cols = Math.min(r.positions, 10);
   const max = Math.max(0.01, ...r.items.map((i) => i.score));
   const items = [...r.items].sort((a, b) => b.score - a.score);
   return (
     <div className="ranking-results">
-      <p className="muted small">{r.mode === "top" ? `Top ${r.positions} ranking` : `Full ranking of ${r.positions} items`} · score: rank 1 earns {r.positions} points, unranked 0.</p>
+      <p className="muted small">{rankingResultSummary(lang, r.mode, r.positions)}</p>
       {items.map((it, i) => (
         <div key={it.id} className="hbar-row">
           <span className="hbar-label" title={it.label}>

@@ -34,6 +34,12 @@ export function rankingMessage(l: RankLimits): string {
   return l.min === l.max ? `Rank ${l.max} options` : `Rank ${l.min} to ${l.max} options`;
 }
 
+/** The results line above a ranking table ("Top 3 ranking. Score: rank 1 earns 3 points, ..."), in the survey's language and singular for 1. */
+export function rankingResultSummary(lang: string, mode: "all" | "top", positions: number): string {
+  const what = uiText(lang, mode === "top" ? "rankResultTop" : "rankResultAll", { n: positions });
+  return `${what}. ${positions === 1 ? uiText(lang, "rankScore1") : uiText(lang, "rankScore", { n: positions })}`;
+}
+
 /** What the respondent is asked to do, in their language. */
 export function rankingInstruction(lang: string, l: RankLimits): string {
   if (l.mode === "all") return uiText(lang, "rankAll", { n: l.of });

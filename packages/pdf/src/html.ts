@@ -4,7 +4,7 @@
  * (no browser); pdf.ts prints the HTML with headless Chrome/Edge, which shapes
  * Sinhala and Tamil correctly.
  */
-import { allQuestions, choiceInstruction, choiceOptions, defaultLanguage, newContext, pageItems, pipe, rankingInstruction, rankingLimits, text, type AnswerValue, type ChoiceQuestion, type Condition, type Question, type Survey } from "@wexmira/schema";
+import { allQuestions, choiceInstruction, choiceOptions, defaultLanguage, newContext, pageItems, pipe, rankingInstruction, rankingLimits, rankingResultSummary, text, type AnswerValue, type ChoiceQuestion, type Condition, type Question, type Survey } from "@wexmira/schema";
 import type { QuestionAnalysis } from "@wexmira/exports";
 
 export interface PrintOptions {
@@ -307,7 +307,7 @@ export function resultsHtml(s: Survey, a: { base: number; total: number; questio
       if (q.nps) body += `<div class="kpis"><div class="kpi">NPS<b>${q.nps.value ?? "–"}</b><span class="small">${q.nps.ci ? `95% CI ${q.nps.ci[0]} to ${q.nps.ci[1]}` : ""}</span></div><div class="kpi">Promoters<b>${q.nps.promoters}%</b></div><div class="kpi">Passives<b>${q.nps.passives}%</b></div><div class="kpi">Detractors<b>${q.nps.detractors}%</b></div></div>`;
       if (q.csat) body += `<div class="kpis"><div class="kpi">CSAT<b>${q.csat.value ?? "–"}%</b><span class="small">${q.csat.ci ? `95% CI ${q.csat.ci[0]}–${q.csat.ci[1]}` : ""}</span></div></div>`;
       if (q.numeric?.mean != null && !q.nps) body += `<p class="small">Mean ${q.numeric.mean}${q.numeric.ci ? ` (95% CI ${q.numeric.ci[0]}–${q.numeric.ci[1]})` : ""} · median ${q.numeric.median} · n ${q.numeric.n}</p>`;
-      if (q.ranking) body += rankingTable(q.ranking);
+      if (q.ranking) body += rankingTable(q.ranking, lang);
       else if (q.counts) body += q.counts.map((c) => bar(c.label, c.percent, `${c.percent}% (${c.count})`)).join("");
       if (q.matrix)
         body += `<table class="grid"><thead><tr><th></th>${q.matrix.columns.map((c) => `<th>${esc(c.label)}</th>`).join("")}</tr></thead><tbody>${q.matrix.rows
@@ -327,13 +327,12 @@ export function resultsHtml(s: Survey, a: { base: number; total: number; questio
 }
 
 /** Ranking results: items by score with mean rank and how many put them at each position (top N, or every rank up to 10). */
-function rankingTable(r: NonNullable<QuestionAnalysis["ranking"]>): string {
+function rankingTable(r: NonNullable<QuestionAnalysis["ranking"]>, lang: string): string {
   const cols = Math.min(r.positions, 10);
   const head = Array.from({ length: cols }, (_, i) => `<th>#${i + 1}</th>`).join("");
   const rows = [...r.items]
     .sort((a, b) => b.score - a.score)
-    .map((it) => `<tr><td>${esc(it.label)}</td><td>${it.score}</td><td>${it.meanRank ?? "–"}</td><td>${it.ranked}</td>${it.byPosition.slice(0, cols).map((n) => `<td>${n}</td>`).join("")}</tr>`)
+    .map((it) => `<tr><td>${esc(it.label)}</td><td>${it.score}</td><td>${it.meanRank ?? "&ndash;"}</td><td>${it.ranked}</td>${it.byPosition.slice(0, cols).map((n) => `<td>${n}</td>`).join("")}</tr>`)
     .join("");
-  const what = r.mode === "top" ? `Top ${r.positions} ranking` : `Full ranking of ${r.positions} items`;
-  return `<p class="small">${what}. Score: rank 1 earns ${r.positions} points, unranked 0, averaged over respondents.</p><table class="grid"><thead><tr><th>Item</th><th>Score</th><th>Mean rank</th><th>Ranked by</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  return `<p class="small">${esc(rankingResultSummary(lang, r.mode, r.positions))}</p><table class="grid"><thead><tr><th>Item</th><th>Score</th><th>Mean rank</th><th>Ranked by</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
 }
