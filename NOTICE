@@ -1,0 +1,19 @@
+Wexmira
+Copyright 2026 Inceptcia
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party software:
+
+  Inter font (bundled in the web app via @fontsource-variable/inter)
+  Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+  Licensed under the SIL Open Font License, Version 1.1.
+  See licenses/fonts/Inter-OFL.txt.
+
+  Fraunces font (bundled in the web app via @fontsource-variable/fraunces)
+  Copyright 2020 The Fraunces Project Authors (https://github.com/undercasetype/Fraunces)
+  Licensed under the SIL Open Font License, Version 1.1.
+  See licenses/fonts/Fraunces-OFL.txt.
+
+Other third-party npm packages used at run time, with their licences, are
+listed in THIRD_PARTY_LICENSES.md.
