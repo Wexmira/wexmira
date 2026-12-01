@@ -169,7 +169,7 @@ test("overview, health and the audit log", async () => {
 
 test("database page: engine, migrations, connection test from fields, backup, copy to another database, restore", async () => {
   const db = (await admin("GET", "/api/admin/database")).body;
-  assert.deepEqual([db.engine, db.configuredBy, db.migrations.latest, db.migrations.pending], ["sqlite", "WEXMIRA_DB_URL", 6, []]);
+  assert.deepEqual([db.engine, db.configuredBy, db.migrations.latest, db.migrations.pending], ["sqlite", "WEXMIRA_DB_URL", 7, []]);
   assert.equal(db.engines.length, 6);
 
   assert.equal(connectionUrl({ engine: "postgres", host: "db.local", database: "wx", user: "ana", password: "p@ss word" }), "postgres://ana:p%40ss%20word@db.local:5432/wx");
@@ -180,7 +180,7 @@ test("database page: engine, migrations, connection test from fields, backup, co
   assert.ok(!JSON.stringify(r.body).includes("topsecretpw"), "no password in the reply");
   assert.equal(r.body.envLine, "WEXMIRA_DB_URL=postgres://u:***@127.0.0.1:1/wx");
   r = await admin("POST", "/api/admin/database/test", { engine: "sqlite", path: join(dir, "main.db") });
-  assert.deepEqual([r.body.ok, r.body.contents, r.body.migrations.at(-1)], [true, "wexmira", 6]);
+  assert.deepEqual([r.body.ok, r.body.contents, r.body.migrations.at(-1)], [true, "wexmira", 7]);
 
   const backup = await admin("GET", "/api/admin/database/backup");
   assert.match(backup.headers.get("content-disposition")!, /wexmira-backup-.*\.json/);

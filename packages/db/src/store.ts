@@ -159,6 +159,22 @@ export interface UserRow {
   lastLoginAt: string | null;
 }
 
+/** A read-only link to a saved dashboard. */
+export interface DashboardShareRow {
+  id: string;
+  surveyId: string;
+  dashboardId: string;
+  label: string | null;
+  /** First characters of the token, to recognise it. */
+  prefix: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  lastViewedAt: string | null;
+  views: number;
+}
+
 export interface ApiTokenRow {
   id: string;
   name: string;
@@ -642,6 +658,7 @@ export class Store {
       await q.deleteFrom("responses").where("survey_id", "=", id).execute();
       await q.deleteFrom("survey_versions").where("survey_id", "=", id).execute();
       await q.deleteFrom("survey_events").where("survey_id", "=", id).execute();
+      await q.deleteFrom("dashboard_shares").where("survey_id", "=", id).execute();
       await q.deleteFrom("surveys").where("id", "=", id).execute();
       return { responses: Number(n?.n ?? 0) };
     });
@@ -1900,6 +1917,77 @@ export class Store {
     if (row.revokedAt || (row.expiresAt && row.expiresAt <= new Date().toISOString()) || (kind && row.kind !== kind)) return null;
     // Write "last used" at most once a minute per token.
     if (!row.lastUsedAt || Date.now() - Date.parse(row.lastUsedAt) > 60_000) await this.db.updateTable("api_keys").set({ last_used_at: new Date().toISOString() }).where("id", "=", row.id).execute();
+    return row;
+  }
+
+  // -------------------------------------------------------------------------
+  // Read-only dashboard links
+  // -------------------------------------------------------------------------
+
+  private shareRow(r: Row): DashboardShareRow {
+    return {
+      id: String(r.id),
+      surveyId: String(r.survey_id),
+      dashboardId: String(r.dashboard_id),
+      label: str(r.label),
+      prefix: str(r.prefix),
+      createdAt: String(r.created_at),
+      createdBy: str(r.created_by),
+      expiresAt: str(r.expires_at),
+      revokedAt: str(r.revoked_at),
+      lastViewedAt: str(r.last_viewed_at),
+      views: Number(r.views ?? 0),
+    };
+  }
+
+  /** A new read-only link to a dashboard; the plain token is returned once and never stored. */
+  async createDashboardShare(s: { surveyId: string; dashboardId: string; label?: string | null; expiresAt?: string | null; createdBy?: string }): Promise<{ token: string; row: DashboardShareRow }> {
+    await this.getSurveyRow(s.surveyId);
+    if (s.label && s.label.length > 120) throw new StoreError("The label can be up to 120 characters");
+    if (s.expiresAt && (Number.isNaN(Date.parse(s.expiresAt)) || Date.parse(s.expiresAt) <= Date.now())) throw new StoreError("expiresAt must be a future date");
+    const token = `wxd_${randomBytes(24).toString("base64url")}`;
+    const id = randomUUID();
+    await this.db
+      .insertInto("dashboard_shares")
+      .values({
+        id,
+        token_hash: tokenHash(token),
+        prefix: token.slice(0, 10),
+        survey_id: s.surveyId,
+        dashboard_id: s.dashboardId,
+        label: s.label?.trim() || null,
+        created_at: now(),
+        created_by: s.createdBy ?? null,
+        expires_at: s.expiresAt ? new Date(s.expiresAt).toISOString() : null,
+        views: 0,
+      })
+      .execute();
+    return { token, row: this.shareRow(await this.db.selectFrom("dashboard_shares").selectAll().where("id", "=", id).executeTakeFirstOrThrow()) };
+  }
+
+  async listDashboardShares(surveyId: string, opts: { dashboardId?: string; includeRevoked?: boolean } = {}): Promise<DashboardShareRow[]> {
+    let qb = this.db.selectFrom("dashboard_shares").selectAll().where("survey_id", "=", surveyId);
+    if (opts.dashboardId) qb = qb.where("dashboard_id", "=", opts.dashboardId);
+    if (!opts.includeRevoked) qb = qb.where("revoked_at", "is", null);
+    return (await qb.orderBy("created_at", "desc").execute()).map((r) => this.shareRow(r));
+  }
+
+  async revokeDashboardShare(id: string, surveyId?: string): Promise<DashboardShareRow> {
+    let qb = this.db.updateTable("dashboard_shares").set({ revoked_at: now() }).where("id", "=", id).where("revoked_at", "is", null);
+    if (surveyId) qb = qb.where("survey_id", "=", surveyId);
+    const r = await qb.executeTakeFirst();
+    if (Number(r.numUpdatedRows) === 0) throw new StoreError(`No active dashboard link '${id}'`, "not_found");
+    return this.shareRow(await this.db.selectFrom("dashboard_shares").selectAll().where("id", "=", id).executeTakeFirstOrThrow());
+  }
+
+  /** The link's row when the token is valid (known, not revoked, not expired); counts the view. */
+  async dashboardShare(token: string, opts: { count?: boolean } = {}): Promise<DashboardShareRow | null> {
+    if (!/^wxd_[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
+    const r = await this.db.selectFrom("dashboard_shares").selectAll().where("token_hash", "=", tokenHash(token)).executeTakeFirst();
+    if (!r) return null;
+    const row = this.shareRow(r);
+    if (row.revokedAt || (row.expiresAt && row.expiresAt <= new Date().toISOString())) return null;
+    if (opts.count !== false) await this.db.updateTable("dashboard_shares").set({ views: row.views + 1, last_viewed_at: new Date().toISOString() }).where("id", "=", row.id).execute();
     return row;
   }
 

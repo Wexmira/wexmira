@@ -14,7 +14,7 @@ import { Store } from "./store.js";
 import { backupDatabase, copyDatabase, restoreDatabase } from "./transfer.js";
 
 /** Child tables first, so deletes and drops never break a foreign key. */
-export const TABLES = ["media", "themes", "survey_events", "settings", "sessions", "users", "audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "survey_links", "responses", "survey_versions", "surveys"];
+export const TABLES = ["dashboard_shares", "media", "themes", "survey_events", "settings", "sessions", "users", "audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "survey_links", "responses", "survey_versions", "surveys"];
 
 /** Remove every Wexmira table (test databases only). */
 export async function dropAll(target: string): Promise<void> {
@@ -84,10 +84,10 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       const store = await fresh();
       const info = await store.ping();
       assert.ok(info.version.length > 0);
-      assert.deepEqual(await store.migrations(), [1, 2, 3, 4, 5, 6]);
+      assert.deepEqual(await store.migrations(), [1, 2, 3, 4, 5, 6, 7]);
       if (reopen) {
         const again = await reopen();
-        assert.deepEqual(await again.migrations(), [1, 2, 3, 4, 5, 6]);
+        assert.deepEqual(await again.migrations(), [1, 2, 3, 4, 5, 6, 7]);
         await again.close();
       }
       await store.close();
@@ -629,6 +629,34 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       // An expired token stops working.
       await store.db.updateTable("api_keys").set({ expires_at: new Date(Date.now() - 1000).toISOString() }).where("id", "=", m.row.id).execute();
       assert.equal(await store.tokenCaller(m.token, "mcp"), null);
+      await store.close();
+    });
+
+    test("read-only dashboard links: hashed tokens, expiry, revoke, views, cascade with the survey", async () => {
+      const store = await fresh();
+      await store.createSurvey(quotaSurvey);
+      const a = await store.createDashboardShare({ surveyId: "qs", dashboardId: "exec", label: "Board", createdBy: "web:a@x.org" });
+      assert.match(a.token, /^wxd_[A-Za-z0-9_-]{32}$/);
+      assert.equal(a.row.prefix, a.token.slice(0, 10));
+      const stored = JSON.stringify(await store.db.selectFrom("dashboard_shares").selectAll().execute());
+      assert.ok(!stored.includes(a.token), "only the hash is stored");
+      assert.equal((await store.dashboardShare(a.token))!.dashboardId, "exec");
+      assert.equal((await store.dashboardShare(a.token, { count: false }))!.views, 1);
+      assert.equal(await store.dashboardShare("wxd_" + "x".repeat(32)), null);
+      assert.equal(await store.dashboardShare("nonsense"), null);
+      await assert.rejects(store.createDashboardShare({ surveyId: "qs", dashboardId: "exec", expiresAt: "2020-01-01" }), /future/);
+      await assert.rejects(store.createDashboardShare({ surveyId: "ghost", dashboardId: "exec" }), /ghost/);
+      const b = await store.createDashboardShare({ surveyId: "qs", dashboardId: "other" });
+      assert.deepEqual((await store.listDashboardShares("qs", { dashboardId: "exec" })).map((r) => r.label), ["Board"]);
+      await store.revokeDashboardShare(a.row.id);
+      assert.equal(await store.dashboardShare(a.token), null);
+      await assert.rejects(store.revokeDashboardShare(a.row.id), /No active dashboard link/);
+      assert.equal((await store.listDashboardShares("qs")).length, 1);
+      assert.equal((await store.listDashboardShares("qs", { includeRevoked: true })).length, 2);
+      await store.db.updateTable("dashboard_shares").set({ expires_at: new Date(Date.now() - 1000).toISOString() }).where("id", "=", b.row.id).execute();
+      assert.equal(await store.dashboardShare(b.token), null, "expired");
+      await store.deleteSurvey("qs");
+      assert.equal((await store.db.selectFrom("dashboard_shares").selectAll().execute()).length, 0, "deleted with the survey");
       await store.close();
     });
 

@@ -21,6 +21,7 @@ export const BACKUP_TABLES = [
   "surveys",
   "survey_versions",
   "survey_events",
+  "dashboard_shares",
   "responses",
   "quota_counts",
   "survey_links",

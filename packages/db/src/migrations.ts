@@ -490,6 +490,29 @@ ALTER TABLE responses ADD COLUMN meta_json TEXT;
         .execute();
     },
   },
+  {
+    id: 7,
+    // Read-only links to a saved dashboard (the token itself is never stored, only its SHA-256 hash).
+    up: async (db, d) => {
+      const T = columnTypes(d);
+      await table(db, d, "dashboard_shares")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("token_hash", T.id, nn)
+        .addColumn("prefix", T.short)
+        .addColumn("survey_id", T.id, (c) => c.notNull().references("surveys.id").onDelete("cascade"))
+        .addColumn("dashboard_id", T.id, nn)
+        .addColumn("label", T.short)
+        .addColumn("created_at", T.short, nn)
+        .addColumn("created_by", T.short)
+        .addColumn("expires_at", T.short)
+        .addColumn("revoked_at", T.short)
+        .addColumn("last_viewed_at", T.short)
+        .addColumn("views", T.int)
+        .execute();
+      await db.schema.createIndex("dashboard_shares_token").on("dashboard_shares").column("token_hash").unique().execute();
+      await db.schema.createIndex("dashboard_shares_survey").on("dashboard_shares").columns(["survey_id", "dashboard_id"]).execute();
+    },
+  },
 ];
 
 /** Add nullable columns (SQL Server writes "ADD col" in one statement; the others one ALTER per column). */
