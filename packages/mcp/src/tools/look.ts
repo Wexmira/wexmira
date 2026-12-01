@@ -12,7 +12,7 @@ import { readFile, stat } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import { decodeBase64, type MediaRow } from "@wexmira/db";
 import { PdfUnavailable, screenshotSurvey, webBuildReady } from "@wexmira/pdf";
-import { Background, ContentBlock, Id, ImageUrl, LocalizedText, LanguageCode, PageButton, QuestionImage, Theme, ops, scopeCss, checkCustomCss, type Survey } from "@wexmira/schema";
+import { Background, ContentBlock, Id, ImageUrl, LocalizedText, LanguageCode, PageButton, QuestionImage, RedirectUrl, Theme, ops, scopeCss, checkCustomCss, type Survey } from "@wexmira/schema";
 import { z } from "zod";
 import { edit, ToolError, type Ctx } from "../context.js";
 import { FetchImageError, fetchImage } from "../fetch-image.js";
@@ -257,7 +257,7 @@ export function lookTools(ctx: Ctx) {
         kind: nullable(z.enum(["complete", "screenout", "quota_full"])),
         title: LocalizedText.optional(),
         message: nullable(LocalizedText),
-        redirectUrl: nullable(z.string().url()),
+        redirectUrl: nullable(RedirectUrl),
         redirectDelaySeconds: nullable(z.number().int().min(0).max(120)),
         showCountdown: nullable(z.boolean()),
         ...screenFields,

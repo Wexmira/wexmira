@@ -13,7 +13,7 @@
  * warnings instead of being dropped silently.
  */
 import { FUNCTIONS, printExpr, type Expr } from "./expression.js";
-import { SCHEMA_VERSION, type Condition, type Ending, type LogicRule, type Page, type Question, type Survey } from "./survey.js";
+import { RedirectUrl, SCHEMA_VERSION, type Condition, type Ending, type LogicRule, type Page, type Question, type Survey } from "./survey.js";
 
 type LocalizedText = string | Record<string, string>;
 // SurveyJS JSON is untyped input: read it defensively.
@@ -705,7 +705,10 @@ export function importSurveyJs(input: unknown, opts: { id?: string } = {}): Impo
 
   // ---- endings --------------------------------------------------------------
   const endings: Ending[] = [{ id: toId("thanks", "e"), kind: "complete", title: "Thank you!", ...(src.completedHtml ? { message: plain(text(src.completedHtml))! } : {}) }];
-  if (src.navigateToUrl) endings[0]!.redirectUrl = src.navigateToUrl;
+  if (src.navigateToUrl) {
+    if (RedirectUrl.safeParse(src.navigateToUrl).success) endings[0]!.redirectUrl = src.navigateToUrl;
+    else warnings.push(`navigateToUrl "${String(src.navigateToUrl).slice(0, 80)}" was skipped: only http(s) redirects are allowed.`);
+  }
   const last = pages[pages.length - 1]!;
   const addRule = (page: Page, rule: LogicRule) => (page.logic ??= []).push(rule);
   (Array.isArray(src.completedHtmlOnCondition) ? src.completedHtmlOnCondition : []).forEach((c: J, i: number) => {

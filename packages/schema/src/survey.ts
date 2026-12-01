@@ -51,6 +51,13 @@ export const ImageUrl = z
   )
   .describe("Picture: a media library path from upload_image (/media/<id>), an https URL, or a small data:image URL.");
 
+/** Where an end page sends respondents: only http(s) (javascript:, data:, file: ... are refused). */
+export const RedirectUrl = z
+  .string()
+  .max(2000)
+  .refine((v) => /^https?:\/\//i.test(v) && URL.canParse(v), "Use an http(s) URL")
+  .describe("http(s) URL to send respondents to after this end page.");
+
 /** Reserved option id used when a choice question has allowOther. */
 export const OTHER_OPTION_ID = "other";
 
@@ -744,7 +751,7 @@ export const Ending = z
       .describe("screenout = disqualified, quota_full = the respondent's quota cell is full. Default complete."),
     title: LocalizedText,
     message: LocalizedText.optional(),
-    redirectUrl: z.string().url().optional(),
+    redirectUrl: RedirectUrl.optional(),
     redirectDelaySeconds: z.number().int().min(0).max(120).optional().describe("Seconds before the redirect. Default 2; 0 = at once."),
     showCountdown: z.boolean().optional().describe("Show 'Taking you on in N s' before the redirect. Default true when redirectDelaySeconds is set."),
     ...screenDesign,

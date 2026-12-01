@@ -5,6 +5,7 @@ import { backgroundRules, contrast, lowButtonContrast, themeColors, themeCss, th
 import * as ops from "./ops.js";
 import { Survey, Theme } from "./survey.js";
 import { validateSurvey } from "./validate.js";
+import { importSurveyJs } from "./import-surveyjs.js";
 
 const base: Survey = {
   schemaVersion: 1,
@@ -120,6 +121,15 @@ test("button text keeps AA contrast on any primary colour unless the theme sets 
   assert.deepEqual(lowButtonContrast({ primaryColor: "#ffd43b" }), []);
   const v = validateSurvey({ schemaVersion: 1, id: "c", title: "C", theme: own, pages: [{ id: "p", questions: [{ id: "q", type: "open_text", title: "Q" }] }] });
   assert.ok(v.warnings.some((w) => w.path === "$.theme.buttonTextColor" && /4\.5:1/.test(w.message)), JSON.stringify(v.warnings));
+});
+
+test("end page redirectUrl is http(s) only (QA21-6)", () => {
+  const withRedirect = (redirectUrl: string) => validateSurvey({ schemaVersion: 1, id: "r", title: "R", pages: [{ id: "p", questions: [{ id: "q", type: "open_text", title: "Q" }] }], endings: [{ id: "e", title: "Bye", redirectUrl }] });
+  for (const u of ["javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<script>alert(1)</script>", "file:///C:/x", "//evil.example/x", "mailto:a@b.c"]) assert.equal(withRedirect(u).ok, false, u);
+  for (const u of ["https://example.com/done?id=1", "http://example.com"]) assert.equal(withRedirect(u).ok, true, u);
+  const imported = importSurveyJs({ navigateToUrl: "javascript:alert(1)", pages: [{ elements: [{ type: "text", name: "q" }] }] });
+  assert.equal(imported.survey.endings?.[0]?.redirectUrl, undefined);
+  assert.ok(imported.warnings.some((w) => /navigateToUrl/.test(w)));
 });
 
 test("design ops: theme patch, backgrounds, screens, pictures, templates", () => {

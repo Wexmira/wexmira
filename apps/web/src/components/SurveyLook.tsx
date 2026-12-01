@@ -237,7 +237,8 @@ export function RedirectNotice({ ending, ui, live }: { ending: Ending; ui: (key:
   const delay = ending.redirectDelaySeconds ?? 2;
   const [left, setLeft] = useState(delay);
   useEffect(() => {
-    if (!live || !ending.redirectUrl) return;
+    // Only http(s): the schema refuses other schemes, this also guards versions saved before it did.
+    if (!live || !ending.redirectUrl || !/^https?:\/\//i.test(ending.redirectUrl)) return;
     if (left <= 0) {
       location.assign(ending.redirectUrl);
       return;
