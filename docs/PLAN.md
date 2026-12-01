@@ -53,7 +53,7 @@ Panels and panel management, CRM, incentives and payouts, ticketing, in-app/webs
                                ▼
  ┌──────────────┐     ┌──────────────────────┐      ┌───────────────────────┐
  │ apps/web     │     │ packages/mcp         │      │ apps/api              │
- │ Creator      │     │ 61 tools, one per    │      │ public: survey JSON,  │
+ │ Creator      │     │ 81 tools, one per    │      │ public: survey JSON,  │
  │ Runner       │◄───►│ edit operation       │      │ responses, /u/ unsub  │
  │ Dashboard    │ HTTP└──────────┬───────────┘      │ admin: exports, CRUD  │
  └──────┬───────┘                │                  │ + mail worker         │
@@ -131,7 +131,7 @@ Legend: ✅ done (M0 scaffold or M1) · M2–M7 = milestone
 | Preview / test survey | M3 (+ `simulate_response` paths view) |
 | Undo/redo | M3 (ops are pure, so undo = keep previous docs) |
 | Embed code | M2 |
-| Everything above through MCP | ✅ 61 tools today, grows with each milestone |
+| Everything above through MCP | ✅ 81 tools today, grows with each milestone |
 
 ### Dashboard (their paid analytics)
 | Feature | Ours |
@@ -157,7 +157,7 @@ Legend: ✅ done (M0 scaffold or M1) · M2–M7 = milestone
 
 ## 5. MCP tools
 
-The current list (61 tools) is generated from code in **docs/MCP-TOOLS.md** (`npm run docs:tools`). Summary:
+The current list (81 tools) is generated from code in **docs/MCP-TOOLS.md** (`npm run docs:tools`). Summary:
 
 - **Survey design (27):** import_surveyjs_json, duplicate_page, duplicate_question, set_randomization, get_translations, set_translation, plus list_surveys, get_survey, get_survey_format, create_survey (title or full JSON), replace_survey, validate_survey, update_survey_settings, set_welcome_page, add_page, update_page, remove_page, move_page, add_question, update_question, remove_question, move_question, rename_id (updates every reference), set_ending (complete / screenout / quota-full pages), remove_ending, set_variable, set_hidden_field.
 - **Routing and quotas (10):** list_logic, add_logic_rule, update_logic_rule, move_logic_rule, remove_logic_rule, set_display_condition, list_quotas (with live progress), set_quota, remove_quota, simulate_response.
@@ -230,7 +230,7 @@ Wexmira/
   packages/db       SQLite store: surveys/versions, responses, quotas, contacts, lists, suppressions, mail accounts, campaigns, queue, audit
   packages/exports  codebook → CSV, XLSX, SAV
   packages/mail     provider presets, templates (merge tags), queue worker, RFC 8058 headers
-  packages/mcp      MCP server (stdio), 61 tools
+  packages/mcp      MCP server (stdio), 81 tools
   apps/api          HTTP API (public responses, unsubscribe, exports, sign-in, users, /api/tools = MCP tool handlers) + mail worker
   apps/web          web UI: surveys, design editing, logic/quotas, engine preview, responses, results, users
   scripts/          tool-docs.mjs, sample-exports.mjs

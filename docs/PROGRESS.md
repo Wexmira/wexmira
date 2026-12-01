@@ -113,9 +113,35 @@ QA's `packages/mcp/src/qa-flow.test.ts` is now committed and its formula-injecti
 
 QA's `apps/web/tests/qa-api.test.mjs` and `qa-ui.test.mjs` are committed with the former `todo` bugs as real tests (run by hand, see their headers). `npm test`: 89 tests, 88 pass, 1 skipped; `npm run test:ui`: 10/10.
 
-## Next: M2 (respondent runner)
+## 1 Dec 2026: QA retest fix, email and answer collection (Dinuka: email, collection links, then exports)
 
-React runner at `/s/:id` (mobile, accessible, themes, en/si/ta UI strings) built on `runnerState` and the preview's question components, partial save and resume, embed code, Hono server, Streamable HTTP MCP at `/mcp` with API keys, file uploads, choices from REST URLs, input masks.
+**QA retest (all 16 earlier bugs verified):** the one new bug, duplicating a survey whose title is at the 1000-character limit failed (`" (copy)"` pushed it over), is fixed: the copy's title is shortened with "…" (never splitting a surrogate pair). Regression test in the storage suite.
+
+**Email (your own mail server):**
+- Store: edit/remove mail accounts (credentials merged, a login change clears "verified"; removal refused while emails wait), contact lists (counts, rename, delete, remove members), contacts (search, paging, suppression state, GDPR erase), campaigns (list with counts, edit/delete drafts, `done` when nothing is left to send), retry failed emails (attempts reset, suppressed skipped), cancel one queued email, unsuppress (manual and bounce only; people who unsubscribed or complained must opt in themselves).
+- Retries: temporary SMTP errors (4xx) wait 1, 4, 16, 64 min (5 tries); 5xx fail at once; 550 also suppresses the address (bounce). Unchanged, now tested over real SMTP.
+- `SmtpSink` (packages/mail): a small local SMTP server for tests and for trying campaigns without real mail: `npm run mail:sink` (127.0.0.1:2525, any login; add an "Any SMTP server" account with TLS off).
+- MCP, 14 new tools: `update_mail_account`, `remove_mail_account`, `list_contact_lists`, `list_contacts`, `rename_contact_list`, `remove_from_list`, `delete_contact_list`, `delete_contact`, `list_campaigns`, `get_campaign`, `update_campaign`, `delete_campaign`, `retry_failed_emails`, `cancel_email`, `unsuppress_email`; `email_queue_status` lists all rows with times. On the web, account, suppression and erase tools are admin-only.
+- Web UI **Email** section: Campaigns (list; new/edit draft with merge-tag help, schedule, planned reminder; preview in a sandboxed frame; Send with the recipient count; pause/resume/cancel; send reminders; retry failed; queue table with retry/cancel per email; "Process queue now" for admins; refreshes while sending), Contacts (lists sidebar, CSV import by file or paste with header detection, `,` `;` or tab, quoted fields, consent source required, search, remove from list, erase), Mail accounts (provider presets with notes, host/port/TLS, test login with an optional test email, edit, remove), Unsubscribes (list, search, add manual, remove manual/bounce).
+
+**Answer collection:**
+- Collection rules from the survey settings, read from the **draft** so they apply at once without re-publishing: `closeAt`, `responseLimit` (new responses stop; a respondent who already started may finish), `identification` (anonymous = default: responses keep no contact/invite link, the invitation is still marked answered; optional; required = only invitation links), `oneResponsePerPerson` (per invitation link; per device for open links), `savePartial`.
+- Personal links (migration 4, table `survey_links`): one token per contact of a list, for SMS/WhatsApp/print; fills the contact's hidden fields, marked when used. Invitation tokens are now checked against the survey (a token from another survey counts as none).
+- Public API: `GET /api/public/surveys/:id` answers 410 with the reason (closed, close date, limit), 403 for invitation-only without a valid token, 409 when the invitation was already used (one response per person).
+- MCP, 5 new tools: `get_share_links` (link, link with hidden fields and `lang`, iframe embed code, collection status), `set_collection_settings`, `create_personal_links`, `list_personal_links`, `delete_personal_links`.
+- Web: the **respondent page** `/s/:id` (no sign-in; `?t=` invitation, `?<hidden field>=value`, `?lang=`; theme colours, font, logo; language switch; required checks in the browser and on the server; saves each page as a partial and resumes after a reload on the same device; server ending and redirect; "already answered"; closed/invitation-only messages). It shares one runner with the Preview tab. Respondent pages may be embedded (`frame-ancestors *`), the admin app may not.
+- Web: **Collect** tab per survey: status and why it isn't taking responses, share link with copy/open and a builder for hidden fields and language, embed code, collection settings, personal links (create per list, table, CSV download), the survey's email campaigns.
+- Bug found while testing: a partial save (`finished: false`) was stored as complete when the remaining questions were optional, so the next page's save failed with 409. Fixed with a regression test.
+
+Tests: `npm test` 98 (97 pass, 1 skipped: server engines need Docker); `npm run test:ui` 17/17 (`ui.test.mjs` 10, new `collect.test.mjs` 7: SMTP account against the sink, CSV import, a campaign with a 451 retry, one-click unsubscribe, phone widths, the respondent page with resume, Collect tab with personal links and rules). Screenshots: `docs/screenshots/web-email-*.png`, `web-collect.png`, `web-respond-*.png`. MCP: 81 tools.
+
+**QA chunk 12 (email):** `npm run mail:sink` in one terminal, `WEXMIRA_SECRET=<16+ chars> npm start` in another. In the UI: add an "Any SMTP server" account (127.0.0.1, port 2525, TLS off), test it, try a wrong host/port; import contacts by CSV (Sinhala/Tamil names, quoted commas, `;` separators, duplicates, bad emails, an unsubscribed address); campaign drafts (merge tags, unknown tags, no `{{survey_link}}`, schedule in the past/future), preview, send, pause/resume/cancel, reminders, retry and cancel single emails; unsubscribe via the email's link (GET page and one-click POST) and check it never gets mail again; roles (viewer reads only, editor can't touch accounts/suppressions/erase). Same through MCP with the new tools. To test failures, run the sink from code with `rcptReply` (see `apps/web/tests/collect.test.mjs`).
+
+**QA chunk 13 (collection):** respondent page on a phone width and desktop: every question type, required/validation messages, back button, reload mid-way (resume), languages (`?lang=si`), hidden fields from the link and from invitations (invitation wins), endings with redirect, closed/limit/close-date/invitation-only/already-answered pages; Collect tab settings against `get_share_links`; personal links (create twice, CSV, withdraw with `delete_personal_links`, a token from another survey); anonymous vs optional vs required (check `contactId` in `list_responses`); embed the iframe code in a local HTML file.
+
+## Next: exports milestone, then M2 (rest of the respondent runner)
+
+Exports (Dinuka's order): CSV, XLSX and SPSS .sav options (status, date range, labels, language, metadata columns) with an Export page and MCP tools. Then the rest of M2: accessibility pass, en/si/ta UI strings, file uploads, Hono, Streamable HTTP MCP at `/mcp` with API keys, choices from REST URLs, input masks, early quota exit in the runner.
 
 ## Work split for the QA agent (Sonnet 5.5)
 
@@ -132,3 +158,5 @@ Each chunk can be tested on its own through the MCP server (`npm run mcp`, tools
 9. **M0 regression**: publish, quotas, email queue with a fake transport, one-click unsubscribe, API responses.
 10. **Databases**: see the 30 Nov entry above (`npm run test:engines`, MCP server on PostgreSQL and MySQL, text encoding, email case rules, two queue workers).
 11. **Web UI**: see QA chunk 11 in the 1 Dec entry above.
+12. **Email**: see QA chunk 12 in the 1 Dec email and collection entry above.
+13. **Answer collection**: see QA chunk 13 in the same entry.
