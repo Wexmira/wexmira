@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { api, errorText, type User } from "../api";
 import { useAuth } from "../auth";
+import { Check } from "lucide-react";
 import { Brand } from "../components/Brand";
+import { ThemeToggle } from "../components/ui";
 
 /** Sign-in, or (on a new install with no users) creating the first admin. */
 export function Login() {
@@ -29,6 +31,22 @@ export function Login() {
 
   return (
     <div className="login">
+      <section className="login-art" aria-hidden="true">
+        <div className="brand">
+          <Brand size={32} />
+        </div>
+        <h2>Surveys people enjoy answering.</h2>
+        <p>Design questionnaires, route with logic and quotas, collect by link or email, and read the results, here or through your coding agent over MCP.</p>
+        <ul className="login-points">
+          {["Open source and free", "Works with Claude Code, Codex and Antigravity", "CSV, Excel and SPSS exports"].map((t) => (
+            <li key={t}>
+              <Check size={16} /> {t}
+            </li>
+          ))}
+        </ul>
+      </section>
+      <div className="login-side">
+        <ThemeToggle />
       <form className="card login-card" onSubmit={submit}>
         <div className="brand big">
           <Brand size={36} />
@@ -39,6 +57,7 @@ export function Login() {
             {notice}
           </p>
         )}
+        {!setupNeeded && <p className="muted" style={{ marginTop: -8 }}>Welcome back. Sign in to your workspace.</p>}
         {setupNeeded && <p className="muted">This is a new Wexmira install. The first account becomes the admin; add more people later under Users.</p>}
         <label>
           Email
@@ -59,6 +78,7 @@ export function Login() {
           {setupNeeded ? "Create admin and sign in" : "Sign in"}
         </button>
       </form>
+      </div>
     </div>
   );
 }

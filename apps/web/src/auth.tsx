@@ -5,10 +5,9 @@ import { setDateFormat } from "./util";
 /** Brand colour and date format from the instance settings. */
 function applyInstance(i: Instance) {
   const color = typeof i["general.brandColor"] === "string" && /^#[0-9a-f]{6}$/i.test(i["general.brandColor"]) ? i["general.brandColor"] : null;
-  if (color) {
-    document.documentElement.style.setProperty("--brand", color);
-    document.documentElement.style.setProperty("--brand-soft", `${color}1a`);
-  }
+  // The design system derives hover, soft and dark-mode shades from --brand-base.
+  if (color) document.documentElement.style.setProperty("--brand-base", color);
+  else document.documentElement.style.removeProperty("--brand-base");
   setDateFormat(i["localisation.dateFormat"]);
   if (typeof i["general.name"] === "string" && i["general.name"]) document.title = i["general.name"];
 }

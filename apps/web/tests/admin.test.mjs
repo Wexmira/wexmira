@@ -54,7 +54,7 @@ test("general settings apply at once; env-set values are read-only; secrets are 
   await page.getByLabel("Time zone", { exact: true }).selectOption("Asia/Colombo");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByText("Saved.", { exact: true }).waitFor();
-  await page.locator(".topbar .brand", { hasText: "CX Lab" }).waitFor();
+  await page.locator(".sidebar .brand", { hasText: "CX Lab" }).waitFor();
   const brand = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--brand").trim());
   assert.equal(brand, "#0b7a75");
   await page.getByText("set by WEXMIRA_BASE_URL").waitFor();

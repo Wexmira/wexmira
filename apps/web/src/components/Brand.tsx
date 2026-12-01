@@ -8,7 +8,7 @@ export function Brand({ size = 26 }: { size?: number }) {
   return (
     <>
       <img src={logo} alt="" width={size} height={size} style={{ objectFit: "contain" }} />
-      {name}
+      <span className="brand-name">{name}</span>
     </>
   );
 }
