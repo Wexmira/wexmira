@@ -45,6 +45,7 @@ export function mailTools(ctx: Ctx) {
         isDefault: z.boolean().optional(),
       }),
       handler: async (a) => {
+        if (!a.pass && !a.oauth2) throw new ToolError("A password (or app password / API key) or OAuth2 is needed: pass `pass` or `oauth2`. Ask the user for it; don't invent one.");
         const config: SmtpConfig = { user: a.user, ...(a.pass ? { pass: a.pass } : {}), ...(a.oauth2 ? { oauth2: a.oauth2 } : {}), ...(a.host ? { host: a.host } : {}), ...(a.port ? { port: a.port } : {}), ...(a.secure !== undefined ? { secure: a.secure } : {}) };
         const id = await ctx.store.addMailAccount({
           name: a.name,

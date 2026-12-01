@@ -106,6 +106,9 @@ test("quotas, publish, invitations, unsubscribe and exports", async () => {
   const pub = await call<{ version: number; link: string }>("publish_survey", { surveyId: "cx-nps-2027q1", note: "first wave" });
   assert.equal(pub.version, 1);
 
+  // QA: an account without a password or OAuth2 could never log in, so it is refused up front.
+  await assert.rejects(call("add_mail_account", { name: "No login", provider: "smtp", fromEmail: "x@example.com", user: "u" }), /password .*or OAuth2 is needed/);
+  await assert.rejects(call("add_mail_account", { name: "Empty pass", provider: "smtp", fromEmail: "x@example.com", user: "u", pass: "" }), /OAuth2 is needed/);
   const acct = await call<{ id: string }>("add_mail_account", { name: "Work Gmail", provider: "gmail", fromEmail: "cx@example.com", user: "cx@example.com", pass: "app-password", ratePerMinute: 2, isDefault: true });
   const contacts = await call<{ listId: string; imported: number }>("import_contacts", {
     listName: "Q1 customers",
