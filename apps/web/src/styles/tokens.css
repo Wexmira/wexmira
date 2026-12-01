@@ -1,0 +1,162 @@
+/*
+ * Wexmira design tokens: colour, type, spacing (8px grid, 4px half-steps),
+ * radius, shadow and motion, for light and dark mode
+ * (<html data-theme="light|dark">, set by prefs.ts).
+ * The survey look (themeCss in @wexmira/schema) sets --bg, --card, --text,
+ * --muted, --line, --brand, --brand-soft, --field, --on-brand, --error and
+ * --radius on .wx-survey, so every rule that uses them follows a survey's
+ * own theme inside the respondent page and the previews.
+ */
+:root {
+  color-scheme: light;
+  /* Brand: one strong accent (Admin > General > Brand colour sets --brand-base). */
+  --brand-base: #4c4fd9;
+  --brand: var(--brand-base);
+  --brand-hover: color-mix(in oklab, var(--brand) 86%, black);
+  --brand-soft: color-mix(in srgb, var(--brand) 9%, transparent);
+  --brand-line: color-mix(in srgb, var(--brand) 32%, transparent);
+  --brand-ink: color-mix(in oklab, var(--brand) 88%, black);
+  --on-brand: #fff;
+
+  /* Neutrals: calm, slightly cool. */
+  --bg: #f5f6f9;
+  --card: #ffffff;
+  --subtle: #f2f4f7;
+  --hover: #eef0f4;
+  --field: #ffffff;
+  --text: #171a24;
+  --text-2: #3b4252;
+  --muted: #5e6677;
+  --faint: #8a91a1;
+  --line: #e3e6ec;
+  --line-strong: #cfd4dd;
+  --sidebar: #fbfbfd;
+  --overlay: rgba(16, 19, 30, 0.42);
+
+  /* Status colours: ink on a tinted background; both modes keep AA contrast. */
+  --ok: #0f8a5f;
+  --ok-bg: #e5f6ee;
+  --warn: #a35a00;
+  --warn-bg: #fdf1dc;
+  --danger: #c4322b;
+  --danger-bg: #fdeceb;
+  --info: #1f63b8;
+  --info-bg: #e6f0fc;
+  --violet: #7a3fbf;
+  --violet-bg: #f2eafb;
+  --neutral: #4b5363;
+  --neutral-bg: #eef0f3;
+  --error: #c4322b;
+  --error-bg: #fdeceb;
+  /* Older names some components still use. */
+  --green: var(--ok);
+  --amber: #d98a00;
+  --red: var(--danger);
+  --teal: #138a9e;
+
+  /* Type: Inter for the interface, Fraunces for display headings. */
+  --font-sans: "Inter Variable", "Inter", "Segoe UI", system-ui, -apple-system, "Noto Sans Sinhala", "Noto Sans Tamil", sans-serif;
+  --font-display: "Fraunces Variable", "Fraunces", Georgia, "Noto Serif Sinhala", "Noto Sans Sinhala", "Noto Sans Tamil", serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 26px;
+  --fs-3xl: 32px;
+
+  /* Spacing. */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 40px;
+  --s-8: 48px;
+
+  /* Radius, shadow, motion. */
+  --r-sm: 6px;
+  --radius: 10px;
+  --r-lg: 14px;
+  --r-xl: 20px;
+  --r-pill: 999px;
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06);
+  --shadow-md: 0 4px 12px -2px rgba(16, 24, 40, 0.08), 0 2px 4px -2px rgba(16, 24, 40, 0.04);
+  --shadow-lg: 0 20px 40px -12px rgba(16, 24, 40, 0.18), 0 4px 10px -4px rgba(16, 24, 40, 0.06);
+  --focus: 0 0 0 3px color-mix(in srgb, var(--brand) 35%, transparent);
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t-fast: 120ms;
+  --t: 200ms;
+
+  --sidebar-w: 240px;
+  --topbar-h: 60px;
+
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  color: var(--text);
+  background: var(--bg);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --brand: color-mix(in oklab, var(--brand-base) 58%, white);
+  --brand-hover: color-mix(in oklab, var(--brand) 88%, white);
+  --brand-soft: color-mix(in srgb, var(--brand) 15%, transparent);
+  --brand-line: color-mix(in srgb, var(--brand) 40%, transparent);
+  --brand-ink: color-mix(in oklab, var(--brand) 85%, white);
+  --on-brand: #0e0f1d;
+
+  --bg: #0e1016;
+  --card: #161922;
+  --subtle: #1b1f2a;
+  --hover: #222736;
+  --field: #12151d;
+  --text: #e8eaf1;
+  --text-2: #c7cbd6;
+  --muted: #9ba2b4;
+  --faint: #737b8e;
+  --line: #262b38;
+  --line-strong: #353b4b;
+  --sidebar: #12141c;
+  --overlay: rgba(3, 4, 10, 0.62);
+
+  --ok: #4fd1a0;
+  --ok-bg: rgba(52, 199, 140, 0.13);
+  --warn: #f2b65a;
+  --warn-bg: rgba(242, 170, 60, 0.13);
+  --danger: #ff8f87;
+  --danger-bg: rgba(255, 110, 100, 0.13);
+  --info: #79b4ff;
+  --info-bg: rgba(90, 160, 255, 0.13);
+  --violet: #c4a0ff;
+  --violet-bg: rgba(170, 120, 255, 0.14);
+  --neutral: #b4bac8;
+  --neutral-bg: rgba(160, 170, 190, 0.12);
+  --error: #ff8f87;
+  --error-bg: #2c1618;
+  --amber: #f2b65a;
+  --teal: #5cc8d8;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 6px 16px -4px rgba(0, 0, 0, 0.5), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 24px 48px -12px rgba(0, 0, 0, 0.65), 0 4px 10px -4px rgba(0, 0, 0, 0.4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+@keyframes wx-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes wx-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes wx-screen { from { opacity: 0; transform: translateX(6px); } to { opacity: 1; transform: none; } }
+@keyframes wx-pop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes wx-toast { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes wx-slide { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes wx-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
