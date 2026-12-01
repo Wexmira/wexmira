@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   DashboardLayout,
+  LAYOUT_MAX_SPAN,
   addLayoutItem,
   compactLayout,
   dashboardLayout,
@@ -189,4 +190,13 @@ test("dashboards: a default layout from the saved questions, layout checks, rena
   assert.equal(JSON.stringify(r).includes('"role"'), false);
   assert.equal((findLayoutItem(r, "x")!.item as { column?: string }).column, "position");
   assert.equal((findLayoutItem(r, "y")!.item as { segment?: string }).segment, "position");
+});
+
+test("layout: a typed height above the 200-row cap is clamped (QA final pass bug 4), so the layout still saves", () => {
+  let l: DashboardLayout = normalizeLayout({ items: [w("a")] });
+  l = resizeLayoutItem(l, "a", { h: 500 });
+  assert.equal(at(resolveLayout(l), "a").h, LAYOUT_MAX_SPAN);
+  l = resizeLayoutItem(l, "a", { h: 900, breakpoint: "tablet" });
+  assert.equal(findLayoutItem(l, "a")!.item.at?.tablet?.h, LAYOUT_MAX_SPAN);
+  assert.ok(DashboardLayout.safeParse(l).success, "the clamped layout passes the schema");
 });

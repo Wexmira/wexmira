@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   CONTAINER_TYPES,
   KPI_METRICS,
+  LAYOUT_MAX_SPAN,
   WIDGET_TYPES,
   addLayoutItem,
   allQuestions,
@@ -256,8 +257,10 @@ function NumField({ label, value, min, max, onCommit, disabled }: { label: strin
   const [v, setV] = useState(value === undefined ? "" : String(value));
   useEffect(() => setV(value === undefined ? "" : String(value)), [value]);
   const commit = () => {
-    const n = num(v);
-    if (n !== value) onCommit(n === undefined ? undefined : Math.max(min ?? -Infinity, Math.min(max ?? Infinity, n)));
+    const raw = num(v);
+    const n = raw === undefined ? undefined : Math.max(min ?? -Infinity, Math.min(max ?? Infinity, raw));
+    setV(n === undefined ? (value === undefined ? "" : String(value)) : String(n));
+    if (n !== value) onCommit(n);
   };
   return (
     <label>
@@ -479,10 +482,10 @@ function Inspector({ layout, id, bp, qs, nps, cats, containers, attempt, pick, o
           Place and size {at ? `(${bp})` : ""}
         </h4>
         <div className="ledit-fields">
-          <NumField label="X (column)" value={place?.x} min={0} disabled={!inGrid || !place} onCommit={(n) => n !== undefined && attempt(() => moveLayoutItem(layout, id, { x: n, ...(at ? { breakpoint: at } : {}) }))} />
-          <NumField label="Y (row)" value={place?.y} min={0} disabled={!inGrid || !place} onCommit={(n) => n !== undefined && attempt(() => moveLayoutItem(layout, id, { y: n, ...(at ? { breakpoint: at } : {}) }))} />
+          <NumField label="X (column)" value={place?.x} min={0} max={1000} disabled={!inGrid || !place} onCommit={(n) => n !== undefined && attempt(() => moveLayoutItem(layout, id, { x: n, ...(at ? { breakpoint: at } : {}) }))} />
+          <NumField label="Y (row)" value={place?.y} min={0} max={1000} disabled={!inGrid || !place} onCommit={(n) => n !== undefined && attempt(() => moveLayoutItem(layout, id, { y: n, ...(at ? { breakpoint: at } : {}) }))} />
           <NumField label="Width (columns)" value={place?.w} min={1} disabled={!place} onCommit={(n) => n !== undefined && attempt(() => resizeLayoutItem(layout, id, { w: n, ...(at ? { breakpoint: at } : {}) }))} />
-          <NumField label="Height (rows)" value={place?.h} min={1} disabled={!place} onCommit={(n) => n !== undefined && attempt(() => resizeLayoutItem(layout, id, { h: n, ...(at ? { breakpoint: at } : {}) }))} />
+          <NumField label="Height (rows)" value={place?.h} min={1} max={LAYOUT_MAX_SPAN} disabled={!place} onCommit={(n) => n !== undefined && attempt(() => resizeLayoutItem(layout, id, { h: n, ...(at ? { breakpoint: at } : {}) }))} />
         </div>
         <div className="ledit-actions" style={{ marginTop: 8 }}>
           <button type="button" className="small" onClick={() => attempt(() => resizeLayoutItem(layout, id, { fullWidth: true, ...(at ? { breakpoint: at } : {}) }))}>

@@ -39,7 +39,9 @@ export const MAX_LAYOUT_DEPTH = 4;
 export const HEADER_PX = 36;
 
 const Cell = z.number().int().min(0).max(1000);
-const Span = z.number().int().min(1).max(200);
+/** The largest width or height of an item, in cells (also the editor's cap for typed heights). */
+export const LAYOUT_MAX_SPAN = 200;
+const Span = z.number().int().min(1).max(LAYOUT_MAX_SPAN);
 
 export const Placement = z
   .object({ x: Cell.optional(), y: Cell.optional(), w: Span.optional(), h: Span.optional(), hidden: z.boolean().optional().describe("Hide the item at this screen size.") })
@@ -627,7 +629,7 @@ export function resizeLayoutItem(layout: DashboardLayout, id: string, o: ResizeO
     const p = { ...(at[o.breakpoint] ?? {}) };
     if (o.fullWidth) p.w = cols;
     else if (o.w !== undefined) p.w = Math.min(cols, o.w);
-    if (o.h !== undefined) p.h = o.h;
+    if (o.h !== undefined) p.h = Math.min(LAYOUT_MAX_SPAN, o.h);
     if (o.autoHeight) delete p.h;
     at[o.breakpoint] = p;
     f.item.at = at;
@@ -637,7 +639,7 @@ export function resizeLayoutItem(layout: DashboardLayout, id: string, o: ResizeO
     f.item.w = f.columns;
     f.item.x = 0;
   } else if (o.w !== undefined) f.item.w = Math.min(f.columns, o.w);
-  if (o.h !== undefined) f.item.h = o.h;
+  if (o.h !== undefined) f.item.h = Math.min(LAYOUT_MAX_SPAN, o.h);
   if (o.autoHeight) delete f.item.h;
   return normalizeLayout(out, [id]);
 }
