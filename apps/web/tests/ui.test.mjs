@@ -366,7 +366,7 @@ test("phone width (375px): sign-in, admin's surveys and users pages and every su
     await page.goto(`${base}/users`);
     await page.getByRole("heading", { name: "Users" }).waitFor();
     assert.equal(await overflow(), 0, "users");
-    for (const tab of ["design", "logic", "preview", "responses", "results"]) {
+    for (const tab of ["design", "logic", "preview", "collect", "responses", "results", "export"]) {
       await page.goto(`${base}/surveys/cx-nps-2027q1/${tab}`);
       await page.waitForTimeout(500);
       assert.equal(await overflow(), 0, tab);

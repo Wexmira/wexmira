@@ -4,6 +4,7 @@ import { ApiError, errorText, tool, type EditResult, type SurveyDetail as Detail
 import { useCan } from "../auth";
 import { Collect } from "../components/Collect";
 import { Design } from "../components/Design";
+import { Export } from "../components/Export";
 import { InlineText } from "../components/InlineText";
 import { Logic } from "../components/Logic";
 import { Preview } from "../components/Preview";
@@ -138,6 +139,7 @@ export function SurveyDetail() {
           ["collect", "Collect"],
           ["responses", "Responses"],
           ["results", "Results"],
+          ["export", "Export"],
         ].map(([to, label]) => (
           <NavLink key={to} to={`/surveys/${encodeURIComponent(detail.id)}/${to}`} className={({ isActive }) => (isActive ? "tab on" : "tab")}>
             {label}
@@ -152,6 +154,7 @@ export function SurveyDetail() {
         <Route path="collect" element={<Collect />} />
         <Route path="responses" element={<Responses />} />
         <Route path="results" element={<Results />} />
+        <Route path="export" element={<Export />} />
       </Routes>
     </Ctx.Provider>
   );

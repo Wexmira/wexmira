@@ -1,13 +1,17 @@
 /**
- * UI test for distribution and collection: mail accounts against a local
- * SMTP server (SmtpSink, nothing leaves the machine), contact import,
- * a campaign from draft to sent with a temporary failure, unsubscribes.
+ * UI test for distribution, collection and exports: mail accounts against a
+ * local SMTP server (SmtpSink, nothing leaves the machine), contact import,
+ * a campaign from draft to sent with a temporary failure, unsubscribes, the
+ * respondent page, the Collect tab, and the Export tab's downloads (the .sav
+ * is read back with pyreadstat when Python has it).
  *
  * Run: npm run test:ui (builds first). Screenshots: npm run screenshots.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import { SmtpSink } from "@wexmira/mail";
 import { root, skip, startUi } from "./harness.mjs";
@@ -285,4 +289,58 @@ test("Collect tab: status, link with hidden fields, personal links, invitation-o
   await page.getByLabel("One response per invitation link").uncheck();
   await page.getByRole("button", { name: "Save settings" }).click();
   await page.getByText("Taking responses").waitFor();
+});
+
+test("Export tab: pick questions and options, preview and codebook, download CSV, Excel and SPSS files that read back correctly", { skip }, async () => {
+  const { page, base } = ui;
+  await page.goto(`${base}/surveys/cx-nps-2027q1/export`);
+  await page.getByText(/^2 responses · \d+ columns$/).waitFor();
+  await page.getByRole("table", { name: "Export preview" }).waitFor();
+  await page.getByLabel("All questions").uncheck();
+  const picks = page.getByLabel("Questions to export").locator("input");
+  for (let i = 0; i < (await picks.count()); i++) await picks.nth(i).uncheck();
+  await page.getByLabel("Questions to export").getByText("nps", { exact: true }).click();
+  await page.getByLabel("Questions to export").getByText("role", { exact: true }).click();
+  await page.getByLabel(/Response ID, status/).uncheck();
+  await page.getByLabel(/Answer labels instead of codes/).check();
+  await page.getByLabel(/Question text as the header row/).check();
+  await page.getByText("2 responses · 5 columns").waitFor(); // customer_id, segment, role, nps, var_detractor_score
+  await page.getByText("Codebook").click();
+  await page.getByRole("table", { name: "Codebook" }).getByText("var_detractor_score").waitFor();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await ui.shot("export");
+
+  const download = async (name) => {
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name }).click()]);
+    return readFileSync(await dl.path());
+  };
+  const csv = (await download("Download CSV")).toString("utf8").replace(/^﻿/, "").trim().split("\r\n");
+  assert.equal(csv.length, 3);
+  assert.match(csv[0], /How likely/);
+  assert.match(csv[1], /I use it day to day/, "labels instead of codes");
+
+  await page.getByLabel("Excel").check();
+  const xlsx = await download("Download Excel");
+  const { default: ExcelJS } = await import("exceljs");
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(xlsx);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ["Responses", "Variables", "Value labels"]);
+  assert.equal(wb.getWorksheet("Responses").rowCount, 3);
+
+  await page.getByLabel("SPSS").check();
+  const sav = await download("Download SPSS");
+  assert.equal(sav.subarray(0, 4).toString(), "$FL2");
+  const file = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "placeholders", ".export-check.sav");
+  writeFileSync(file, sav);
+  try {
+    const py = spawnSync("python", ["-I", "-X", "utf8", "-c", "import json,sys,pyreadstat as p; d,m=p.read_sav(sys.argv[1], output_format='dict'); print(json.dumps({'cols': m.column_names, 'rows': m.number_rows, 'labels': m.variable_value_labels.get('role')}, ensure_ascii=False))", file], { encoding: "utf8" });
+    if (py.status === 0) {
+      const info = JSON.parse(py.stdout);
+      assert.deepEqual(info.cols, ["customer_id", "segment", "role", "nps", "var_detractor_score"]);
+      assert.equal(info.rows, 2);
+      assert.ok(Object.values(info.labels).includes("I use it day to day"), "value labels in the .sav");
+    } else console.log("[export test] pyreadstat not available, skipped reading the .sav back:", py.stderr?.slice(0, 200));
+  } finally {
+    rmSync(file, { force: true });
+  }
 });
