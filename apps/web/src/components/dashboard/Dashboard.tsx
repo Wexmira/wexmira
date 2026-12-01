@@ -190,6 +190,9 @@ export function Dashboard() {
             Delete
           </button>
         )}
+        <a className="button small" href={`/api/surveys/${encodeURIComponent(detail.id)}/pdf?kind=results&status=${status.join(",")}${filters.length ? `&filters=${encodeURIComponent(JSON.stringify(filters))}` : ""}`}>
+          PDF report
+        </a>
         <span className="spacer" />
         <span className="row small" role="group" aria-label="Statuses">
           {(["complete", "partial", "screenout", "quota_full"] as Status[]).map((st) => (

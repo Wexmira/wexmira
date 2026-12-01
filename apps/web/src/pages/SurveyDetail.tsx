@@ -175,6 +175,14 @@ export function SurveyDetail() {
           </div>
         )}
       </div>
+      <p className="share small">
+        Paper questionnaire (PDF):{" "}
+        {(s.languages?.length ? s.languages : [lang]).map((l) => (
+          <a key={l} className="pdf-link" href={`/api/surveys/${encodeURIComponent(detail.id)}/pdf?kind=blank&draft=1&language=${l}`}>
+            {l}
+          </a>
+        ))}
+      </p>
       {detail.status === "open" && (
         <p className="share">
           Respondent link: <a href={`/s/${detail.id}`}>{`${location.origin}/s/${detail.id}`}</a>

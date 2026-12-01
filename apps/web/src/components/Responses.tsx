@@ -162,6 +162,9 @@ export function Responses() {
           <div className="card-head">
             <h3>Response</h3>
             <span className="spacer" />
+            <a className="button small" href={`/api/surveys/${encodeURIComponent(detail.id)}/pdf?kind=response&responseId=${encodeURIComponent(open.id)}`}>
+              PDF
+            </a>
             {canEdit && (
               <button className="ghost danger small" onClick={() => remove(open)}>
                 Delete

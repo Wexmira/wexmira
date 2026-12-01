@@ -479,3 +479,4 @@ input.invalid { border-color: var(--red); }
 .nps-ci { position: absolute; top: 8px; height: 2px; background: rgba(0, 0, 0, 0.4); }
 .nps-dot { position: absolute; top: 3px; width: 12px; height: 12px; border-radius: 50%; transform: translateX(-6px); }
 @media (max-width: 600px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } }
+.pdf-link { margin-right: 8px; font-family: "Cascadia Code", Consolas, monospace; }
