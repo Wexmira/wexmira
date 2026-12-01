@@ -343,7 +343,7 @@ function QuestionChart({ q, type, onPick, isOn }: { q: QA; type: ChartType; onPi
       if (q.nps)
         return (
           <div className="row wrap gauge-row">
-            <Gauge value={q.nps.value} min={-100} max={100} ci={q.nps.ci} label="NPS" bands={[{ to: 0, color: "#ffa8a8" }, { to: 30, color: "#ffe066" }, { to: 100, color: "#8ce99a" }]} />
+            <Gauge value={q.nps.value} min={-100} max={100} ci={q.nps.ci} label="NPS" bands={[{ to: 0, color: "#f2a39c" }, { to: 30, color: "#f0d27a" }, { to: 100, color: "#8fd6b0" }]} />
             <div className="small">
               <div>Promoters {q.nps.promoters}%</div>
               <div>Passives {q.nps.passives}%</div>
@@ -351,7 +351,7 @@ function QuestionChart({ q, type, onPick, isOn }: { q: QA; type: ChartType; onPi
             </div>
           </div>
         );
-      if (q.csat) return <Gauge value={q.csat.value} min={0} max={100} ci={q.csat.ci} label="CSAT % (top two boxes)" bands={[{ to: 60, color: "#ffa8a8" }, { to: 80, color: "#ffe066" }, { to: 100, color: "#8ce99a" }]} />;
+      if (q.csat) return <Gauge value={q.csat.value} min={0} max={100} ci={q.csat.ci} label="CSAT % (top two boxes)" bands={[{ to: 60, color: "#f2a39c" }, { to: 80, color: "#f0d27a" }, { to: 100, color: "#8fd6b0" }]} />;
       return <Columns data={datums} unit="%" onPick={onPick} active={active} />;
     case "pie":
     case "doughnut":

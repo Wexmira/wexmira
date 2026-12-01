@@ -127,7 +127,7 @@ export function SettingsForm({ group, only, title }: { group: string; only?: str
               ) : s.type === "color" ? (
                 <span className="row">
                   <input type="color" aria-label={`${s.label} picker`} disabled={locked} value={show(value(s)) || "#000000"} onChange={(e) => set(s, e.target.value)} />
-                  <input id={id} disabled={locked} value={show(value(s))} placeholder="#3b5bdb" onChange={(e) => set(s, e.target.value)} size={9} />
+                  <input id={id} disabled={locked} value={show(value(s))} placeholder="#4c4fd9" onChange={(e) => set(s, e.target.value)} size={9} />
                 </span>
               ) : s.type === "number" ? (
                 <input id={id} type="number" disabled={locked} min={s.min} max={s.max} value={show(value(s))} onChange={(e) => set(s, e.target.value === "" ? null : Number(e.target.value))} />

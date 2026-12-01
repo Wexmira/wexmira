@@ -6,7 +6,7 @@
  */
 import type { ReactNode } from "react";
 
-export const PALETTE = ["#3b5bdb", "#e8590c", "#0ca678", "#ae3ec9", "#f59f00", "#1098ad", "#d6336c", "#5c940d", "#7048e8", "#495057"];
+export const PALETTE = ["#4c4fd9", "#e0795c", "#1f9e7a", "#9a5bd6", "#d9a12b", "#2b8fc7", "#d35a8a", "#6c9a3c", "#7a6ff0", "#7c8496"];
 
 export interface Datum {
   id: string;
@@ -114,7 +114,7 @@ export function Pie({ data, doughnut, onPick, active }: { data: Datum[]; doughnu
           return (
             <g key={d.id} className={`slice ${active?.includes(d.id) ? "on" : ""} ${onPick ? "pick" : ""}`} onClick={() => onPick?.(d.id)}>
               <title>{`${d.label}: ${fmt((d.value / total) * 100)}%`}</title>
-              {full ? <circle cx={100} cy={100} r={90} fill={PALETTE[i % PALETTE.length]} /> : <path d={arc(100, 100, 90, a0, a)} fill={PALETTE[i % PALETTE.length]} stroke="#fff" strokeWidth={1.5} />}
+              {full ? <circle cx={100} cy={100} r={90} fill={PALETTE[i % PALETTE.length]} /> : <path d={arc(100, 100, 90, a0, a)} fill={PALETTE[i % PALETTE.length]} stroke="var(--card, #fff)" strokeWidth={2} />}
             </g>
           );
         })}
@@ -146,14 +146,14 @@ export function Gauge({ value, min, max, label, ci, bands }: { value: number | n
   return (
     <figure className="chart gauge">
       <svg viewBox="0 0 200 120" width="220" role="img" aria-label={`${label}: ${value ?? "no data"}${ci ? `, 95% interval ${ci[0]} to ${ci[1]}` : ""}`}>
-        {(bands ?? [{ to: max, color: "#3b5bdb" }]).map((b, i) => {
+        {(bands ?? [{ to: max, color: "#4c4fd9" }]).map((b, i) => {
           const s = seg(from, b.to, b.color, String(i));
           from = b.to;
           return s;
         })}
         {ci && seg(ci[0], ci[1], "rgba(0,0,0,0.25)", "ci")}
-        {value !== null && <line x1={100} y1={100} x2={nx} y2={ny} stroke="var(--text, #1b1f24)" strokeWidth={3} strokeLinecap="round" />}
-        <circle cx={100} cy={100} r={5} fill="var(--text, #1b1f24)" />
+        {value !== null && <line x1={100} y1={100} x2={nx} y2={ny} stroke="var(--text, #171a24)" strokeWidth={3} strokeLinecap="round" />}
+        <circle cx={100} cy={100} r={5} fill="var(--text, #171a24)" />
         <text x={100} y={92} textAnchor="middle" className="gauge-value">
           {value ?? "–"}
         </text>

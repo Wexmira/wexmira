@@ -82,7 +82,7 @@ export function ThemeTab() {
             <div className="swatches" role="group" aria-label="Theme presets">
               {themes.map((t) => (
                 <button key={t.id} type="button" className="swatch" title={t.description ?? ""} onClick={() => void act(() => edit("apply_theme", { themeId: t.id, keep: ["logo"] }), `Applied ${t.name}.`)} style={themeStyle(t.theme as never)}>
-                  <span className="dot" style={{ background: String(t.theme.primaryColor ?? "#3b5bdb") }} />
+                  <span className="dot" style={{ background: String(t.theme.primaryColor ?? "#4c4fd9") }} />
                   {t.name}
                   {!t.builtIn && <span className="pill tiny">saved</span>}
                 </button>

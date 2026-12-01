@@ -26,7 +26,7 @@ interface Summary {
   quotas: Record<string, number>;
 }
 
-const COLORS = ["#3b5bdb", "#e8590c", "#0ca678", "#ae3ec9", "#f59f00", "#1098ad", "#d6336c", "#5c940d"];
+const COLORS = ["#4c4fd9", "#e0795c", "#1f9e7a", "#9a5bd6", "#d9a12b", "#2b8fc7", "#d35a8a", "#6c9a3c"];
 
 export function Results() {
   const { detail } = useSurvey();
