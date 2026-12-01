@@ -233,7 +233,7 @@ export function webRoutes(route: Route, opts: AppOptions) {
     "admin",
   );
 
-  const ctxFor = (caller: Caller): Ctx => ({ store, baseUrl, exportDir: "exports", actor: caller.actor });
+  const ctxFor = (caller: Caller): Ctx => ({ store, baseUrl, exportDir: "exports", actor: caller.actor, remote: true, ...(opts.webDir ? { webDir: opts.webDir } : {}) });
   const toolList = allTools(ctxFor({ user: null, role: "admin", actor: "web" }));
 
   route(

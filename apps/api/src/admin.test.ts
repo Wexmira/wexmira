@@ -169,7 +169,7 @@ test("overview, health and the audit log", async () => {
 
 test("database page: engine, migrations, connection test from fields, backup, copy to another database, restore", async () => {
   const db = (await admin("GET", "/api/admin/database")).body;
-  assert.deepEqual([db.engine, db.configuredBy, db.migrations.latest, db.migrations.pending], ["sqlite", "WEXMIRA_DB_URL", 5, []]);
+  assert.deepEqual([db.engine, db.configuredBy, db.migrations.latest, db.migrations.pending], ["sqlite", "WEXMIRA_DB_URL", 6, []]);
   assert.equal(db.engines.length, 6);
 
   assert.equal(connectionUrl({ engine: "postgres", host: "db.local", database: "wx", user: "ana", password: "p@ss word" }), "postgres://ana:p%40ss%20word@db.local:5432/wx");

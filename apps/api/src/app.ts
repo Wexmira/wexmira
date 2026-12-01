@@ -19,6 +19,7 @@
  * Admin dashboard (admin role, see admin.ts): /api/admin/* (settings, database, tokens, audit log, health)
  * API keys made in Admin > API keys work as Authorization: Bearer wxk_... with the key's role.
  * MCP over HTTP: POST /mcp with Authorization: Bearer wxm_... (an MCP access token); tools are limited to its role.
+ * Pictures, themes, templates and previews: see look.ts (GET /media/:id is public).
  * Everything else under GET / serves the web app (apps/web/dist) when webDir is set.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -32,6 +33,7 @@ import { exportData, handleMcpHttp, makePdf, PdfArgs, ToolError, type ExportArgs
 import type { Secrets } from "@wexmira/db";
 import { adminRoutes } from "./admin.js";
 import { versionRoutes } from "./versions.js";
+import { lookRoutes } from "./look.js";
 import { toolRole, webRoutes } from "./web.js";
 
 export interface AppOptions {
@@ -130,6 +132,7 @@ export function createApp(opts: AppOptions) {
   const web = webRoutes(route, opts);
   adminRoutes(route, opts);
   versionRoutes(route, store);
+  lookRoutes(route, opts);
 
   const authorised = (req: IncomingMessage) => {
     if (!apiKey) return false;
@@ -161,9 +164,15 @@ export function createApp(opts: AppOptions) {
 
   route("GET", "/api/public/surveys/:id", async (_q, res, [id], url) => {
     const row = await store.getSurveyRow(id!);
-    if (row.status !== "open") throw new HttpError(410, `This survey is ${row.status}`);
+    // A closed survey still shows its designed closed page (from the live version) in its own look.
+    const closed = async (message: string) => {
+      const live = row.publishedVersion ? await store.getPublished(id!).catch(() => null) : null;
+      const s = live?.survey;
+      return new HttpError(410, message, s ? { closedPage: s.closedPage ?? null, theme: s.theme ?? null, title: s.title, defaultLanguage: s.defaultLanguage ?? "en", languages: s.languages ?? null } : undefined);
+    };
+    if (row.status !== "open") throw await closed(`This survey is ${row.status}`);
     const c = await store.collectionStatus(id!);
-    if (!c.accepting) throw new HttpError(410, `This survey is closed: ${c.reason}`);
+    if (!c.accepting) throw await closed(`This survey is closed: ${c.reason}`);
     const { version, survey } = await store.getPublished(id!);
     const invite = await inviteContext(id!, url.searchParams.get("t"));
     if (c.identification === "required" && !invite) throw new HttpError(403, "This survey needs your personal invitation link");
@@ -340,7 +349,7 @@ export function createApp(opts: AppOptions) {
       throw new HttpError(401, "Send an MCP access token: Authorization: Bearer wxm_...");
     }
     const body = await readJson(req, 4_000_000);
-    const ctx = { store, baseUrl: opts.baseUrl ?? "http://localhost:8787", exportDir: (await store.setting<string>("exports.dir")) || "exports", actor: `mcp:${token.name}` };
+    const ctx = { store, baseUrl: opts.baseUrl ?? "http://localhost:8787", exportDir: (await store.setting<string>("exports.dir")) || "exports", actor: `mcp:${token.name}`, remote: true, ...(opts.webDir ? { webDir: opts.webDir } : {}) };
     // Tools that write files on this server (export_responses, export_pdf) need an admin token.
     await handleMcpHttp(ctx, req, res, body, (t) => ROLE_RANK[token.role] >= ROLE_RANK[toolRole(t) ?? "admin"]);
   });
@@ -407,7 +416,7 @@ function serveStatic(dir: string, pathname: string, res: ServerResponse): boolea
     "cache-control": hashed ? "public, max-age=31536000, immutable" : "no-cache",
     "x-content-type-options": "nosniff",
     // Respondent pages (/s/...) may be embedded in other sites (get_share_links gives the iframe code); the admin app may not.
-    ...(file.endsWith("index.html") ? { "content-security-policy": `default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors ${pathname.startsWith("/s/") ? "*" : "'none'"}` } : {}),
+    ...(file.endsWith("index.html") ? { "content-security-policy": `default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.bunny.net; font-src 'self' data: https://fonts.gstatic.com https://fonts.bunny.net; frame-ancestors ${pathname.startsWith("/s/") ? "*" : "'none'"}` } : {}),
   });
   res.end(readFileSync(file));
   return true;
