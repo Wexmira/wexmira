@@ -97,6 +97,8 @@ export function lookTools(ctx: Ctx) {
         let sourceUrl: string | undefined;
         if (path !== undefined) {
           if (ctx.remote) throw new ToolError("path only works for an MCP server on your own machine (stdio). Over remote MCP or the web UI, send base64 or a url.");
+          // Network shares would make this machine log in to another host (SMB): local files only.
+          if (/^(\\\\|\/\/)/.test(path) || /^\\\\/.test(resolve(path))) throw new ToolError("Network paths (\\\\host\\share\\...) are not read: copy the picture to this machine, or send base64 or a url.");
           const full = resolve(path);
           if (!IMAGE_EXT.includes(extname(full).toLowerCase())) throw new ToolError(`Only picture files can be read (${IMAGE_EXT.join(", ")}).`);
           const info = await stat(full).catch(() => null);
@@ -124,6 +126,7 @@ export function lookTools(ctx: Ctx) {
           source = "base64";
         }
         const row = await ctx.store.addMedia({ data, ...(fileName ? { name: fileName } : {}), alt, ...(surveyId ? { surveyId } : {}), source, ...(sourceUrl ? { sourceUrl } : {}), createdBy: ctx.actor ?? "mcp" });
+        if (row.duplicate && alt && row.alt !== alt) return { ...mediaOut(row, ctx.baseUrl), note: `This picture was already in the library (${row.id}); it keeps its alt text "${row.alt}". To change it: update_media { mediaId: "${row.id}", alt }.` };
         return { ...mediaOut(row, ctx.baseUrl), next: "Use url in design tools, e.g. set_background { image: { url } }, set_question_image, set_option_image, update_survey_theme { logoUrl }." };
       },
     }),
@@ -166,7 +169,12 @@ export function lookTools(ctx: Ctx) {
       description: "Delete a picture from the library. Refused while a survey draft or published version shows it (the reply lists them); force: true deletes anyway and those surveys show a broken picture.",
       input: z.object({ mediaId, force: z.boolean().optional() }),
       destructive: true,
-      handler: async ({ mediaId, force }) => ctx.store.deleteMedia(mediaId, { ...(force ? { force } : {}), actor: ctx.actor ?? "mcp" }),
+      handler: async ({ mediaId, force }) => {
+        const r = await ctx.store.deleteMedia(mediaId, { ...(force ? { force } : {}), actor: ctx.actor ?? "mcp" });
+        const published = r.usedBy.filter((u) => u.versions.length);
+        if (!published.length) return r;
+        return { ...r, warning: `Published versions showed this picture and now show a broken one: ${published.map((u) => `${u.surveyId} (${u.versions.map((v) => `v${v}`).join(", ")})`).join("; ")}. Put a new picture in the draft and publish_survey again.` };
+      },
     }),
 
     // ---------------------------------------------------------------- the survey's look
@@ -270,7 +278,13 @@ export function lookTools(ctx: Ctx) {
         replace: z.boolean().optional().describe("true: the end page becomes exactly the fields given (title needed) instead of merging."),
         expectedRevision,
       }),
-      handler: async ({ surveyId, endingId, expectedRevision, replace, ...patch }) => edit(ctx, surveyId, (s) => ops.designEnding(s, endingId, patch, { ...(replace ? { replace } : {}) }), expectedRevision),
+      handler: async ({ surveyId, endingId, expectedRevision, replace, ...patch }) => {
+        const before = (await ctx.store.getDraft(surveyId)).survey.endings ?? [];
+        const r = await edit(ctx, surveyId, (s) => ops.designEnding(s, endingId, patch, { ...(replace ? { replace } : {}) }), expectedRevision);
+        if (before.some((e) => e.id === endingId)) return r;
+        // A typo in endingId makes a stray end page: say so, with the ones that already existed.
+        return { ...r, created: endingId, note: `Created a new end page '${endingId}' (kind ${patch.kind ?? "complete"}). Existing end pages: ${before.map((e) => e.id).join(", ") || "none"}. If you meant one of those, remove_ending '${endingId}' and design that one.` };
+      },
     }),
     tool({
       name: "design_closed_page",
@@ -278,7 +292,12 @@ export function lookTools(ctx: Ctx) {
       description:
         "Design what people see when the survey is closed, past its close date or at its response limit: title, message, image, blocks (e.g. a countdown to the next wave), buttons, background, align. Fields merge; null removes one; remove: true deletes the closed page (the default 'This survey is closed' shows). Published with the survey like any change.",
       input: z.object({ surveyId, title: nullable(LocalizedText), message: nullable(LocalizedText), ...screenFields, remove: z.boolean().optional(), replace: z.boolean().optional().describe("true: the closed page becomes exactly the fields given instead of merging."), expectedRevision }),
-      handler: async ({ surveyId, remove, replace, expectedRevision, ...patch }) => edit(ctx, surveyId, (s) => ops.designClosedPage(s, remove ? null : patch, { ...(replace ? { replace } : {}) }), expectedRevision),
+      handler: async ({ surveyId, remove, replace, expectedRevision, ...patch }) => {
+        const r = await edit(ctx, surveyId, (s) => ops.designClosedPage(s, remove ? null : patch, { ...(replace ? { replace } : {}) }), expectedRevision);
+        const live = (await ctx.store.getDraft(surveyId)).row.publishedVersion;
+        // The closed page shows exactly when a survey is live but closed, so an unpublished change is easy to miss.
+        return live ? { ...r, note: `Saved in the draft. People reaching the closed survey still see v${live}'s closed page until publish_survey.` } : r;
+      },
     }),
     tool({
       name: "set_question_image",

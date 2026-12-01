@@ -101,7 +101,8 @@ export function MediaLibrary({ onPick, surveyId }: { onPick?: (m: MediaItem) => 
   };
 
   const remove = async (m: MediaItem) => {
-    const used = m.usedBy?.length ? `\n\nStill used by: ${m.usedBy.map((u) => u.title).join(", ")}. Those surveys will show a broken picture.` : "";
+    const live = m.usedBy?.some((u) => u.versions?.length) ? " Published versions use it too: respondents will see the broken picture until you publish a new version." : "";
+    const used = m.usedBy?.length ? `\n\nStill used by: ${m.usedBy.map((u) => u.title).join(", ")}. Those surveys will show a broken picture.${live}` : "";
     if (!confirm(`Delete ${m.name}?${used}`)) return;
     try {
       await api("DELETE", `/api/media/${encodeURIComponent(m.id)}${m.usedBy?.length ? "?force=1" : ""}`);

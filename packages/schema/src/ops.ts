@@ -740,7 +740,8 @@ export function designEnding(s: Survey, endingId: string, patch: Record<string, 
   const list = out.endings ?? [];
   const i = list.findIndex((e) => e.id === endingId);
   if ((i < 0 || opts.replace) && !patch.title) throw new OpError(opts.replace ? "replace needs the whole end page, title included." : `No end page '${endingId}' yet: give a title (and kind) to create it.`);
-  const next = deepMerge<Ending>(i >= 0 && !opts.replace ? list[i] : ({ id: endingId } as Ending), patch);
+  // A new end page is a thank-you page unless the patch says otherwise.
+  const next = deepMerge<Ending>(i >= 0 && !opts.replace ? list[i] : ({ id: endingId, ...(i < 0 ? { kind: "complete" } : {}) } as Ending), patch);
   next.id = endingId;
   if (i >= 0) list[i] = next;
   else list.push(next);

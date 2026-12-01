@@ -235,6 +235,39 @@ test("pictures missing from the media library are flagged by edits, validate_sur
   await call("delete_theme", { themeId: t.id });
 });
 
+test("QA21 smaller points: UNC paths, duplicate alt, end-page typos, closed page after publish, forced deletes, long messages", async () => {
+  await fails("upload_image", { path: "\\\\fileserver\\share\\logo.png", alt: "x" }, /Network paths/);
+  await fails("upload_image", { path: "//fileserver/share/logo.png", alt: "x" }, /Network paths/);
+  // Same bytes again with another alt: the old alt stays and the reply says how to change it.
+  const pic = Buffer.concat([png, Buffer.from("dup")]).toString("base64");
+  const first = await call("upload_image", { base64: pic, alt: "Pixel A", name: "dup.png" });
+  const again = await call("upload_image", { base64: pic, alt: "Pixel B", name: "dup.png" });
+  assert.deepEqual([again.duplicate, again.alt], [true, first.alt]);
+  assert.match(again.note, /keeps its alt text "Pixel A".*update_media/);
+
+  await call("create_survey", { title: "Small points", id: "small" });
+  const made = await call("design_end_page", { surveyId: "small", endingId: "thnaks", title: "Typo" });
+  assert.equal(made.created, "thnaks");
+  assert.match(made.note, /Existing end pages/);
+  assert.equal((await call("get_survey_look", { surveyId: "small" })).endings.find((e: { id: string }) => e.id === "thnaks").kind, "complete");
+  assert.equal((await call("design_end_page", { surveyId: "small", endingId: "thnaks", title: "Fixed" })).created, undefined, "editing an existing one is not 'created'");
+  await call("remove_ending", { surveyId: "small", endingId: "thnaks" });
+
+  assert.equal((await call("design_closed_page", { surveyId: "small", title: "Closed" })).note, undefined, "never published: nothing to warn about");
+  await call("publish_survey", { surveyId: "small" });
+  assert.match((await call("design_closed_page", { surveyId: "small", title: "Closed for now" })).note, /until publish_survey/);
+
+  await fails("design_welcome_page", { surveyId: "small", title: "Hi", message: "x".repeat(20_001) }, /20000|too big|Too big|at most/i);
+  await fails("design_end_page", { surveyId: "small", endingId: "e2", title: "Bye", blocks: [{ type: "text", text: { en: "x".repeat(20_001) } }] }, /20000|too big|Too big|at most/i);
+
+  // Forcing a delete of a picture in a published version says which versions now show a broken picture.
+  const used = await call("upload_image", { base64: Buffer.concat([png, Buffer.from("tail")]).toString("base64"), alt: "used" });
+  await call("update_survey_theme", { surveyId: "small", theme: { logoUrl: used.url, logoAlt: "Logo" } });
+  const v = (await call("publish_survey", { surveyId: "small" })).version;
+  const del = await call("delete_media", { mediaId: used.id, force: true });
+  assert.match(del.warning, new RegExp(`small \\(v${v}\\)`));
+});
+
 const canShoot = !!findBrowser() && existsSync(fileURLToPath(new URL("../../../apps/web/dist/index.html", import.meta.url)));
 
 test("preview_survey_screenshot returns a PNG the agent can look at", { skip: canShoot ? false : "needs Chrome/Edge and the built web app (npm run build:web)" }, async () => {

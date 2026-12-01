@@ -34,7 +34,13 @@ export const LocalizedText = z
   .union([z.string(), z.record(z.string(), z.string())])
   .describe("Plain string, or { \"en\": \"...\", \"si\": \"...\" }. Supports {{q.id}}, {{var.id}}, {{hidden.id}} piping.");
 
-export const HexColor = z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/, "Hex colour like #1F6FEB");
+/** Messages and text blocks on welcome, end and closed pages: LocalizedText with at most 20,000 characters per language. */
+export const MAX_SCREEN_TEXT = 20_000;
+export const ScreenText = z
+  .union([z.string().max(MAX_SCREEN_TEXT), z.record(z.string(), z.string().max(MAX_SCREEN_TEXT))])
+  .describe("Plain string, or { \"en\": \"...\", \"si\": \"...\" }, up to 20,000 characters per language. Supports {{q.id}}, {{var.id}}, {{hidden.id}} piping.");
+
+export const HexColor =z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/, "Hex colour like #1F6FEB");
 
 /**
  * Where a picture comes from: an http(s) URL, a picture in the media library
@@ -684,7 +690,7 @@ export const PageButton = z
 /** Rich content for welcome, end and closed pages. */
 export const ContentBlock = z.discriminatedUnion("type", [
   z.object({ type: z.literal("heading"), text: LocalizedText, level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional().describe("Default 2."), align: Align.optional() }).strict(),
-  z.object({ type: z.literal("text"), text: LocalizedText.describe("Plain text; blank lines start new paragraphs. Piping tokens work."), align: Align.optional(), muted: z.boolean().optional() }).strict(),
+  z.object({ type: z.literal("text"), text: ScreenText.describe("Plain text; blank lines start new paragraphs. Piping tokens work."), align: Align.optional(), muted: z.boolean().optional() }).strict(),
   z
     .object({
       type: z.literal("image"),
@@ -750,7 +756,7 @@ export const Ending = z
       .optional()
       .describe("screenout = disqualified, quota_full = the respondent's quota cell is full. Default complete."),
     title: LocalizedText,
-    message: LocalizedText.optional(),
+    message: ScreenText.optional(),
     redirectUrl: RedirectUrl.optional(),
     redirectDelaySeconds: z.number().int().min(0).max(120).optional().describe("Seconds before the redirect. Default 2; 0 = at once."),
     showCountdown: z.boolean().optional().describe("Show 'Taking you on in N s' before the redirect. Default true when redirectDelaySeconds is set."),
@@ -764,7 +770,7 @@ export const Welcome = z
   .object({
     enabled: z.boolean().optional().describe("Default true when the block exists."),
     title: LocalizedText,
-    message: LocalizedText.optional(),
+    message: ScreenText.optional(),
     buttonLabel: LocalizedText.optional().describe("Default 'Start'."),
     imageUrl: ImageUrl.optional().describe("Older single picture field; prefer image (with alt text)."),
     estimatedMinutes: z.number().int().min(1).optional().describe("Shown as 'About N minutes'."),
@@ -778,7 +784,7 @@ export type Welcome = z.infer<typeof Welcome>;
 export const ClosedPage = z
   .object({
     title: LocalizedText.optional().describe("Default 'This survey is closed'."),
-    message: LocalizedText.optional(),
+    message: ScreenText.optional(),
     ...screenDesign,
   })
   .strict()
