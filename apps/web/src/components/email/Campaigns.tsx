@@ -5,6 +5,8 @@ import { errorText, tool, type SurveyRow } from "../../api";
 import { useCan } from "../../auth";
 import { fmtDate } from "../../util";
 import { Messages, QueueCounts, useLoad, type Campaign, type ContactList, type MailAccount } from "./shared";
+import { Send } from "lucide-react";
+import { EmptyState } from "../ui";
 
 export const DEFAULT_BODY = `<p>Hi {{first_name}},</p>
 <p>We'd love to hear about your experience. The survey takes about 2 minutes.</p>
@@ -60,8 +62,10 @@ export function Campaigns() {
           ))}
           {campaigns.loaded && !campaigns.data.length && (
             <tr>
-              <td colSpan={6} className="muted">
-                No campaigns yet. Publish a survey, import contacts, add a mail account, then create a campaign.
+              <td colSpan={6} className="center">
+                <EmptyState icon={Send} title="No campaigns yet.">
+                  Publish a survey, import contacts, add a mail account, then create a campaign.
+                </EmptyState>
               </td>
             </tr>
           )}

@@ -12,6 +12,7 @@ import { useSurvey } from "../pages/SurveyDetail";
 import { fmtDate } from "../util";
 import { RunnerScreen, useRunner } from "./Runner";
 import { themeClass, themeStyle } from "./theme";
+import { SkeletonLines } from "./ui";
 
 type Which = number | "draft" | "live";
 const label = (w: Which | string) => (w === "draft" ? "Draft" : w === "live" ? "Live" : `v${w}`);
@@ -62,7 +63,7 @@ export function Versions() {
     }
   };
 
-  if (!info) return error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>;
+  if (!info) return error ? <p className="error">{error}</p> : <SkeletonLines lines={5} />;
   const versions = [...info.versions].reverse();
   const s = info.draft.changeSummary;
 

@@ -6,6 +6,7 @@ import { useCan } from "../../auth";
 import { fmtDate } from "../../util";
 import { CampaignForm } from "./Campaigns";
 import { Messages, QueueCounts, STATUS_ORDER, useAction, useLoad, type Campaign, type QueueItem } from "./shared";
+import { SkeletonLines } from "../ui";
 
 export function CampaignDetail() {
   const { cid = "" } = useParams();
@@ -38,7 +39,7 @@ export function CampaignDetail() {
     return () => clearInterval(t);
   }, [live, filter]);
 
-  if (!c) return camp.error ? <Messages error={camp.error} /> : <p className="muted">Loading…</p>;
+  if (!c) return camp.error ? <Messages error={camp.error} /> : <SkeletonLines lines={5} />;
   const s = c.stats;
   const sent = s.sent ?? 0;
   const willGet = c.recipients ? c.recipients.members - c.recipients.suppressed : 0;

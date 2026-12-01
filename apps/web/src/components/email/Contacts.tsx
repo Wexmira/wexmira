@@ -4,6 +4,8 @@ import { tool } from "../../api";
 import { useCan } from "../../auth";
 import { fmtDate } from "../../util";
 import { contactsFromCsv, Messages, parseCsv, useAction, useLoad, type Contact, type ContactList } from "./shared";
+import { BookUser, SearchX } from "lucide-react";
+import { EmptyState } from "../ui";
 
 const PAGE = 50;
 
@@ -130,8 +132,10 @@ export function Contacts() {
             ))}
             {contacts.loaded && !contacts.data.contacts.length && (
               <tr>
-                <td colSpan={6} className="muted">
-                  {search ? "No match." : "No contacts yet. Import a CSV file with an email column."}
+                <td colSpan={6} className="center">
+                  <EmptyState icon={search ? SearchX : BookUser} title={search ? "No match." : "No contacts yet."}>
+                    {search ? "Try another name or address." : "Import a CSV file with an email column."}
+                  </EmptyState>
                 </td>
               </tr>
             )}

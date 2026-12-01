@@ -9,6 +9,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, type ApiError } from "../../api";
 import { useCan } from "../../auth";
 import { TextBox } from "../creator/FieldGrid";
+import { Image as ImageIcon } from "lucide-react";
+import { EmptyState } from "../ui";
 
 export interface MediaItem {
   id: string;
@@ -152,7 +154,13 @@ export function MediaLibrary({ onPick, surveyId }: { onPick?: (m: MediaItem) => 
               {!m.alt && <span className="small warn">no alt text</span>}
             </li>
           ))}
-          {items && !items.length && <li className="muted empty">No pictures yet{canEdit ? ": upload one, or let an agent call upload_image." : "."}</li>}
+          {items && !items.length && (
+            <li className="empty">
+              <EmptyState icon={ImageIcon} title="No pictures yet.">
+                {canEdit ? "Upload one, or let an agent call upload_image." : "Pictures your team uploads show up here."}
+              </EmptyState>
+            </li>
+          )}
         </ul>
         {current && (
           <aside className="card media-detail" aria-label="Picture details">

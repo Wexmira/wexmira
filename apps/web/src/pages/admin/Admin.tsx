@@ -5,6 +5,8 @@
  * roles, API keys and MCP tokens, the audit log and system health.
  */
 import { NavLink, Navigate, Route, Routes } from "react-router";
+import { Activity, Check, Database as DatabaseIcon, Download, HardDrive, KeyRound, Languages, LayoutDashboard, Mail, Minus, Palette, ScrollText, Shield, SlidersHorizontal, Users as UsersIcon, type LucideIcon } from "lucide-react";
+import { ADMIN_SECTIONS } from "../../components/Shell";
 import { Users } from "../Users";
 import { Audit } from "./Audit";
 import { Database } from "./Database";
@@ -14,21 +16,23 @@ import { Overview } from "./Overview";
 import { SettingsForm } from "./SettingsForm";
 import { Tokens } from "./Tokens";
 
-const SECTIONS: [string, string][] = [
-  ["overview", "Overview"],
-  ["general", "General"],
-  ["database", "Database"],
-  ["email", "Email"],
-  ["users", "Users & roles"],
-  ["tokens", "API keys & MCP"],
-  ["security", "Security"],
-  ["storage", "Storage & uploads"],
-  ["exports", "Exports"],
-  ["themes", "Themes"],
-  ["localisation", "Localisation"],
-  ["audit", "Audit log"],
-  ["health", "System health"],
-];
+const SECTIONS = ADMIN_SECTIONS;
+
+const ICONS: Record<string, LucideIcon> = {
+  overview: LayoutDashboard,
+  general: SlidersHorizontal,
+  database: DatabaseIcon,
+  email: Mail,
+  users: UsersIcon,
+  tokens: KeyRound,
+  security: Shield,
+  storage: HardDrive,
+  exports: Download,
+  themes: Palette,
+  localisation: Languages,
+  audit: ScrollText,
+  health: Activity,
+};
 
 const INTRO: Record<string, string> = {
   general: "Name, address and look of this Wexmira instance.",
@@ -45,11 +49,15 @@ export function Admin() {
       <aside className="admin-nav">
         <h2>Admin</h2>
         <nav aria-label="Admin sections">
-          {SECTIONS.map(([to, label]) => (
-            <NavLink key={to} to={`/admin/${to}`}>
-              {label}
-            </NavLink>
-          ))}
+          {SECTIONS.map(([to, label]) => {
+            const Icon = ICONS[to] ?? SlidersHorizontal;
+            return (
+              <NavLink key={to} to={`/admin/${to}`}>
+                <Icon size={16} strokeWidth={1.9} aria-hidden="true" />
+                {label}
+              </NavLink>
+            );
+          })}
         </nav>
       </aside>
       <section className="admin-main">
@@ -112,8 +120,8 @@ function UsersAndRoles() {
             <tr key={what}>
               <td>{what}</td>
               {can.map((c, i) => (
-                <td key={i} className={c ? "ok" : "muted"}>
-                  {c ? "✓" : "–"}
+                <td key={i} className={c ? "ok" : "muted"} aria-label={c ? "yes" : "no"}>
+                  {c ? <Check size={16} aria-hidden="true" /> : <Minus size={14} aria-hidden="true" />}
                 </td>
               ))}
             </tr>

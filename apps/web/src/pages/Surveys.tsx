@@ -3,6 +3,8 @@ import { Link, useNavigate } from "react-router";
 import { errorText, tool, type SurveyRow } from "../api";
 import { useCan } from "../auth";
 import { fmtDate } from "../util";
+import { Archive, ArchiveRestore, ClipboardList, CopyPlus, FileJson, Plus, Trash2 } from "lucide-react";
+import { EmptyState, Skeleton } from "../components/ui";
 
 const FILTERS = ["active", "draft", "open", "closed", "archived"] as const;
 type Filter = (typeof FILTERS)[number];
@@ -12,15 +14,19 @@ export function Surveys() {
   const canDelete = useCan("admin");
   const nav = useNavigate();
   const [rows, setRows] = useState<SurveyRow[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [filter, setFilter] = useState<Filter>("active");
   const [q, setQ] = useState("");
   const [error, setError] = useState("");
   const [title, setTitle] = useState("");
   const [json, setJson] = useState<string | null>(null);
 
-  const load = async () => setRows(await tool<SurveyRow[]>("list_surveys", { includeArchived: true }));
+  const load = async () => {
+    setRows(await tool<SurveyRow[]>("list_surveys", { includeArchived: true }));
+    setLoaded(true);
+  };
   useEffect(() => {
-    load().catch((e) => setError(errorText(e)));
+    load().catch((e) => (setError(errorText(e)), setLoaded(true)));
   }, []);
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -66,15 +72,21 @@ export function Surveys() {
   return (
     <div>
       <div className="page-head">
-        <h1>Surveys</h1>
+        <div>
+          <h1>Surveys</h1>
+          <p>Design, publish and analyse your questionnaires.</p>
+        </div>
         <input className="search" type="search" placeholder="Search surveys" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search surveys" />
       </div>
+      {canEdit && <NewSurvey title={title} setTitle={setTitle} json={json} setJson={setJson} create={create} />}
+      <div className="list-tools">
       <div className="tabs" role="tablist">
         {FILTERS.map((f) => (
           <button key={f} role="tab" aria-selected={filter === f} className={filter === f ? "tab on" : "tab"} onClick={() => setFilter(f)}>
             {f} <span className="count">{counts[f]}</span>
           </button>
         ))}
+      </div>
       </div>
       {error && (
         <p className="error" role="alert">
@@ -96,10 +108,17 @@ export function Surveys() {
           {shown.map((r) => (
             <tr key={r.id}>
               <td>
-                <Link to={`/surveys/${r.id}`} className="title-link">
-                  {r.title}
-                </Link>
-                <div className="muted small mono">{r.id}</div>
+                <div className="row-title">
+                  <span className="row-icon hide-sm" aria-hidden="true">
+                    <ClipboardList size={18} strokeWidth={1.8} />
+                  </span>
+                  <div>
+                    <Link to={`/surveys/${r.id}`} className="title-link">
+                      {r.title}
+                    </Link>
+                    <div className="muted small mono">{r.id}</div>
+                  </div>
+                </div>
               </td>
               <td>
                 <span className={`pill pill-${r.status}`}>{r.status}</span>
@@ -109,65 +128,96 @@ export function Surveys() {
               <td className="hide-sm">{fmtDate(r.updatedAt)}</td>
               <td className="actions">
                 {canEdit && (
-                  <button className="ghost" onClick={() => act(() => tool("duplicate_survey", { surveyId: r.id }))}>
+                  <button className="ghost small" onClick={() => act(() => tool("duplicate_survey", { surveyId: r.id }))} title="Make a copy as a new draft">
+                    <CopyPlus size={14} aria-hidden="true" />
                     Duplicate
                   </button>
                 )}
                 {canEdit &&
                   (r.status === "archived" ? (
-                    <button className="ghost" onClick={() => act(() => tool("set_survey_status", { surveyId: r.id, status: r.publishedVersion ? "closed" : "draft" }))}>
+                    <button className="ghost small" onClick={() => act(() => tool("set_survey_status", { surveyId: r.id, status: r.publishedVersion ? "closed" : "draft" }))}>
+                      <ArchiveRestore size={14} aria-hidden="true" />
                       Unarchive
                     </button>
                   ) : (
-                    <button className="ghost" onClick={() => act(() => tool("set_survey_status", { surveyId: r.id, status: "archived" }))}>
+                    <button className="ghost small" onClick={() => act(() => tool("set_survey_status", { surveyId: r.id, status: "archived" }))}>
+                      <Archive size={14} aria-hidden="true" />
                       Archive
                     </button>
                   ))}
                 {canDelete && (
                   <button
-                    className="ghost danger"
+                    className="ghost small danger"
                     onClick={() => confirm(`Delete "${r.title}" with all its responses? This can't be undone.`) && act(() => tool("delete_survey", { surveyId: r.id, confirm: true }))}
                   >
+                    <Trash2 size={14} aria-hidden="true" />
                     Delete
                   </button>
                 )}
               </td>
             </tr>
           ))}
-          {!shown.length && (
+          {!loaded && (
+            <tr aria-busy="true">
+              <td colSpan={6}>
+                <div className="stack" role="status" aria-label="Loading surveys">
+                  {[70, 52, 61].map((w, i) => (
+                    <div key={i} className="row">
+                      <Skeleton w={36} h={36} r={10} />
+                      <div className="stack-tight grow">
+                        <Skeleton w={`${w}%`} />
+                        <Skeleton w="22%" h={10} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </td>
+            </tr>
+          )}
+          {loaded && !shown.length && (
             <tr>
-              <td colSpan={6} className="muted center">
-                No surveys here yet.
+              <td colSpan={6} className="center">
+                <EmptyState icon={ClipboardList} title="No surveys here yet.">
+                  {q ? "Nothing matches your search." : canEdit ? "Give your first survey a title above, or paste survey JSON. Coding agents can create one over MCP too." : "Surveys your team creates will show up here."}
+                </EmptyState>
               </td>
             </tr>
           )}
         </tbody>
       </table>
 
-      {canEdit && (
-        <form className="card stack" onSubmit={create} aria-label="New survey">
-          <h2>New survey</h2>
-          {json === null ? (
-            <div className="row">
-              <input placeholder="Survey title" required value={title} onChange={(e) => setTitle(e.target.value)} aria-label="New survey title" />
-              <button className="primary">Create</button>
-              <button type="button" className="ghost" onClick={() => setJson("")}>
-                Paste survey JSON instead
-              </button>
-            </div>
-          ) : (
-            <>
-              <textarea rows={8} className="mono" placeholder='{"schemaVersion": 1, "title": "…", "pages": [ … ]}' value={json} onChange={(e) => setJson(e.target.value)} aria-label="Survey JSON" />
-              <div className="row">
-                <button className="primary">Create from JSON</button>
-                <button type="button" className="ghost" onClick={() => setJson(null)}>
-                  Use a title instead
-                </button>
-              </div>
-            </>
-          )}
-        </form>
-      )}
     </div>
+  );
+}
+
+/** The create bar: a title, or pasted survey JSON. */
+function NewSurvey({ title, setTitle, json, setJson, create }: { title: string; setTitle: (v: string) => void; json: string | null; setJson: (v: string | null) => void; create: (e: FormEvent) => void }) {
+  return (
+    <form className="card create-bar" onSubmit={create} aria-label="New survey">
+      <h2>
+        <Plus size={18} aria-hidden="true" />
+        New survey
+      </h2>
+      {json === null ? (
+        <div className="row">
+          <input placeholder="Survey title" required value={title} onChange={(e) => setTitle(e.target.value)} aria-label="New survey title" />
+          <button className="primary">Create</button>
+          <button type="button" className="ghost" onClick={() => setJson("")}>
+            <FileJson size={15} aria-hidden="true" />
+            Paste survey JSON instead
+          </button>
+        </div>
+      ) : (
+        <>
+          <textarea rows={8} className="mono" placeholder='{"schemaVersion": 1, "title": "…", "pages": [ … ]}' value={json} onChange={(e) => setJson(e.target.value)} aria-label="Survey JSON" />
+          <div className="row">
+            <button className="primary">Create from JSON</button>
+            <button type="button" className="ghost" onClick={() => setJson(null)}>
+              Use a title instead
+            </button>
+          </div>
+        </>
+      )}
+    </form>
   );
 }

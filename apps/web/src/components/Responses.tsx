@@ -5,6 +5,8 @@ import { allQuestions, displayAnswer, isAnswerable, type AnswerValue } from "@we
 import { errorText, tool, type StoredResponse } from "../api";
 import { useSurvey } from "../pages/SurveyDetail";
 import { fmtDate, lt } from "../util";
+import { Inbox } from "lucide-react";
+import { EmptyState } from "./ui";
 
 const STATUSES = ["complete", "partial", "screenout", "quota_full"] as const;
 const PAGE = 50;
@@ -151,7 +153,7 @@ export function Responses() {
           <tbody>
             {shown.map((r) => (
               <tr key={r.id} className="clickable" onClick={() => setOpen(r)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setOpen(r)}>
-                <td>{fmtDate(r.startedAt)}</td>
+                <td className="nowrap">{fmtDate(r.startedAt)}</td>
                 <td className="small">v{r.version}</td>
                 <td>
                   <span className={`pill pill-r-${r.status}`}>{r.status.replace("_", " ")}</span>
@@ -166,8 +168,10 @@ export function Responses() {
             ))}
             {!shown.length && (
               <tr>
-                <td colSpan={4 + cols.length} className="muted center">
-                  No responses match.
+                <td colSpan={4 + cols.length} className="center">
+                  <EmptyState icon={Inbox} title="No responses match.">
+                    Responses appear here as people answer. Try other statuses, a wider date or another version.
+                  </EmptyState>
                 </td>
               </tr>
             )}

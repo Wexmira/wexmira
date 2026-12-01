@@ -18,6 +18,9 @@ import { Preview } from "../components/Preview";
 import { Responses } from "../components/Responses";
 import { Results } from "../components/Results";
 import { lt, setLt } from "../util";
+import { Check, CircleAlert, Copy, ExternalLink, FileDown, Redo2, Save, Send, Undo2 } from "lucide-react";
+import { SURVEY_TABS, useCrumbLabel } from "../components/Shell";
+import { PageSkeleton, useToast } from "../components/ui";
 
 interface SurveyCtx {
   detail: Detail;
@@ -36,7 +39,8 @@ export function SurveyDetail() {
   const canEdit = useCan("editor");
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const toast = useToast();
+  const [copied, setCopied] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
   const [versionNote, setVersionNote] = useState("");
   // Undo/redo: whole drafts before each of this session's edits (ops are pure, so a step back is the previous document).
@@ -54,7 +58,6 @@ export function SurveyDetail() {
   const call = useCallback(
     async (name: string, args: Record<string, unknown>) => {
       setError("");
-      setNotice("");
       try {
         await tool<EditResult>(name, { surveyId: id, expectedRevision: detail?.revision, ...args });
         await reload();
@@ -125,7 +128,7 @@ export function SurveyDetail() {
     try {
       await tool(name, { surveyId: id, ...args });
       await reload();
-      setNotice(done);
+      toast(done);
       return true;
     } catch (e) {
       setError(errorText(e));
@@ -134,15 +137,26 @@ export function SurveyDetail() {
   };
   const withNote = () => (versionNote.trim() ? { note: versionNote.trim() } : {});
 
-  if (!detail) return error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>;
+  const title = detail ? lt(detail.survey.title, detail.survey.defaultLanguage ?? "en") : null;
+  useCrumbLabel(`survey:${id}`, title || null);
+
+  if (!detail) return error ? <p className="error">{error}</p> : <PageSkeleton label="Loading survey…" />;
   const s = detail.survey;
   const lang = s.defaultLanguage ?? "en";
+  const link = `${location.origin}/s/${detail.id}`;
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+      toast("Respondent link copied.");
+    } catch {
+      toast("Could not copy: select the link and copy it by hand.", "info");
+    }
+  };
 
   return (
     <Ctx.Provider value={{ detail, lang, canEdit, edit, reload }}>
-      <div className="crumbs">
-        <Link to="/surveys">Surveys</Link> / <span className="mono">{detail.id}</span>
-      </div>
       <div className="survey-head">
         <div>
           <h1>
@@ -162,23 +176,31 @@ export function SurveyDetail() {
               {s.pages.length} pages · {s.pages.reduce((n, p) => n + p.questions.length, 0)} questions
             </span>
             {detail.errors.length + detail.warnings.length > 0 && (
-              <button className={`linkish ${detail.errors.length ? "bad" : "warn"}`} onClick={() => setShowProblems(!showProblems)}>
+              <button className={`linkish ${detail.errors.length ? "bad" : "warn"}`} onClick={() => setShowProblems(!showProblems)} aria-expanded={showProblems}>
+                <CircleAlert size={14} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 4 }} />
                 {detail.errors.length} errors, {detail.warnings.length} warnings
               </button>
             )}
-            {detail.errors.length === 0 && <span className="ok">✓ valid</span>}
+            {detail.errors.length === 0 && (
+              <span className="ok">
+                <Check size={14} aria-hidden="true" /> valid
+              </span>
+            )}
+            <span className="mono small">{detail.id}</span>
           </div>
         </div>
         {canEdit && (
-          <div className="row">
-            <button className="ghost" disabled={!past.length} onClick={() => void undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
-              ↶ Undo
+          <div className="head-actions">
+            <button className="icon-btn" disabled={!past.length} onClick={() => void undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
+              <Undo2 size={18} />
             </button>
-            <button className="ghost" disabled={!future.length} onClick={() => void redo()} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
-              ↷ Redo
+            <button className="icon-btn" disabled={!future.length} onClick={() => void redo()} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+              <Redo2 size={18} />
             </button>
+            <span className="head-sep" aria-hidden="true" />
             <input className="version-note" placeholder="Note (optional)" value={versionNote} maxLength={500} onChange={(e) => setVersionNote(e.target.value)} aria-label="Version note" title="Saved with Save draft or Publish, shown in the version history" />
             <button title="Every edit is already saved; this marks a checkpoint with the note" onClick={async () => (await run("save_draft", withNote(), "Draft saved. Respondents still get the live version.")) && setVersionNote("")}>
+              <Save size={15} aria-hidden="true" />
               Save draft
             </button>
             <button
@@ -187,6 +209,7 @@ export function SurveyDetail() {
               title={detail.errors.length ? "Fix the errors first" : "Freeze this draft as a new version and make it live"}
               onClick={async () => (await run("publish_survey", withNote(), "Published. New responses use this version.")) && setVersionNote("")}
             >
+              <Send size={15} aria-hidden="true" />
               Publish{detail.publishedVersion ? " new version" : ""}
             </button>
             {detail.publishedVersion !== null && detail.status !== "open" && (
@@ -196,19 +219,31 @@ export function SurveyDetail() {
           </div>
         )}
       </div>
-      <p className="share small">
-        Paper questionnaire (PDF):{" "}
+      <div className="share">
+        {detail.status === "open" && (
+          <>
+            <span>Respondent link:</span>
+            <span className="share-link">
+              <a href={`/s/${detail.id}`}>{link}</a>
+              <button type="button" className="icon-btn" onClick={() => void copyLink()} aria-label="Copy respondent link" title="Copy link">
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+              </button>
+              <a className="icon-btn" href={`/s/${detail.id}`} target="_blank" rel="noreferrer" aria-label="Open the survey in a new tab" title="Open in a new tab" style={{ display: "inline-grid", placeItems: "center", width: 26, height: 26 }}>
+                <ExternalLink size={14} />
+              </a>
+            </span>
+          </>
+        )}
+        <span>
+          <FileDown size={14} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 4 }} />
+          Paper questionnaire (PDF):
+        </span>
         {(s.languages?.length ? s.languages : [lang]).map((l) => (
           <a key={l} className="pdf-link" href={`/api/surveys/${encodeURIComponent(detail.id)}/pdf?kind=blank&draft=1&language=${l}`}>
             {l}
           </a>
         ))}
-      </p>
-      {detail.status === "open" && (
-        <p className="share">
-          Respondent link: <a href={`/s/${detail.id}`}>{`${location.origin}/s/${detail.id}`}</a>
-        </p>
-      )}
+      </div>
       {showProblems && (
         <ul className="problems">
           {[...detail.errors.map((p) => ({ ...p, level: "error" })), ...detail.warnings.map((p) => ({ ...p, level: "warning" }))].map((p, i) => (
@@ -223,27 +258,14 @@ export function SurveyDetail() {
           {error}
         </p>
       )}
-      {notice && <p className="success">{notice}</p>}
-      <nav className="tabs">
-        {[
-          ["design", "Design"],
-          ["logic", "Logic & quotas"],
-          ["theme", "Theme"],
-          ["screens", "Screens"],
-          ["translations", "Translations"],
-          ["json", "JSON"],
-          ["preview", "Preview"],
-          ["versions", "Versions"],
-          ["collect", "Collect"],
-          ["responses", "Responses"],
-          ["results", "Results"],
-          ["dashboard", "Dashboard"],
-          ["export", "Export"],
-        ].map(([to, label]) => (
+      <nav className="tabs" aria-label="Survey sections">
+        {SURVEY_TABS.map(([to, label]) => [
+          // Build tabs, then collecting and analysing.
+          to === "collect" && <span key="sep" className="tab-sep" aria-hidden="true" />,
           <NavLink key={to} to={`/surveys/${encodeURIComponent(detail.id)}/${to}`} className={({ isActive }) => (isActive ? "tab on" : "tab")}>
             {label}
-          </NavLink>
-        ))}
+          </NavLink>,
+        ])}
       </nav>
       <Routes>
         <Route index element={<Navigate to="design" replace />} />
