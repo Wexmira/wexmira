@@ -1,0 +1,21 @@
+{
+  "name": "@wexmira/pdf",
+  "version": "0.0.1",
+  "description": "PDF generator: paper questionnaires, filled responses and results reports, rendered as print HTML and printed with headless Chrome/Edge (correct Sinhala and Tamil shaping).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@wexmira/exports": "0.0.1",
+    "@wexmira/schema": "0.0.1",
+    "playwright-core": "^1.65.1"
+  }
+}

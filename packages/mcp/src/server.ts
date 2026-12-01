@@ -10,6 +10,7 @@ import { jsonSchemaFor, type ToolDef } from "./registry.js";
 import { collectTools } from "./tools/collect.js";
 import { analyticsTools } from "./tools/analytics.js";
 import { dataTools } from "./tools/data.js";
+import { pdfTools } from "./tools/pdf.js";
 import { designTools } from "./tools/design.js";
 import { logicTools } from "./tools/logic.js";
 import { mailTools } from "./tools/mail.js";
@@ -20,7 +21,7 @@ Existing SurveyJS surveys: import_surveyjs_json. Panels group questions (add_que
 Every edit returns the new revision, an outline and open problems; publishing is blocked until errors are fixed. Read get_survey_format before writing survey JSON by hand.`;
 
 export function allTools(ctx: Ctx): ToolDef[] {
-  return [...designTools(ctx), ...logicTools(ctx), ...dataTools(ctx), ...analyticsTools(ctx), ...collectTools(ctx), ...mailTools(ctx)];
+  return [...designTools(ctx), ...logicTools(ctx), ...dataTools(ctx), ...analyticsTools(ctx), ...pdfTools(ctx), ...collectTools(ctx), ...mailTools(ctx)];
 }
 
 export function createServer(ctx: Ctx, version = "0.0.1"): Server {
@@ -60,4 +61,5 @@ export function createServer(ctx: Ctx, version = "0.0.1"): Server {
 
 export { ToolError, edit, type Ctx, type EditResult } from "./context.js";
 export { exportData, type ExportArgs } from "./tools/data.js";
+export { makePdf, PdfArgs } from "./tools/pdf.js";
 export type { ToolDef } from "./registry.js";

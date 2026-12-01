@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import { Store } from "@wexmira/db";
+import { findBrowser } from "@wexmira/pdf";
 import type { Survey } from "@wexmira/schema";
 import { createApp } from "./app.js";
 
@@ -131,4 +132,25 @@ test("export options on the download route: status, date range, questions, heade
   }
   const xlsx = Buffer.from(await (await get("format=xlsx&questions=nps&labels=1")).arrayBuffer());
   assert.equal(xlsx.subarray(0, 2).toString(), "PK");
+});
+
+test("PDF downloads: paper questionnaire, one response, results report; bad options are 400", { skip: findBrowser() ? false : "no Chrome/Edge" }, async () => {
+  const get = (q: string) => fetch(`${base}/api/surveys/cx-nps-2027q1/pdf?${q}`, { headers: { authorization: "Bearer k-test" } });
+  for (const q of ["kind=blank", "kind=blank&draft=1&pageSize=Letter&routing=0", "kind=results&status=complete,partial", `kind=results&filters=${encodeURIComponent(JSON.stringify([{ question: "role", op: "equals", value: "user" }]))}`]) {
+    const r = await get(q);
+    assert.equal(r.status, 200, q);
+    assert.equal(r.headers.get("content-type"), "application/pdf");
+    assert.match(r.headers.get("content-disposition") ?? "", /attachment; filename="cx-nps-2027q1-(questionnaire|results-[\d-]+)\.pdf"/);
+    assert.equal(Buffer.from(await r.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+  }
+  const one = (await store.listResponses("cx-nps-2027q1", { status: ["complete"], limit: 1 }))[0]!;
+  const r = await get(`kind=response&responseId=${one.id}`);
+  assert.equal(r.status, 200);
+  assert.ok((await r.arrayBuffer()).byteLength > 5000);
+  for (const [q, msg] of [["kind=nope", /Invalid PDF options/], ["kind=response", /responseId is needed/], ["kind=response&responseId=zz", /No response 'zz'/], ["kind=results&filters=nope", /filters must be a JSON/]] as const) {
+    const bad = await get(q);
+    assert.equal(bad.status, 400, q);
+    assert.match((await body(bad)).error, msg);
+  }
+  assert.equal((await fetch(`${base}/api/surveys/cx-nps-2027q1/pdf?kind=blank`)).status, 401);
 });

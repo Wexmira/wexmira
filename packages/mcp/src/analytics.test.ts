@@ -4,7 +4,7 @@
  * Creator tools (convert_question) the web UI shares with agents.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -99,4 +99,16 @@ test("convert_question over MCP keeps the options", async () => {
   const q = s.survey.pages.flatMap((p: any) => p.questions).find((x: any) => x.id === "detractor_why");
   assert.equal(q.type, "tagbox");
   assert.ok(q.options.length >= 4);
+});
+
+test("export_pdf writes a questionnaire, a response and a report", { skip: existsSync("C:/Program Files/Google/Chrome/Application/chrome.exe") || process.env.WEXMIRA_CHROME ? false : "no Chrome" }, async () => {
+  for (const kind of ["blank", "results"]) {
+    const r = await call("export_pdf", { surveyId: "cx-nps-2027q1", kind, language: "en" });
+    assert.ok(r.path.endsWith(".pdf") && r.bytes > 5000);
+    assert.equal(readFileSync(r.path).subarray(0, 5).toString(), "%PDF-");
+  }
+  const one = (await call("list_responses", { surveyId: "cx-nps-2027q1", limit: 1 }))[0];
+  const r = await call("export_pdf", { surveyId: "cx-nps-2027q1", kind: "response", responseId: one.id, path: join(dir, "one.pdf") });
+  assert.equal(r.path, join(dir, "one.pdf"));
+  await assert.rejects(call("export_pdf", { surveyId: "cx-nps-2027q1", kind: "response" }), /responseId is needed/);
 });

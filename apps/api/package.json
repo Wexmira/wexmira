@@ -11,6 +11,7 @@
     "@wexmira/exports": "0.0.1",
     "@wexmira/mail": "0.0.1",
     "@wexmira/mcp": "0.0.1",
+    "@wexmira/pdf": "0.0.1",
     "@wexmira/schema": "0.0.1"
   }
 }

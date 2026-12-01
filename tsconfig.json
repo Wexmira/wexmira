@@ -5,6 +5,7 @@
     { "path": "packages/db" },
     { "path": "packages/exports" },
     { "path": "packages/mail" },
+    { "path": "packages/pdf" },
     { "path": "packages/mcp" },
     { "path": "apps/api" }
   ]

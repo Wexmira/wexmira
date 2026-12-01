@@ -12,6 +12,7 @@
  *   GET  /api/surveys                       list
  *   GET  /api/surveys/:id                   draft + meta
  *   GET  /api/surveys/:id/responses         list (?status=complete,partial)
+ *   GET  /api/surveys/:id/pdf?kind=blank|response|results  (+ responseId= language= pageSize=A4|Letter landscape=1 routing=0 draft=1 status=a,b filters=<JSON conditions>)
  *   GET  /api/surveys/:id/export?format=csv|xlsx|sav  (+ status=a,b since= until= labels=1 header=labels language= questions=a,b meta=0 version=)
  * Web UI (session cookie, see web.ts): /api/auth/*, /api/me, /api/users, /api/tools/:name
  * Everything else under GET / serves the web app (apps/web/dist) when webDir is set.
@@ -23,7 +24,7 @@ import { timingSafeEqual } from "node:crypto";
 import { StoreError, type ResponseStatus, type Store, type UserRole, type UserRow } from "@wexmira/db";
 import { ResponseInput } from "@wexmira/schema";
 import { toCsv, toSav, toXlsx } from "@wexmira/exports";
-import { exportData, ToolError, type ExportArgs } from "@wexmira/mcp";
+import { exportData, makePdf, PdfArgs, ToolError, type ExportArgs } from "@wexmira/mcp";
 import { webRoutes } from "./web.js";
 
 export interface AppOptions {
@@ -253,6 +254,43 @@ export function createApp(opts: AppOptions) {
       if (format === "csv") return send(res, 200, toCsv(survey, responses, { ...x, ...(p.get("header") === "labels" ? { header: "labels" as const } : {}) }), "text/csv; charset=utf-8");
       if (format === "xlsx") return send(res, 200, await toXlsx(survey, responses, x), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
       return send(res, 200, toSav(survey, responses, x).buffer, "application/x-spss-sav");
+    },
+    "viewer",
+  );
+
+  route(
+    "GET",
+    "/api/surveys/:id/pdf",
+    async (_q, res, [id], url) => {
+      const p = url.searchParams;
+      let filters: unknown;
+      try {
+        filters = p.get("filters") ? JSON.parse(p.get("filters")!) : undefined;
+      } catch {
+        throw new HttpError(400, "filters must be a JSON list of conditions");
+      }
+      const args = PdfArgs.safeParse({
+        surveyId: id,
+        kind: p.get("kind") ?? "blank",
+        ...(p.get("responseId") ? { responseId: p.get("responseId") } : {}),
+        ...(p.get("language") ? { language: p.get("language") } : {}),
+        ...(p.get("pageSize") ? { pageSize: p.get("pageSize") } : {}),
+        ...(p.get("landscape") === "1" ? { landscape: true } : {}),
+        ...(p.get("routing") === "0" ? { routing: false } : {}),
+        ...(p.get("draft") === "1" ? { draft: true } : {}),
+        ...(p.get("status") ? { status: p.get("status")!.split(",") } : {}),
+        ...(filters !== undefined ? { filters } : {}),
+      });
+      if (!args.success) throw new HttpError(400, "Invalid PDF options", args.error.issues);
+      let pdf;
+      try {
+        pdf = await makePdf({ store, baseUrl: opts.baseUrl ?? "", exportDir: "" }, args.data);
+      } catch (e) {
+        if (e instanceof ToolError) throw new HttpError(400, e.message);
+        throw e;
+      }
+      res.setHeader("content-disposition", `attachment; filename="${pdf.name}"`);
+      send(res, 200, pdf.buffer, "application/pdf");
     },
     "viewer",
   );

@@ -5,5 +5,5 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [{ "path": "../schema" }, { "path": "../db" }, { "path": "../exports" }, { "path": "../mail" }]
+  "references": [{ "path": "../schema" }, { "path": "../db" }, { "path": "../exports" }, { "path": "../mail" }, { "path": "../pdf" }]
 }
