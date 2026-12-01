@@ -152,6 +152,10 @@ h1 .inline-input { font-size: 24px; font-weight: 600; }
 .options li { display: flex; align-items: center; gap: var(--s-2); }
 .opt-mark { color: var(--faint); width: 18px; }
 .matrix-view { margin-top: 6px; }
+.rank-settings { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.rank-settings .row { gap: 6px; align-items: center; }
+.rank-settings select { width: auto; }
+.rank-settings input[type="number"] { width: 72px; }
 .add-question { margin-top: var(--s-2); }
 .add-question input { flex: 1; }
 .add-page { width: 100%; border: 1.5px dashed var(--brand-line); color: var(--brand-ink); padding: var(--s-4); justify-content: center; background: transparent; box-shadow: none; }

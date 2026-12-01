@@ -17,7 +17,13 @@ interface Stats {
     score?: { name: string; value: number | null; detail?: Record<string, number> };
     matrix?: { columns: { id: string; label: string }[]; rows: { id: string; label: string; counts: Record<string, number> }[] };
     samples?: string[];
+    ranking?: Ranking;
   }[];
+}
+interface Ranking {
+  mode: "all" | "top";
+  positions: number;
+  items: { id: string; label: string; ranked: number; meanRank: number | null; byPosition: number[]; score: number }[];
 }
 interface Summary {
   counts: Record<string, number>;
@@ -95,7 +101,7 @@ export function Results() {
                 )}
               </div>
             )}
-            {q.counts && <Bars rows={q.counts} total={Math.max(1, q.answered)} vertical={q.kind === "scale"} />}
+            {q.ranking ? <RankingTable r={q.ranking} answered={q.answered} /> : q.counts && <Bars rows={q.counts} total={Math.max(1, q.answered)} vertical={q.kind === "scale"} />}
             {q.matrix && (
               <table className="table compact heat">
                 <thead>
@@ -171,6 +177,57 @@ function Bars({ rows, total, vertical }: { rows: { id: string; label: string; co
           </span>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Ranking results: items by score (rank 1 = most points), mean rank and how many put each item at each position. */
+function RankingTable({ r, answered }: { r: Ranking; answered: number }) {
+  const cols = Math.min(r.positions, 10);
+  const max = Math.max(0.01, ...r.items.map((i) => i.score));
+  const items = [...r.items].sort((a, b) => b.score - a.score);
+  return (
+    <div className="ranking-results">
+      <p className="muted small">{r.mode === "top" ? `Top ${r.positions} ranking` : `Full ranking of ${r.positions} items`} · score: rank 1 earns {r.positions} points, unranked 0.</p>
+      {items.map((it, i) => (
+        <div key={it.id} className="hbar-row">
+          <span className="hbar-label" title={it.label}>
+            {it.label}
+          </span>
+          <div className="bar">
+            <div style={{ width: `${(it.score / max) * 100}%`, background: COLORS[i % COLORS.length] }} />
+          </div>
+          <span className="hbar-num">{it.score}</span>
+        </div>
+      ))}
+      <div className="table-scroll">
+        <table className="table compact" aria-label="Rank positions">
+          <thead>
+            <tr>
+              <th>Item</th>
+              <th>Mean rank</th>
+              <th>Ranked by</th>
+              {Array.from({ length: cols }, (_, i) => (
+                <th key={i}>#{i + 1}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((it) => (
+              <tr key={it.id}>
+                <th>{it.label}</th>
+                <td>{it.meanRank ?? "–"}</td>
+                <td>
+                  {it.ranked} <span className="muted">({answered ? Math.round((it.ranked / answered) * 100) : 0}%)</span>
+                </td>
+                {it.byPosition.slice(0, cols).map((n, i) => (
+                  <td key={i}>{n}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

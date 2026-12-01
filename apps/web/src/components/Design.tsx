@@ -6,8 +6,8 @@
  * Creator layout: toolbox (every type, click or drag), the canvas (select a
  * question or page, drag to move) and a property panel with every field.
  */
-import { createContext, useContext, useState } from "react";
-import { QUESTION_TYPES, ops, type Option, type Page, type Question, type QuestionType, type Survey } from "@wexmira/schema";
+import { createContext, useContext, useEffect, useState } from "react";
+import { QUESTION_TYPES, ops, rankingInstruction, rankingLimits, type Option, type Page, type Question, type QuestionType, type Survey } from "@wexmira/schema";
 import { useSurvey } from "../pages/SurveyDetail";
 import { conditionText, freeId, lt, setLt } from "../util";
 import { InlineText } from "./InlineText";
@@ -280,6 +280,7 @@ function QuestionRow({ q, index, count, parent }: { q: Question; index: number; 
         {"enableIf" in q && q.enableIf && <span className="badge badge-cond">enabled if {conditionText(q.enableIf)}</span>}
         {"requiredIf" in q && q.requiredIf && <span className="badge badge-cond">required if {conditionText(q.requiredIf)}</span>}
         {"randomize" in q && q.randomize && <span className="badge">random order</span>}
+        {q.type === "ranking" && <span className="badge">{rankBadge(q, options?.length ?? 0)}</span>}
         {"optionsFrom" in q && q.optionsFrom && <span className="badge">options from {q.optionsFrom.question}</span>}
         {"expression" in q && typeof q.expression === "string" && <span className="badge mono">= {q.expression}</span>}
         <span className="spacer" />
@@ -352,6 +353,7 @@ function QuestionRow({ q, index, count, parent }: { q: Question; index: number; 
           )}
         </ul>
       )}
+      {q.type === "ranking" && <RankSettings q={q} count={options?.length ?? 0} canEdit={canEdit} patch={patch} />}
       {q.type === "matrix" && (
         <div className="matrix-view small">
           <span className="muted">Rows:</span> {q.rows.map((r) => lt(r.label, lang)).join(" · ")}
@@ -380,6 +382,65 @@ function QuestionRow({ q, index, count, parent }: { q: Question; index: number; 
       )}
       {q.type === "multiple_text" && <div className="matrix-view small">{q.items.map((i) => lt(i.label, lang)).join(" · ")}</div>}
     </li>
+  );
+}
+
+type RankingQ = Extract<Question, { type: "ranking" }>;
+
+const rankBadge = (q: RankingQ, count: number) => {
+  const l = rankingLimits(q, count);
+  return l.mode === "all" ? `rank all ${l.of}` : l.min === l.max ? `rank top ${l.max}` : `rank ${l.min}-${l.max}`;
+};
+
+/** "Rank how many": every item, or the top N (with a minimum), saved as rankMode / rankTop / rankMin. */
+function RankSettings({ q, count, canEdit, patch }: { q: RankingQ; count: number; canEdit: boolean; patch: (p: Record<string, unknown>) => unknown }) {
+  const l = rankingLimits(q, count);
+  const [top, setTop] = useState(String(l.max));
+  const [min, setMin] = useState(String(l.min));
+  useEffect(() => {
+    setTop(String(l.max));
+    setMin(String(l.min));
+  }, [l.max, l.min]);
+  const clamp = (t: string, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(Number(t)) || lo));
+  const saveTop = () => {
+    const n = clamp(top, 1, Math.max(1, count));
+    if (n === l.max && q.rankTop !== undefined) return setTop(String(n));
+    void patch({ rankMode: "top", rankTop: n, rankMin: q.rankMin !== undefined && q.rankMin < n ? q.rankMin : null });
+  };
+  const saveMin = () => {
+    const n = clamp(min, 1, l.max);
+    if (n === l.min) return setMin(String(n));
+    void patch({ rankMode: "top", rankTop: l.max, rankMin: n === l.max ? null : n });
+  };
+  const enter = (e: React.KeyboardEvent<HTMLInputElement>) => e.key === "Enter" && (e.target as HTMLInputElement).blur();
+  return (
+    <div className="rank-settings small" role="group" aria-label={`Rank how many items in ${q.id}`}>
+      <label className="row">
+        <span className="muted">Rank</span>
+        <select
+          aria-label={`Ranking mode of ${q.id}`}
+          disabled={!canEdit}
+          value={l.mode}
+          onChange={(e) => void patch(e.target.value === "all" ? { rankMode: null, rankTop: null, rankMin: null } : { rankMode: "top", rankTop: Math.max(1, Math.min(3, count)), rankMin: null })}
+        >
+          <option value="all">all items</option>
+          <option value="top">the top N</option>
+        </select>
+      </label>
+      {l.mode === "top" && (
+        <>
+          <label className="row">
+            <span className="muted">N (most)</span>
+            <input type="number" className="num" aria-label={`Top N of ${q.id}`} disabled={!canEdit} min={1} max={Math.max(1, count)} value={top} onChange={(e) => setTop(e.target.value)} onBlur={saveTop} onKeyDown={enter} />
+          </label>
+          <label className="row">
+            <span className="muted">at least</span>
+            <input type="number" className="num" aria-label={`Fewest to rank in ${q.id}`} disabled={!canEdit} min={1} max={l.max} value={min} onChange={(e) => setMin(e.target.value)} onBlur={saveMin} onKeyDown={enter} />
+          </label>
+        </>
+      )}
+      <span className="muted">Respondents see: “{rankingInstruction("en", l)}”</span>
+    </div>
   );
 }
 
