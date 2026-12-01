@@ -554,10 +554,12 @@ export class Store {
     return r ? this.responseRow(r) : null;
   }
 
-  async listResponses(surveyId: string, opts: { status?: ResponseStatus[]; since?: string; limit?: number; offset?: number } = {}): Promise<StoredResponse[]> {
+  /** Responses in start order. since/until filter on the last change (updated_at), until is exclusive. */
+  async listResponses(surveyId: string, opts: { status?: ResponseStatus[]; since?: string; until?: string; limit?: number; offset?: number } = {}): Promise<StoredResponse[]> {
     let qb = this.db.selectFrom("responses").selectAll().where("survey_id", "=", surveyId);
     if (opts.status?.length) qb = qb.where("status", "in", opts.status);
     if (opts.since) qb = qb.where("updated_at", ">=", opts.since);
+    if (opts.until) qb = qb.where("updated_at", "<", opts.until);
     const rows = await this.page(qb.orderBy("started_at").orderBy("id"), opts.limit ?? 1_000_000, opts.offset ?? 0).execute();
     return rows.map((r) => this.responseRow(r));
   }

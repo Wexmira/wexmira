@@ -51,6 +51,8 @@ export interface ExportOptions {
   meta?: boolean;
   /** Use option labels instead of codes in CSV/XLSX. Default false (codes). */
   labels?: boolean;
+  /** Only these questions (ids as in the survey; a panel's or dynamic panel's id brings all its questions). Default: all. */
+  questions?: string[];
 }
 
 const code = (value: unknown, i: number) => (typeof value === "number" ? value : i + 1);
@@ -346,8 +348,13 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
     }
   };
 
+  // A panel id selects the questions inside it.
+  const wanted = opts.questions ? new Set(opts.questions) : null;
+  if (wanted) for (const q of allQuestions(survey)) if (q.type === "panel" && wanted.has(q.id)) for (const c of q.questions) wanted.add(c.id);
+
   for (const q of allQuestions(survey)) {
     if (!isAnswerable(q)) continue;
+    if (wanted && !wanted.has(q.id)) continue;
     if (q.type === "dynamic_panel") {
       const entries = (r: ExportResponse) => (Array.isArray(r.answers[q.id]) ? (r.answers[q.id] as unknown[]) : null);
       cols.push({ name: `${q.id}_count`, label: `${t(q.title)} - number of entries`, type: "number", measure: "scale", get: (r) => entries(r)?.length ?? null });
@@ -408,4 +415,23 @@ export function displayCell(col: Column, r: ExportResponse, labels: boolean): st
     return label === undefined ? v : safeText(label);
   }
   return typeof v === "string" ? safeText(v) : v;
+}
+
+export interface CodebookEntry {
+  name: string;
+  label: string;
+  type: Column["type"];
+  measure: Measure;
+  valueLabels?: { value: number; label: string }[];
+}
+
+/** The variables of an export (the same in CSV, XLSX and SAV): name, label, type, measure and value labels. */
+export function codebook(survey: Survey, opts: ExportOptions = {}): CodebookEntry[] {
+  return buildColumns(survey, opts).map(({ name, label, type, measure, valueLabels }) => ({ name, label, type, measure, ...(valueLabels ? { valueLabels } : {}) }));
+}
+
+/** The first rows as they will appear in a CSV/XLSX export (codes or labels), for a preview. */
+export function previewRows(survey: Survey, responses: ExportResponse[], opts: ExportOptions = {}): (string | number | null)[][] {
+  const cols = buildColumns(survey, opts);
+  return responses.map((r) => cols.map((c) => displayCell(c, r, opts.labels ?? false)));
 }

@@ -4,13 +4,49 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { Id } from "@wexmira/schema";
-import { summarize, toCsv, toSav, toXlsx } from "@wexmira/exports";
+import { allQuestions, Id, isAnswerable, LanguageCode } from "@wexmira/schema";
+import { codebook, previewRows, summarize, toCsv, toSav, toXlsx, type ExportOptions } from "@wexmira/exports";
 import { ToolError, type Ctx } from "../context.js";
 import { tool } from "../registry.js";
 
 const surveyId = Id.describe("Survey id.");
 const statuses = z.array(z.enum(["partial", "complete", "screenout", "quota_full"])).optional().describe("Default: complete only.");
+
+/** Which responses and columns an export has; the same options for export_responses, preview_export and the web download. */
+export const exportFilter = {
+  status: statuses,
+  since: z.string().datetime({ offset: true }).optional().describe("Only responses last changed at or after this time (ISO)."),
+  until: z.string().datetime({ offset: true }).optional().describe("Only responses last changed before this time (ISO)."),
+  version: z.number().int().optional().describe("Survey version for the column layout. Default: latest published."),
+  language: LanguageCode.optional().describe("Language of variable and value labels. Default: the survey's default language."),
+  questions: z.array(z.string()).optional().describe("Only these question ids (a panel id brings its questions). Default: all."),
+  meta: z.boolean().optional().describe("Include response_id, status, started_at, completed_at, language. Default true."),
+};
+
+export interface ExportArgs {
+  surveyId: string;
+  status?: ("partial" | "complete" | "screenout" | "quota_full")[] | undefined;
+  since?: string | undefined;
+  until?: string | undefined;
+  version?: number | undefined;
+  language?: string | undefined;
+  questions?: string[] | undefined;
+  meta?: boolean | undefined;
+}
+
+/** Load the published survey and the matching responses, checking question ids and the language. */
+export async function exportData(ctx: Ctx, a: ExportArgs, labels = false) {
+  const { survey, version } = await ctx.store.getPublished(a.surveyId, a.version);
+  if (a.questions) {
+    const known = new Set(allQuestions(survey).filter((q) => isAnswerable(q) || q.type === "panel").map((q) => q.id));
+    const bad = a.questions.filter((id) => !known.has(id));
+    if (bad.length) throw new ToolError(`Not questions of version ${version}: ${bad.join(", ")}`);
+  }
+  if (a.language && !(survey.languages ?? [survey.defaultLanguage ?? "en"]).includes(a.language)) throw new ToolError(`The survey has no '${a.language}' translation.`);
+  const responses = await ctx.store.listResponses(a.surveyId, { status: a.status ?? ["complete"], ...(a.since ? { since: a.since } : {}), ...(a.until ? { until: a.until } : {}) });
+  const opts: ExportOptions = { labels, ...(a.language ? { language: a.language } : {}), ...(a.questions ? { questions: a.questions } : {}), ...(a.meta === false ? { meta: false } : {}) };
+  return { survey, version, responses, opts };
+}
 
 export function dataTools(ctx: Ctx) {
   return [
@@ -107,29 +143,51 @@ export function dataTools(ctx: Ctx) {
       name: "export_responses",
       title: "Export responses",
       description:
-        "Write responses to a file: csv (UTF-8, Excel-friendly), xlsx (Responses + Variables + Value labels sheets) or sav (SPSS, with variable and value labels). Same columns and codes in all three. Returns the file path.",
+        "Write responses to a file: csv (UTF-8 with BOM, Excel-friendly), xlsx (Responses + Variables + Value labels sheets) or sav (SPSS, with variable labels, value labels and measure levels). Same columns and codes in all three. Filter by status, date range and questions; labels in another language. Returns the file path.",
       input: z.object({
         surveyId,
         format: z.enum(["csv", "xlsx", "sav"]),
-        status: statuses,
+        ...exportFilter,
         labels: z.boolean().optional().describe("csv/xlsx: write option labels instead of codes. Default false."),
-        version: z.number().int().optional().describe("Survey version for the column layout. Default: latest published."),
+        header: z.enum(["names", "labels"]).optional().describe("csv: first row with variable names (default) or question labels."),
         path: z.string().optional().describe("Output file. Default: <export dir>/<survey>-<date>.<format>."),
       }),
-      handler: async ({ surveyId, format, status, labels, version, path }) => {
-        const { survey } = await ctx.store.getPublished(surveyId, version);
-        const responses = await ctx.store.listResponses(surveyId, { status: status ?? ["complete"] });
-        const out = resolve(path ?? `${ctx.exportDir}/${surveyId}-${new Date().toISOString().slice(0, 10)}.${format}`);
+      handler: async ({ format, labels, header, path, ...filter }) => {
+        const { survey, responses, opts } = await exportData(ctx, filter, labels ?? false);
+        const out = resolve(path ?? `${ctx.exportDir}/${filter.surveyId}-${new Date().toISOString().slice(0, 10)}.${format}`);
         mkdirSync(resolve(out, ".."), { recursive: true });
         let warnings: string[] = [];
-        if (format === "csv") writeFileSync(out, toCsv(survey, responses, { labels: labels ?? false }), "utf8");
-        else if (format === "xlsx") writeFileSync(out, await toXlsx(survey, responses, { labels: labels ?? false }));
+        if (format === "csv") writeFileSync(out, toCsv(survey, responses, { ...opts, ...(header ? { header } : {}) }), "utf8");
+        else if (format === "xlsx") writeFileSync(out, await toXlsx(survey, responses, opts));
         else {
-          const r = toSav(survey, responses);
+          const r = toSav(survey, responses, opts);
           writeFileSync(out, r.buffer);
           warnings = r.warnings;
         }
-        return { path: out, rows: responses.length, warnings };
+        return { path: out, rows: responses.length, columns: codebook(survey, opts).length, warnings };
+      },
+    }),
+    tool({
+      name: "get_codebook",
+      title: "Export codebook",
+      description:
+        "The variables an export will have (identical in CSV, XLSX and SAV): name, label, type (number, string, datetime), SPSS measure level and value labels (code = label), e.g. to explain the data file or to write analysis code against it.",
+      input: z.object({ surveyId, version: exportFilter.version, language: exportFilter.language, questions: exportFilter.questions, meta: exportFilter.meta }),
+      readOnly: true,
+      handler: async (a) => {
+        const { survey, version, opts } = await exportData(ctx, { ...a, status: [] }, false);
+        return { version, variables: codebook(survey, opts) };
+      },
+    }),
+    tool({
+      name: "preview_export",
+      title: "Preview an export",
+      description: "How many responses an export with these filters has, its columns and the first rows as they will appear in CSV/XLSX (codes, or labels with labels: true).",
+      input: z.object({ surveyId, ...exportFilter, labels: z.boolean().optional(), rows: z.number().int().min(0).max(50).optional().describe("Rows to show. Default 5.") }),
+      readOnly: true,
+      handler: async ({ labels, rows, ...filter }) => {
+        const { survey, version, responses, opts } = await exportData(ctx, filter, labels ?? false);
+        return { version, total: responses.length, columns: codebook(survey, opts).map((c) => c.name), rows: previewRows(survey, responses.slice(0, rows ?? 5), opts) };
       },
     }),
   ];

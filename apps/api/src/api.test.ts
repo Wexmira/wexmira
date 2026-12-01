@@ -91,3 +91,26 @@ test("collection rules close the public link with a reason", async () => {
   await store.saveDraft("cx-nps-2027q1", survey);
   assert.equal((await fetch(`${base}/api/public/surveys/cx-nps-2027q1`)).status, 200);
 });
+
+test("export options on the download route: status, date range, questions, header labels, metadata; bad options are 400", async () => {
+  const get = (q: string) => fetch(`${base}/api/surveys/cx-nps-2027q1/export?${q}`, { headers: { authorization: "Bearer k-test" } });
+  const all = await (await get("format=csv")).text();
+  const rows = all.trim().split("\r\n").length - 1;
+  assert.ok(rows >= 3);
+  const slim = await (await get("format=csv&meta=0&questions=nps,role&header=labels")).text();
+  const [head, ...lines] = slim.replace(/^﻿/, "").trim().split("\r\n");
+  assert.match(head!, /^customer_id,"?smb or enterprise, from the invitation"?,.*How likely/);
+  assert.ok(!head!.includes("Response ID"));
+  assert.equal(lines.length, rows);
+  assert.equal((await (await get(`format=csv&since=${encodeURIComponent(new Date(Date.now() + 60_000).toISOString())}`)).text()).trim().split("\r\n").length, 1, "nothing changed in the future");
+  assert.equal((await (await get("format=csv&until=2020-01-01")).text()).trim().split("\r\n").length, 1);
+  const partial = (await (await get("format=csv&status=partial")).text()).trim().split("\r\n").length - 1;
+  assert.equal(partial, 0);
+  for (const [q, msg] of [["format=pdf", /format must be/], ["format=csv&status=done", /Unknown status: done/], ["format=csv&since=yesterday", /since must be an ISO/], ["format=csv&questions=nope", /Not questions of version 1: nope/], ["format=csv&language=fr", /no 'fr' translation/]] as const) {
+    const r = await get(q);
+    assert.equal(r.status, 400, q);
+    assert.match((await body(r)).error, msg);
+  }
+  const xlsx = Buffer.from(await (await get("format=xlsx&questions=nps&labels=1")).arrayBuffer());
+  assert.equal(xlsx.subarray(0, 2).toString(), "PK");
+});

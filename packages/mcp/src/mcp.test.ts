@@ -323,3 +323,23 @@ test("collection tools: share links, embed code, collection settings, personal l
   const del = await call<{ deleted: number }>("delete_personal_links", { surveyId: "collect", tokens: [listed.links[0]!.token], confirm: true });
   assert.equal(del.deleted, 1);
 });
+
+test("export tools: codebook, preview and filtered exports", async () => {
+  const cb = await call<{ version: number; variables: { name: string; label: string; measure: string; valueLabels?: { value: number; label: string }[] }[] }>("get_codebook", { surveyId: "cx-nps-2027q1", questions: ["role", "nps"], meta: false });
+  assert.deepEqual(cb.variables.map((v) => v.name), ["customer_id", "segment", "role", "nps", "var_detractor_score"], "hidden fields and calculated variables stay");
+  assert.equal(cb.variables.find((v) => v.name === "nps")!.measure, "scale");
+  assert.ok(cb.variables.find((v) => v.name === "role")!.valueLabels!.length >= 3);
+  await assert.rejects(call("get_codebook", { surveyId: "cx-nps-2027q1", questions: ["nope"] }), /Not questions of version 1: nope/);
+
+  const pv = await call<{ total: number; columns: string[]; rows: unknown[][] }>("preview_export", { surveyId: "cx-nps-2027q1", questions: ["role"], meta: false, labels: true, rows: 1 });
+  assert.equal(pv.total, 2);
+  assert.deepEqual(pv.columns, ["customer_id", "segment", "role", "var_detractor_score"]);
+  assert.equal(pv.rows.length, 1);
+  assert.equal(typeof pv.rows[0]![2], "string", "labels instead of codes");
+  const none = await call<{ total: number }>("preview_export", { surveyId: "cx-nps-2027q1", until: "2020-01-01T00:00:00Z" });
+  assert.equal(none.total, 0);
+
+  const ex = await call<{ path: string; rows: number; columns: number }>("export_responses", { surveyId: "cx-nps-2027q1", format: "csv", questions: ["nps"], meta: false, header: "labels", path: join(dir, "slim.csv") });
+  assert.deepEqual([ex.rows, ex.columns], [2, 4]);
+  assert.match(readFileSync(ex.path, "utf8").split("\r\n")[0]!, /How likely/);
+});

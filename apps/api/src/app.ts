@@ -12,7 +12,7 @@
  *   GET  /api/surveys                       list
  *   GET  /api/surveys/:id                   draft + meta
  *   GET  /api/surveys/:id/responses         list (?status=complete,partial)
- *   GET  /api/surveys/:id/export?format=csv|xlsx|sav&labels=1
+ *   GET  /api/surveys/:id/export?format=csv|xlsx|sav  (+ status=a,b since= until= labels=1 header=labels language= questions=a,b meta=0 version=)
  * Web UI (session cookie, see web.ts): /api/auth/*, /api/me, /api/users, /api/tools/:name
  * Everything else under GET / serves the web app (apps/web/dist) when webDir is set.
  */
@@ -23,6 +23,7 @@ import { timingSafeEqual } from "node:crypto";
 import { StoreError, type ResponseStatus, type Store, type UserRole, type UserRow } from "@wexmira/db";
 import { ResponseInput } from "@wexmira/schema";
 import { toCsv, toSav, toXlsx } from "@wexmira/exports";
+import { exportData, ToolError, type ExportArgs } from "@wexmira/mcp";
 import { webRoutes } from "./web.js";
 
 export interface AppOptions {
@@ -214,16 +215,44 @@ export function createApp(opts: AppOptions) {
     "GET",
     "/api/surveys/:id/export",
     async (_q, res, [id], url) => {
-      const format = url.searchParams.get("format") ?? "csv";
-      const labels = url.searchParams.get("labels") === "1";
-      const { survey } = await store.getPublished(id!);
-      const responses = await store.listResponses(id!, { status: (url.searchParams.get("status")?.split(",") ?? ["complete"]) as ResponseStatus[] });
+      const p = url.searchParams;
+      const format = p.get("format") ?? "csv";
+      if (!["csv", "xlsx", "sav"].includes(format)) throw new HttpError(400, "format must be csv, xlsx or sav");
+      const list = (k: string) => p.get(k)?.split(",").map((x) => x.trim()).filter(Boolean);
+      const time = (k: string) => {
+        const v = p.get(k);
+        if (!v) return undefined;
+        if (Number.isNaN(Date.parse(v))) throw new HttpError(400, `${k} must be an ISO date or time`);
+        return new Date(v).toISOString();
+      };
+      const status = list("status") ?? ["complete"];
+      const bad = status.filter((x) => !["partial", "complete", "screenout", "quota_full"].includes(x));
+      if (bad.length) throw new HttpError(400, `Unknown status: ${bad.join(", ")}`);
+      const version = p.get("version") ? Number(p.get("version")) : undefined;
+      if (version !== undefined && !Number.isInteger(version)) throw new HttpError(400, "version must be a whole number");
+      const args: ExportArgs = {
+        surveyId: id!,
+        status: status as ExportArgs["status"],
+        since: time("since"),
+        until: time("until"),
+        version,
+        language: p.get("language") || undefined,
+        questions: list("questions"),
+        meta: p.get("meta") === "0" ? false : undefined,
+      };
+      let data;
+      try {
+        data = await exportData({ store, baseUrl: opts.baseUrl ?? "", exportDir: "" }, args, p.get("labels") === "1");
+      } catch (e) {
+        if (e instanceof ToolError) throw new HttpError(400, e.message);
+        throw e;
+      }
+      const { survey, responses, opts: x } = data;
       const name = `${id}-${new Date().toISOString().slice(0, 10)}.${format}`;
       res.setHeader("content-disposition", `attachment; filename="${name}"`);
-      if (format === "csv") return send(res, 200, toCsv(survey, responses, { labels }), "text/csv; charset=utf-8");
-      if (format === "xlsx") return send(res, 200, await toXlsx(survey, responses, { labels }), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-      if (format === "sav") return send(res, 200, toSav(survey, responses).buffer, "application/x-spss-sav");
-      throw new HttpError(400, "format must be csv, xlsx or sav");
+      if (format === "csv") return send(res, 200, toCsv(survey, responses, { ...x, ...(p.get("header") === "labels" ? { header: "labels" as const } : {}) }), "text/csv; charset=utf-8");
+      if (format === "xlsx") return send(res, 200, await toXlsx(survey, responses, x), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      return send(res, 200, toSav(survey, responses, x).buffer, "application/x-spss-sav");
     },
     "viewer",
   );

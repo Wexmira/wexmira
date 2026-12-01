@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Survey } from "@wexmira/schema";
-import { buildColumns, toCsv, toSav, toXlsx, type ExportResponse } from "./index.js";
+import { buildColumns, codebook, previewRows, toCsv, toSav, toXlsx, type ExportResponse } from "./index.js";
 
 const resp = (answers: Record<string, unknown>, extra: Partial<ExportResponse> = {}): ExportResponse => ({
   id: "r1",
@@ -140,4 +140,40 @@ test(".sav keeps open text longer than 255 bytes as an SPSS very long string (QA
   assert.ok(buffer.includes(Buffer.from("COMMENT=01043\0\t")), "record 7.14 names the variable and its width");
   for (let k = 0; k * 255 < bytes.length; k++) assert.ok(buffer.includes(bytes.subarray(k * 255, (k + 1) * 255)), `segment ${k + 1} holds its 255 bytes`);
   assert.equal(toSav(s, [resp({ comment: "x".repeat(40_000) })]).warnings.length, 1, "only text over SPSS's 32767 bytes is cut");
+});
+
+test("export options: only chosen questions (a panel brings its questions), no metadata, labels in another language; codebook and preview agree", async () => {
+  const survey = {
+    schemaVersion: 1,
+    title: "Options",
+    defaultLanguage: "en",
+    languages: ["en", "si"],
+    hiddenFields: [{ id: "segment" }],
+    pages: [
+      {
+        id: "p1",
+        questions: [
+          { id: "fruit", type: "single_choice", title: { en: "Fruit?", si: "පලතුරු?" }, options: [{ id: "mango", label: { en: "Mango", si: "අඹ" } }, { id: "banana", label: { en: "Banana", si: "කෙසෙල්" } }] },
+          { id: "box", type: "panel", title: "About you", questions: [{ id: "age", type: "open_text", inputType: "number", title: "Age" }, { id: "city", type: "open_text", title: "City" }] },
+          { id: "note", type: "open_text", title: "Anything else?" },
+        ],
+      },
+    ],
+  } as unknown as Survey;
+  const r = resp({ fruit: "banana", age: 34, city: "Kandy", note: "=cmd" }, { hidden: { segment: "smb" } });
+
+  const all = codebook(survey).map((c) => c.name);
+  assert.deepEqual(all, ["response_id", "status", "started_at", "completed_at", "language", "segment", "fruit", "age", "city", "note"]);
+  const some = codebook(survey, { questions: ["fruit", "box"], meta: false, language: "si" });
+  assert.deepEqual(some.map((c) => c.name), ["segment", "fruit", "age", "city"], "hidden fields stay; panel brings age and city; no metadata");
+  assert.deepEqual([some[1]!.label, some[1]!.valueLabels], ["පලතුරු?", [{ value: 1, label: "අඹ" }, { value: 2, label: "කෙසෙල්" }]]);
+
+  assert.deepEqual(previewRows(survey, [r], { questions: ["fruit", "note"], meta: false, labels: true, language: "si" }), [["smb", "කෙසෙල්", "'=cmd"]]);
+  const csv = toCsv(survey, [r], { questions: ["fruit"], meta: false, header: "labels" });
+  assert.equal(csv, "﻿segment,Fruit?\r\nsmb,2\r\n");
+  const sav = toSav(survey, [r], { questions: ["fruit"], meta: false, language: "si" });
+  assert.equal(sav.buffer.subarray(0, 4).toString(), "$FL2");
+  assert.ok(sav.buffer.includes(Buffer.from("කෙසෙල්")), "Sinhala value labels in the .sav");
+  const xlsx = await toXlsx(survey, [r], { questions: ["box"], meta: false });
+  assert.equal(xlsx.subarray(0, 2).toString(), "PK");
 });
