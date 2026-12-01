@@ -2,6 +2,16 @@
 
 All notable changes to Wexmira. Versions follow [semver](https://semver.org); before 1.0 a minor version may change the survey format or the MCP tools.
 
+## Unreleased
+
+### Fixed
+- **Ranking**: a "top N" ranking could never be answered: the respondent page always sent every item, so the engine kept saying "Rank 3 options", and there was no drag and drop. The respondent page now has drag and drop (mouse, touch on the grip, arrow keys) with numbered positions, move up/down buttons, and for top N a pool of items, empty numbered slots and an Unrank button. The instruction ("Put all 5 items in order", "Pick and rank your top 3", "Pick and rank 2 to 4 items") and the check follow the question's setting.
+- Multi-select questions (checkboxes, tag box, multi image picker) now say "Choose up to N" / "Choose 2 to 4" from `minSelect`/`maxSelect` and stop at the maximum instead of failing on submit. Slider range boxes honour `step`. The paper questionnaire uses the same texts.
+
+### Added
+- Ranking settings `rankMode` (`all` default, or `top`), `rankTop` (N) and `rankMin` (fewest); editor control "Rank all items / the top N" with N and "at least"; MCP tool `set_ranking` (**143 tools**). SurveyJS select-to-rank with `maxSelectedChoices` imports as top N.
+- Results, `analyze_question` and the PDF report show a ranking table (score, mean rank, how many ranked each item, counts per position). Exports label top-N rank columns ("top 3, empty = not ranked").
+
 ## 0.2.0 (1 Dec 2026)
 
 ### Added

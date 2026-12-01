@@ -27,7 +27,7 @@
     "build:web": "tsc -b && npm run build -w @wexmira/web",
     "start": "npm run build:web && node --env-file-if-exists=.env --experimental-sqlite --no-warnings apps/api/dist/server.js",
     "dev:web": "npm run dev -w @wexmira/web",
-    "test:ui": "npm run build:web && node --experimental-sqlite --no-warnings --test --test-concurrency=1 apps/web/tests/ui.test.mjs apps/web/tests/collect.test.mjs apps/web/tests/creator.test.mjs apps/web/tests/logic.test.mjs apps/web/tests/editor.test.mjs apps/web/tests/runner-types.test.mjs apps/web/tests/dashboard.test.mjs apps/web/tests/admin.test.mjs apps/web/tests/versions.test.mjs apps/web/tests/look.test.mjs apps/web/tests/dashboard-layout.test.mjs apps/web/tests/a11y.test.mjs",
+    "test:ui": "npm run build:web && node --experimental-sqlite --no-warnings --test --test-concurrency=1 apps/web/tests/ui.test.mjs apps/web/tests/collect.test.mjs apps/web/tests/creator.test.mjs apps/web/tests/logic.test.mjs apps/web/tests/editor.test.mjs apps/web/tests/runner-types.test.mjs apps/web/tests/dashboard.test.mjs apps/web/tests/admin.test.mjs apps/web/tests/versions.test.mjs apps/web/tests/look.test.mjs apps/web/tests/dashboard-layout.test.mjs apps/web/tests/a11y.test.mjs apps/web/tests/ranking.test.mjs",
     "screenshots": "npm run build:web && node --experimental-sqlite --no-warnings apps/web/tests/shots.mjs",
     "look:demo": "npm run build:web && node --experimental-sqlite --no-warnings scripts/look-demo.mjs",
     "dashboard:demo": "npm run build:web && node --experimental-sqlite --no-warnings scripts/dashboard-demo.mjs",
