@@ -24,6 +24,14 @@ test("pictures are recognised by their bytes, with their size", () => {
   assert.throws(() => inspectImage(Buffer.from("MZ\x90\0 executable......")), /Not a supported picture/);
   assert.throws(() => inspectImage(gif(20000, 10)), /largest side/);
   assert.throws(() => inspectImage(Buffer.alloc(4)), /too small/);
+  // QA21-2: a cut-off PNG is a clean ImageError (was a RangeError -> HTTP 500); QA21-3: 0 px pictures are refused.
+  const png = Buffer.from(PNG_1PX, "base64");
+  for (const n of [12, 16, 20, 23]) assert.throws(() => inspectImage(png.subarray(0, n)), /cut off|too small/, `${n} bytes`);
+  const zero = Buffer.from(png);
+  zero.writeUInt32BE(0, 16);
+  zero.writeUInt32BE(0, 20);
+  assert.throws(() => inspectImage(zero), /0x0 px/);
+  assert.throws(() => inspectImage(gif(0, 10)), /0x10 px/);
 });
 
 test("unsafe SVGs are refused", () => {
@@ -36,6 +44,12 @@ test("unsafe SVGs are refused", () => {
   assert.match(svgProblems(svg("<foreignObject><iframe/></foreignObject>")).join(), /embeds/);
   assert.match(svgProblems('<!DOCTYPE svg [<!ENTITY a "aaaa">]>' + svg("&a;")).join(), /entities/);
   assert.match(svgProblems(svg("<style>@import url(https://x.example/a.css)</style>")).join(), /load other files/);
+  // QA21-4: namespaced script elements and handlers after "/" or a quote
+  assert.match(svgProblems(svg('<x:script xmlns:x="http://www.w3.org/1999/xhtml">alert(1)</x:script>')).join(), /script/);
+  assert.match(svgProblems(svg('<rect/onclick="alert(1)"/>')).join(), /event handlers/);
+  assert.match(svgProblems(svg('<rect width="1"onclick="alert(1)"/>')).join(), /event handlers/);
+  assert.match(svgProblems(svg('<h:iframe xmlns:h="http://www.w3.org/1999/xhtml"/>')).join(), /embeds/);
+  assert.deepEqual(svgProblems(svg('<text>Online, one</text><rect class="ongoing"/>')), []);
 });
 
 test("base64 and data URLs decode; file names are tidied", () => {

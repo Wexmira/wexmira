@@ -30,8 +30,15 @@ export class ImageError extends Error {}
 /** Check a picture's bytes. Throws ImageError with a fix-it message when it isn't a supported, safe picture. */
 export function inspectImage(buf: Buffer): ImageInfo {
   if (buf.length < 12) throw new ImageError("The file is empty or too small to be a picture.");
-  const info = sniff(buf);
+  let info: ImageInfo | null;
+  try {
+    info = sniff(buf);
+  } catch (e) {
+    if (e instanceof RangeError) throw new ImageError("The picture is cut off or damaged (its header is incomplete).");
+    throw e;
+  }
   if (!info) throw new ImageError("Not a supported picture: use PNG, JPEG, GIF, WebP, AVIF or SVG.");
+  if (info.width === 0 || info.height === 0) throw new ImageError(`The picture is ${info.width}x${info.height} px: an empty picture can't be shown.`);
   if ((info.width ?? 0) > MAX_IMAGE_SIDE || (info.height ?? 0) > MAX_IMAGE_SIDE) throw new ImageError(`The picture is ${info.width}x${info.height} px; the largest side may be ${MAX_IMAGE_SIDE} px.`);
   if (info.mime === "image/svg+xml") {
     const problems = svgProblems(buf.toString("utf8"));
@@ -42,7 +49,10 @@ export function inspectImage(buf: Buffer): ImageInfo {
 
 function sniff(b: Buffer): ImageInfo | null {
   const at = (s: string, o = 0) => b.subarray(o, o + s.length).toString("latin1") === s;
-  if (b[0] === 0x89 && at("PNG", 1)) return { mime: "image/png", ext: "png", width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  if (b[0] === 0x89 && at("PNG", 1)) {
+    if (b.length < 24 || !at("IHDR", 12)) throw new ImageError("The PNG is cut off or damaged (no IHDR header).");
+    return { mime: "image/png", ext: "png", width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  }
   if (at("GIF87a") || at("GIF89a")) return { mime: "image/gif", ext: "gif", width: b.readUInt16LE(6), height: b.readUInt16LE(8) };
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { mime: "image/jpeg", ext: "jpg", ...jpegSize(b) };
   if (at("RIFF") && at("WEBP", 8)) return { mime: "image/webp", ext: "webp", ...webpSize(b) };
@@ -99,10 +109,11 @@ function svgSize(text: string): { width: number | null; height: number | null } 
  */
 export function svgProblems(text: string): string[] {
   const out: string[] = [];
-  if (/<script[\s>]/i.test(text)) out.push("it contains a script");
-  if (/\son[a-z]+\s*=/i.test(text)) out.push("it has event handlers (on...=)");
+  // Element names may carry a namespace prefix (<x:script>); attributes may follow a "/" or a quote, not only a space.
+  if (/<([\w.-]+:)?script[\s>/]/i.test(text)) out.push("it contains a script");
+  if (/[\s/"']on[a-z]+\s*=/i.test(text)) out.push("it has event handlers (on...=)");
   if (/<!ENTITY/i.test(text)) out.push("it declares entities");
-  if (/<(foreignObject|iframe|embed|object)[\s>/]/i.test(text)) out.push("it embeds other content (foreignObject, iframe, embed, object)");
+  if (/<([\w.-]+:)?(foreignObject|iframe|embed|object)[\s>/]/i.test(text)) out.push("it embeds other content (foreignObject, iframe, embed, object)");
   if (/(java|vb)script\s*:/i.test(text)) out.push("it has a javascript: link");
   for (const m of text.matchAll(/(?:xlink:)?href\s*=\s*["']\s*([^"']*)["']/gi)) {
     const v = m[1]!;
