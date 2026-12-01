@@ -423,7 +423,10 @@ function checkQuestion(survey: Survey, q: Question, path: string, errors: Issue[
     case "multiple_choice":
     case "tagbox":
     case "image_picker":
-      if (q.type === "image_picker" && !q.multiple && (q.minSelect !== undefined || q.maxSelect !== undefined)) {
+      if (q.type === "image_picker" && !q.multiple && ((q.minSelect ?? 0) > 1 || (q.maxSelect ?? 0) > 1)) {
+        // An agent that sets maxSelect 3 but forgets multiple would get a single-pick question without noticing.
+        errors.push({ path, message: `'${q.id}' allows only one picture: set multiple: true to let respondents pick several (minSelect/maxSelect only apply then).` });
+      } else if (q.type === "image_picker" && !q.multiple && (q.minSelect !== undefined || q.maxSelect !== undefined)) {
         warnings.push({ path, message: "minSelect/maxSelect only apply when multiple is true." });
       }
       if (q.maxSelect !== undefined && q.maxSelect > options.length + ("allowOther" in q && q.allowOther ? 1 : 0)) {

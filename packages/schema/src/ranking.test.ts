@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { choiceInstruction, importSurveyJs, localizeMessage, rankingInstruction, rankingLimits, run, validateAnswer, validateSurvey, type Question, type Survey } from "./index.js";
+import { choiceInstruction, importSurveyJs, localizeMessage, rankingInstruction, rankingLimits, rankingResultSummary, run, validateAnswer, validateSurvey, type Question, type Survey } from "./index.js";
 
 const items = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `i${i + 1}`, label: `Item ${i + 1}` }));
 const rq = (extra: Record<string, unknown> = {}, n = 5) => ({ id: "rank", type: "ranking", title: "Rank", options: items(n), ...extra }) as Question;
@@ -85,4 +85,32 @@ test("SurveyJS select-to-rank with maxSelectedChoices imports as a top-N ranking
   assert.deepEqual([top!.rankMode, top!.rankTop, top!.rankMin], ["top", 3, 1]);
   assert.equal(all!.rankMode, undefined);
   assert.equal(all!.rankTop, undefined);
+});
+
+test("QA 2 Dec: ranking results summary is singular for 1 and in the survey's language", () => {
+  assert.equal(rankingResultSummary("en", "top", 1), "Top 1 ranking. Score: rank 1 earns 1 point, unranked 0, averaged over respondents.");
+  assert.equal(rankingResultSummary("en", "all", 5), "Full ranking of 5 items. Score: rank 1 earns 5 points, unranked 0, averaged over respondents.");
+  for (const lang of ["si", "ta"]) {
+    const t = rankingResultSummary(lang, "top", 3);
+    assert.ok(!/ranking|Score|points/.test(t), `${lang}: no English left (${t})`);
+    assert.match(t, /3/);
+  }
+});
+
+test("QA 2 Dec: an image picker with maxSelect above 1 but no multiple is refused (it would stay single-pick)", () => {
+  const pics = [1, 2, 3, 4].map((n) => ({ id: `p${n}`, label: `Pic ${n}`, imageUrl: "https://example.com/p.png" }));
+  const s = (q: Record<string, unknown>): Survey => ({ schemaVersion: 1, title: "I", pages: [{ id: "p", questions: [{ id: "ip", type: "image_picker", title: "Pics", options: pics, ...q } as Question] }] });
+  const bad = validateSurvey(s({ maxSelect: 3 }));
+  assert.equal(bad.ok, false);
+  assert.match(JSON.stringify(bad.errors), /set multiple: true/);
+  assert.equal(validateSurvey(s({ minSelect: 2 })).ok, false);
+  assert.ok(validateSurvey(s({ multiple: true, maxSelect: 3 })).ok);
+  const one = validateSurvey(s({ maxSelect: 1 }));
+  assert.ok(one.ok, "maxSelect 1 on a single pick is harmless");
+  assert.match(JSON.stringify(one.warnings), /only apply when multiple is true/);
+  // SurveyJS ignores the limits on a single-pick image picker, so the import leaves them out
+  const { survey } = importSurveyJs({ pages: [{ name: "p", elements: [{ type: "imagepicker", name: "ip", maxSelectedChoices: 3, choices: [{ value: "a", imageLink: "https://example.com/a.png" }, { value: "b", imageLink: "https://example.com/b.png" }] }] }] });
+  const ip = survey.pages[0]!.questions[0] as Extract<Question, { type: "image_picker" }>;
+  assert.equal(ip.maxSelect, undefined);
+  assert.ok(validateSurvey(survey).ok);
 });

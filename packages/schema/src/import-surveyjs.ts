@@ -517,8 +517,10 @@ export function importSurveyJs(input: unknown, opts: { id?: string } = {}): Impo
         if (el.type === "imagepicker" && el.multiSelect) q.multiple = true;
         if (el.type === "ranking" || el.type === "imagepicker") delete q.allowOther;
         if (el.type === "checkbox" && (el.showSelectAllItem || el.hasSelectAll)) q.selectAll = true;
-        if (el.maxSelectedChoices && el.type !== "ranking") q.maxSelect = el.maxSelectedChoices;
-        if (el.minSelectedChoices && el.type !== "ranking") q.minSelect = el.minSelectedChoices;
+        // A single-pick image picker ignores the limits in SurveyJS too (and Wexmira refuses them).
+        const limits = el.type !== "ranking" && (el.type !== "imagepicker" || el.multiSelect);
+        if (el.maxSelectedChoices && limits) q.maxSelect = el.maxSelectedChoices;
+        if (el.minSelectedChoices && limits) q.minSelect = el.minSelectedChoices;
         // Select-to-rank with a limit is a top-N ranking.
         if (el.type === "ranking" && typeof el.maxSelectedChoices === "number" && el.maxSelectedChoices > 0) {
           q.rankMode = "top";
