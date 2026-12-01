@@ -24,6 +24,7 @@ import {
   ops,
   surveyJsonSchema,
   validateSurvey,
+  type QuestionType,
 } from "@wexmira/schema";
 import { edit, ToolError, type Ctx } from "../context.js";
 import { tool } from "../registry.js";
@@ -233,6 +234,14 @@ export function designTools(ctx: Ctx) {
       description: "Patch a question's fields (title, options, required, validation...). Keys set to null are removed. The id cannot change here: use rename_id.",
       input: z.object({ surveyId, questionId: Id, patch: z.record(z.string(), z.unknown()), expectedRevision }),
       handler: async ({ surveyId, questionId, patch, expectedRevision }) => edit(ctx, surveyId, (s) => ops.updateQuestion(s, questionId, patch), expectedRevision),
+    }),
+    tool({
+      name: "convert_question",
+      title: "Change question type",
+      description:
+        "Change a question's type (the Creator's type converter). Keeps the id, texts, conditions and validators; options carry over between choice types (image_picker gets placeholder pictures), rows between matrices, and a panel becomes a dynamic panel (its questions become the template) and back. Fields the new type doesn't have are dropped.",
+      input: z.object({ surveyId, questionId: Id, type: z.enum(QUESTION_TYPES as [string, ...string[]]), expectedRevision }),
+      handler: async ({ surveyId, questionId, type, expectedRevision }) => edit(ctx, surveyId, (s) => ops.convertQuestion(s, questionId, type as QuestionType), expectedRevision),
     }),
     tool({
       name: "remove_question",

@@ -6,8 +6,8 @@
  * never mutated) and throws OpError with a fix-it message on bad targets.
  * Callers run validateSurvey() on the result before saving.
  */
-import type { Condition, Ending, LogicRule, Page, Question, Quota, Survey, Welcome } from "./survey.js";
-import { SCHEMA_VERSION } from "./survey.js";
+import type { Condition, Ending, LogicRule, Page, Question, QuestionType, Quota, Survey, Welcome } from "./survey.js";
+import { QUESTION_TYPES, Question as QuestionSchema, SCHEMA_VERSION } from "./survey.js";
 
 export class OpError extends Error {}
 
@@ -496,4 +496,116 @@ export function outline(s: Survey): string {
   for (const e of s.endings ?? []) lines.push(`Ending ${e.id} (${e.kind ?? "complete"}): ${t(e.title)}`);
   for (const q of s.quotas ?? []) lines.push(`Quota ${q.id}: limit ${q.limit}${q.checkAfterPage ? `, checked after ${q.checkAfterPage}` : ""}${q.ending ? ` -> ${q.ending}` : ""}`);
   return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Question templates and type conversion (Creator toolbox and converter)
+// ---------------------------------------------------------------------------
+
+const SAMPLE_IMAGE = (n: number) =>
+  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#dde3f0"/><text x="80" y="68" font-family="sans-serif" font-size="20" text-anchor="middle" fill="#41506b">${n}</text></svg>`)}`;
+
+const opts = (n: number, prefix = "Option") => Array.from({ length: n }, (_, i) => ({ id: `opt${i + 1}`, label: `${prefix} ${i + 1}` }));
+
+/**
+ * A new question of any type with the least it needs to be valid (two options,
+ * a row and columns, a template question...). The Creator's toolbox and
+ * convert_question use it. ids inside (panel children) are made unique.
+ */
+export function questionTemplate(s: Survey, type: QuestionType, opts2: { id?: string; title?: string } = {}): Question {
+  const id = opts2.id ?? freeId(s, "q");
+  const title = opts2.title ?? "New question";
+  const child = () => freeIdExcept(s, "q", [id]);
+  const q: Record<string, unknown> = { id, type, title };
+  switch (type) {
+    case "single_choice":
+    case "multiple_choice":
+    case "ranking":
+    case "tagbox":
+      q.options = opts(type === "ranking" ? 3 : 2);
+      break;
+    case "dropdown":
+      q.options = opts(3);
+      break;
+    case "image_picker":
+      q.options = [1, 2].map((n) => ({ id: `opt${n}`, label: `Picture ${n}`, imageUrl: SAMPLE_IMAGE(n) }));
+      break;
+    case "matrix":
+      q.rows = [{ id: "row1", label: "Row 1" }, { id: "row2", label: "Row 2" }];
+      q.columns = [1, 2, 3, 4, 5].map((n) => ({ id: `c${n}`, label: String(n), value: n }));
+      break;
+    case "matrix_dropdown":
+      q.rows = [{ id: "row1", label: "Row 1" }, { id: "row2", label: "Row 2" }];
+      q.columns = [{ id: "col1", label: "Column 1", cellType: "dropdown" }, { id: "col2", label: "Column 2", cellType: "text" }];
+      q.cellOptions = opts(3, "Choice");
+      break;
+    case "matrix_dynamic":
+      q.columns = [{ id: "col1", label: "Name", cellType: "text" }, { id: "col2", label: "Number", cellType: "number" }];
+      break;
+    case "multiple_text":
+      q.items = [{ id: "item1", label: "Item 1" }, { id: "item2", label: "Item 2" }];
+      break;
+    case "image":
+      delete q.title;
+      q.imageUrl = SAMPLE_IMAGE(1);
+      q.alt = title;
+      break;
+    case "expression":
+      q.expression = "0";
+      break;
+    case "panel":
+      q.questions = [{ id: child(), type: "open_text", title: "Question in the panel" }];
+      break;
+    case "dynamic_panel":
+      q.template = [{ id: child(), type: "open_text", title: "Question asked for each entry" }];
+      break;
+  }
+  return q as Question;
+}
+
+function freeIdExcept(s: Survey, prefix: string, taken: string[]): string {
+  const used = new Set<string>([...usedIds(s), ...taken]);
+  for (let n = 1; ; n++) if (!used.has(`${prefix}${n}`)) return `${prefix}${n}`;
+}
+
+const shapeOf = (type: QuestionType) => QuestionSchema.options.find((o) => o.shape.type.value === type)!.shape as Record<string, unknown>;
+
+/**
+ * Change a question's type, keeping what fits the new type: title, texts,
+ * conditions and validators always; options between choice types (pictures
+ * get a placeholder image); rows between matrices; a panel's questions become
+ * a dynamic panel's template and back. Answers already collected stay with
+ * their published version.
+ */
+export function convertQuestion(s: Survey, questionId: string, type: QuestionType): Survey {
+  const out = clone(s);
+  const { list, index, question, container } = questionAt(out, questionId);
+  if (question.type === type) return out;
+  if (!(QUESTION_TYPES as string[]).includes(type)) throw new OpError(`Unknown type '${type}'. Types: ${QUESTION_TYPES.join(", ")}.`);
+  const isPanel = (t: string) => t === "panel" || t === "dynamic_panel";
+  if (isPanel(question.type) !== isPanel(type)) throw new OpError(`A ${question.type} can only become a ${question.type === "panel" ? "dynamic_panel" : question.type === "dynamic_panel" ? "panel" : "question of another type"}.`);
+  checkNesting({ type } as Question, container);
+  const fresh = questionTemplate(out, type, { id: question.id, title: "title" in question && question.title !== undefined ? (typeof question.title === "string" ? question.title : "") : "New question" }) as Record<string, unknown>;
+  const shape = shapeOf(type);
+  const old = question as Record<string, unknown>;
+  const next: Record<string, unknown> = { ...fresh };
+  for (const [k, v] of Object.entries(old)) {
+    if (k === "type" || !(k in shape)) continue;
+    if (["options", "columns", "rows", "items", "questions", "template"].includes(k)) continue;
+    // Answer-shaped fields don't carry over between types.
+    if (["defaultValue", "correctAnswer", "min", "max", "style", "scale"].includes(k)) continue;
+    next[k] = v;
+  }
+  if (Array.isArray(old.options) && "options" in shape) {
+    next.options = (old.options as Record<string, unknown>[]).map((o, i) => {
+      const { imageUrl, ...rest } = o;
+      return type === "image_picker" ? { ...rest, imageUrl: typeof imageUrl === "string" ? imageUrl : SAMPLE_IMAGE(i + 1) } : rest;
+    });
+  }
+  if (Array.isArray(old.rows) && "rows" in shape) next.rows = old.rows;
+  if (question.type === "panel" && type === "dynamic_panel") next.template = question.questions;
+  if (question.type === "dynamic_panel" && type === "panel") next.questions = question.template;
+  if (question.type === "panel" && type === "dynamic_panel" && !("title" in old)) next.title = "Entries";
+  list[index] = next as Question;
+  return out;
 }
