@@ -4,7 +4,10 @@
  */
 import { z } from "zod";
 import {
+  Background,
+  ClosedPage,
   Condition,
+  ContentBlock,
   Ending,
   FUNCTIONS,
   Quota,
@@ -101,15 +104,15 @@ export function designTools(ctx: Ctx) {
         "Question types and the JSON Schema of the survey format (or one part of it). Read this before writing survey JSON by hand.",
       input: z.object({
         part: z
-          .enum(["survey", "question", "page", "condition", "ending", "quota", "welcome", "theme", "settings", "expressions"])
+          .enum(["survey", "question", "page", "condition", "ending", "quota", "welcome", "theme", "settings", "expressions", "background", "block", "closedPage"])
           .optional()
-          .describe("Default: question types only, plus the list of parts. 'expressions' = formula syntax and functions."),
+          .describe("Default: question types only, plus the list of parts. 'expressions' = formula syntax and functions; background, block (welcome/end page content) and closedPage are the look's parts."),
       }),
       readOnly: true,
       handler: async ({ part }) => {
-        if (!part) return { questionTypes: QUESTION_TYPES, parts: ["survey", "question", "page", "condition", "ending", "quota", "welcome", "theme", "settings", "expressions"] };
+        if (!part) return { questionTypes: QUESTION_TYPES, parts: ["survey", "question", "page", "condition", "ending", "quota", "welcome", "theme", "settings", "expressions", "background", "block", "closedPage"] };
         if (part === "expressions") return EXPRESSIONS;
-        const map = { survey: Survey, question: Question, page: Page, condition: Condition, ending: Ending, quota: Quota, welcome: Welcome, theme: Theme, settings: Settings };
+        const map = { survey: Survey, question: Question, page: Page, condition: Condition, ending: Ending, quota: Quota, welcome: Welcome, theme: Theme, settings: Settings, background: Background, block: ContentBlock, closedPage: ClosedPage };
         return surveyJsonSchema(map[part]);
       },
     }),

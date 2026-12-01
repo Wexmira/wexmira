@@ -17,16 +17,20 @@ import { logicTools } from "./tools/logic.js";
 import { mailTools } from "./tools/mail.js";
 import { adminTools } from "./tools/admin.js";
 import { versionTools } from "./tools/versions.js";
+import { lookTools } from "./tools/look.js";
 
 export const INSTRUCTIONS = `Wexmira: design, run and analyse surveys.
 Workflow: create_survey -> add pages/questions -> set_welcome_page, set_ending (complete, screenout, quota_full) -> add_logic_rule / set_display_condition for skip logic and branching -> set_quota -> simulate_response for every path -> publish_survey (a new immutable version; the draft stays editable) -> get_share_links (public link, embed) or set_collection_settings (close date, limit, identification) -> import_contacts, add_mail_account, create_campaign, preview_campaign_email, send_campaign (confirm with the user first), or create_personal_links for SMS/chat -> response_summary, export_responses (csv, xlsx, sav).
 Existing SurveyJS surveys: import_surveyjs_json. Panels group questions (add_question with a panel id); dynamic_panel repeats a template per entry. Calculated values, custom conditions and validators use expressions (get_survey_format part 'expressions'). Quizzes: correctAnswer on questions. Translations: get_translations / set_translation.
 Drafts and versions: edits change the draft only; respondents get the live version until you publish again. compare_versions shows what changed, list_versions the history, restore_version rolls the live version back (or copies a version into the draft), unpublish_survey takes it offline, save_draft marks a checkpoint. Admin: get_settings / update_settings, system_health, admin_overview, list_audit_log.
+Look and design: upload_image (local path, url or base64) -> its /media/... url goes into update_survey_theme (colours, dark mode, fonts, buttons, progress bar, logo, header, footer), set_background, design_welcome_page, design_end_page (thank-you, screenout, quota-full; blocks, buttons, redirect countdown), design_closed_page, set_question_image, set_option_image; apply_theme / create_theme / list_themes and save_design_template / apply_design_template reuse looks; set_custom_css is sandboxed. Check your design with preview_survey_screenshot (a PNG of any screen, desktop or mobile, light or dark).
 Every edit returns the new revision, an outline and open problems; publishing is blocked until errors are fixed. Read get_survey_format before writing survey JSON by hand.`;
 
 export function allTools(ctx: Ctx): ToolDef[] {
-  return [...designTools(ctx), ...logicTools(ctx), ...dataTools(ctx), ...versionTools(ctx), ...analyticsTools(ctx), ...pdfTools(ctx), ...collectTools(ctx), ...mailTools(ctx), ...adminTools(ctx)];
+  return [...designTools(ctx), ...lookTools(ctx), ...logicTools(ctx), ...dataTools(ctx), ...versionTools(ctx), ...analyticsTools(ctx), ...pdfTools(ctx), ...collectTools(ctx), ...mailTools(ctx), ...adminTools(ctx)];
 }
+
+const isImage = (v: unknown): v is { mimeType: string; data: string } => !!v && typeof v === "object" && typeof (v as { data?: unknown }).data === "string" && /^image\//.test(String((v as { mimeType?: unknown }).mimeType));
 
 /** The package version (dist/server.js sits next to ../package.json, also in the npm tarball). */
 export const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -56,6 +60,11 @@ export function createServer(ctx: Ctx, version = VERSION, allow?: (t: ToolDef) =
     }
     try {
       const result = await t.handler(args.data);
+      // A result with image { mimeType, data } (preview_survey_screenshot) is sent as a real MCP image the agent can look at.
+      if (result && typeof result === "object" && "image" in result && isImage((result as { image: unknown }).image)) {
+        const { image, ...rest } = result as { image: { mimeType: string; data: string } };
+        return { content: [{ type: "image" as const, data: image.data, mimeType: image.mimeType }, { type: "text" as const, text: JSON.stringify(rest, null, 2) }] };
+      }
       return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
     } catch (e) {
       const known = e instanceof ToolError || e instanceof StoreError;

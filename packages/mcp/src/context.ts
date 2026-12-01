@@ -6,6 +6,7 @@
  * page it creates next). Every reply lists the open problems, and
  * publish_survey refuses while any remain.
  */
+import { fileURLToPath } from "node:url";
 import { dbConfigFromEnv, Secrets, Store } from "@wexmira/db";
 import { ops, OpError, Survey, validateSurvey, type Issue } from "@wexmira/schema";
 
@@ -15,6 +16,15 @@ export interface Ctx {
   exportDir: string;
   /** Who is acting, for the audit log: "mcp" (default) or "web:<email>" for a signed-in web user. */
   actor?: string;
+  /** The built web app (apps/web/dist), for preview_survey_screenshot. */
+  webDir?: string;
+  /** The caller is on another machine (HTTP /mcp, the web UI): no reading or writing files on this server by path. */
+  remote?: boolean;
+}
+
+/** apps/web/dist next to this package in the repository, or WEXMIRA_WEB_DIR. */
+export function defaultWebDir(env: Record<string, string | undefined> = process.env): string {
+  return env.WEXMIRA_WEB_DIR || fileURLToPath(new URL("../../../apps/web/dist", import.meta.url));
 }
 
 /** Opens the database named by WEXMIRA_DB_URL (or the SQLite file WEXMIRA_DB) and runs migrations. */
@@ -27,6 +37,7 @@ export async function openContext(env = process.env): Promise<Ctx> {
     store,
     baseUrl: (await store.setting<string>("general.baseUrl")) || "http://localhost:8787",
     exportDir: (await store.setting<string>("exports.dir")) || "exports",
+    webDir: defaultWebDir(env),
   };
 }
 
