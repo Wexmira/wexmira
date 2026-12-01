@@ -46,6 +46,13 @@ const CHARTS = ["bar", "column", "pie", "doughnut", "histogram", "gauge", "stack
 const CATEGORICAL = new Set(["single_choice", "multiple_choice", "dropdown", "tagbox", "boolean", "rating", "nps", "csat", "ces", "image_picker", "ranking"]);
 const METRIC_LABEL: Record<string, string> = { responses: "Responses", completion_rate: "Completion rate", nps: "NPS", csat: "CSAT %", ces: "CES", mean: "Mean", answered: "Answered", top_option: "Top answer %" };
 
+/** Saving failed because the survey changed (an agent or another user) after the editor was opened. */
+export class LayoutConflict extends Error {
+  constructor() {
+    super("This dashboard was changed somewhere else (by an agent or another user) after you opened the editor. Saving now would overwrite that change.");
+  }
+}
+
 export interface EditorProps {
   surveyId: string;
   survey: Survey;
@@ -53,7 +60,10 @@ export interface EditorProps {
   /** Numbers for the layout being edited (the parent reloads them when widgets change). */
   data: DashboardData | null;
   onDraft: (l: DashboardLayout) => void;
-  onSave: (l: DashboardLayout) => Promise<void>;
+  /** force: save even though the survey changed after the editor was opened. Throws LayoutConflict otherwise. */
+  onSave: (l: DashboardLayout, force?: boolean) => Promise<void>;
+  /** Drop the edits and show the latest saved layout. */
+  onReloadLatest: () => Promise<void>;
   onCancel: () => void;
 }
 
@@ -64,6 +74,7 @@ export function LayoutEditor(p: EditorProps) {
   const [target, setTarget] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const { pick, dialog } = useMediaPicker(p.surveyId);
   const layout = hist.now;
   const dirty = JSON.stringify(layout) !== JSON.stringify(p.initial);
@@ -124,12 +135,14 @@ export function LayoutEditor(p: EditorProps) {
     setTarget(id);
   };
 
-  const save = async () => {
+  const save = async (force = false) => {
     setSaving(true);
     setError("");
+    setConflict(false);
     try {
-      await p.onSave(layout);
+      await p.onSave(layout, force);
     } catch (e) {
+      if (e instanceof LayoutConflict) setConflict(true);
       setError(errorText(e));
     } finally {
       setSaving(false);
@@ -190,14 +203,24 @@ export function LayoutEditor(p: EditorProps) {
           <button type="button" className="small" onClick={p.onCancel}>
             {dirty ? "Discard" : "Done"}
           </button>
-          <button type="button" className="small primary" onClick={save} disabled={!dirty || saving}>
+          <button type="button" className="small primary" onClick={() => void save()} disabled={!dirty || saving}>
             {saving ? "Saving…" : "Save layout"}
           </button>
         </div>
         {error && (
-          <p className="error" role="alert">
+          <div className="error" role="alert">
             {error}
-          </p>
+            {conflict && (
+              <div className="row" style={{ marginTop: 8 }}>
+                <button type="button" className="small" onClick={() => void p.onReloadLatest()}>
+                  Load the latest layout (drop my edits)
+                </button>
+                <button type="button" className="small danger" onClick={() => void save(true)} disabled={saving}>
+                  Overwrite with my layout
+                </button>
+              </div>
+            )}
+          </div>
         )}
         <p className="small muted no-print">
           {bp === "desktop"

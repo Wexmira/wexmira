@@ -7,10 +7,10 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { breakpointFor, dashboardLayout, walkLayout, type Breakpoint, type Condition, type Dashboard, type DashboardLayout, type Survey } from "@wexmira/schema";
-import { errorText, tool } from "../../../api";
+import { ApiError, errorText, tool } from "../../../api";
 import { conditionText } from "../../../util";
 import { LayoutCanvas } from "./LayoutCanvas";
-import { LayoutEditor } from "./LayoutEditor";
+import { LayoutConflict, LayoutEditor } from "./LayoutEditor";
 import { ShareDialog } from "./ShareDialog";
 import { filterFor, type DashboardData, type QA } from "./widgets";
 
@@ -61,6 +61,8 @@ export function SavedDashboard(p: SavedDashboardProps) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [sharing, setSharing] = useState(false);
+  /** The survey revision the editor was opened on: Save sends it so an agent's change in between is not overwritten. */
+  const [baseRevision, setBaseRevision] = useState(p.revision);
   const [ref, bp] = useBreakpoint();
 
   useEffect(() => {
@@ -105,7 +107,7 @@ export function SavedDashboard(p: SavedDashboardProps) {
           </select>
         </label>
         {p.canEdit && !editing && (
-          <button type="button" className="small primary" onClick={() => (setDraft(saved), setEditing(true))}>
+          <button type="button" className="small primary" onClick={() => (setDraft(saved), setBaseRevision(p.revision), setEditing(true))}>
             Edit layout
           </button>
         )}
@@ -172,11 +174,21 @@ export function SavedDashboard(p: SavedDashboardProps) {
           data={data}
           onDraft={setDraft}
           onCancel={() => (setEditing(false), setDraft(null))}
-          onSave={async (l) => {
-            await tool("set_dashboard_layout", { surveyId: p.surveyId, dashboardId: d.id, layout: l });
+          onSave={async (l, force) => {
+            try {
+              await tool("set_dashboard_layout", { surveyId: p.surveyId, dashboardId: d.id, layout: l, ...(force ? {} : { expectedRevision: baseRevision }) });
+            } catch (e) {
+              if (e instanceof ApiError && e.status === 409) throw new LayoutConflict();
+              throw e;
+            }
             await p.reload();
             setEditing(false);
             setDraft(null);
+          }}
+          onReloadLatest={async () => {
+            setEditing(false);
+            setDraft(null);
+            await p.reload();
           }}
         />
       ) : (
