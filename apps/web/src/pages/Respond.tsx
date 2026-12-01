@@ -5,12 +5,12 @@
  * unfinished answers page by page and resumes them on this device, and
  * submits to the server, which replays the answers through the same engine.
  */
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { runnerState, uiText, type Survey } from "@wexmira/schema";
+import { runnerState, text, uiText, type ClosedPage, type Survey } from "@wexmira/schema";
 import { RunnerScreen, useRunner, type RunnerInit } from "../components/Runner";
 import { newId } from "../util";
-import { themeClass, themeStyle } from "../components/theme";
+import { ClosedScreen, RedirectNotice, ScreenContent, SurveyFrame, plainT, screenBackground } from "../components/SurveyLook";
 
 interface Loaded {
   version: number;
@@ -31,14 +31,14 @@ export function Respond() {
   const [params] = useSearchParams();
   const token = params.get("t") ?? "";
   const [data, setData] = useState<Loaded | null>(null);
-  const [fail, setFail] = useState<{ status: number; message: string } | null>(null);
+  const [fail, setFail] = useState<Fail | null>(null);
   const key = `wx-r:${id}:${token}`;
 
   useEffect(() => {
     fetch(`/api/public/surveys/${encodeURIComponent(id)}${token ? `?t=${encodeURIComponent(token)}` : ""}`)
       .then(async (r) => {
         const body = await r.json().catch(() => ({}));
-        if (!r.ok) setFail({ status: r.status, message: body.error ?? `HTTP ${r.status}` });
+        if (!r.ok) setFail({ status: r.status, message: body.error ?? `HTTP ${r.status}`, ...(body.details && !Array.isArray(body.details) ? { closed: body.details as ClosedDesign } : {}) });
         else setData(body as Loaded);
       })
       .catch(() => setFail({ status: 0, message: "Could not reach the server. Check your connection and reload." }));
@@ -46,12 +46,41 @@ export function Respond() {
 
   // Before the survey loads, the page speaks the ?lang= language or the browser's (en, si, ta; else English).
   const lang = params.get("lang") ?? navigator.language.split("-")[0] ?? "en";
+  // A closed survey shows its own closed page, in its own look.
+  if (fail?.status === 410 && fail.closed) return <Closed d={fail.closed} lang={params.get("lang") ?? lang} />;
   if (fail) return <Shell title="Survey">{failText(fail, lang)}</Shell>;
   if (!data) return <Shell title="Survey"><p className="muted">{uiText(lang, "loading")}</p></Shell>;
   return <Run data={data} id={id} token={token} storageKey={key} params={params} />;
 }
 
-function failText(f: { status: number; message: string }, lang: string) {
+interface ClosedDesign {
+  closedPage: ClosedPage | null;
+  theme: Survey["theme"] | null;
+  title: Survey["title"];
+  defaultLanguage: string;
+  languages: string[] | null;
+}
+interface Fail {
+  status: number;
+  message: string;
+  closed?: ClosedDesign;
+}
+
+function Closed({ d, lang }: { d: ClosedDesign; lang: string }) {
+  const language = (d.languages ?? [d.defaultLanguage]).includes(lang) ? lang : d.defaultLanguage;
+  const survey = { title: d.title, ...(d.theme ? { theme: d.theme } : {}), defaultLanguage: d.defaultLanguage } as Survey;
+  const T = plainT(survey, language);
+  useEffect(() => {
+    document.title = T(d.title);
+  }, [d.title]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <SurveyFrame survey={survey} T={T} background={d.closedPage?.background}>
+      <ClosedScreen page={d.closedPage} T={T} defaultTitle={uiText(language, "surveyClosed")} defaultText={uiText(language, "surveyClosedText")} />
+    </SurveyFrame>
+  );
+}
+
+function failText(f: Fail, lang: string) {
   if (f.status === 404) return <h2>{uiText(lang, "notFound")}</h2>;
   if (f.status === 409) return <h2>{f.message}</h2>;
   if (f.status === 403)
@@ -144,8 +173,6 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
         if (finished) {
           localStorage.setItem(storageKey, JSON.stringify({ done: true }));
           setDone({ ending: saved.ending });
-          const end = survey.endings?.find((e) => e.id === saved.ending);
-          if (end?.redirectUrl) setTimeout(() => location.assign(end.redirectUrl!), 1500);
         }
       }
       r.setSubmitted(r.submitted + 1);
@@ -158,20 +185,26 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
   };
 
   const end = survey.endings?.find((e) => e.id === (done?.ending ?? r.state.ending));
-  const theme = survey.theme ?? {};
-  const style = themeStyle(theme);
+  const bg = !r.started && survey.welcome ? screenBackground(survey, { kind: "welcome" }) : r.page ? screenBackground(survey, { kind: "page", pageId: r.page.id }) : end?.background;
 
   return (
-    <Shell title={r.T(survey.title)} style={style} className={themeClass(theme)} logo={theme.logoUrl ? { url: theme.logoUrl, alt: theme.logoAlt ?? "" } : undefined} branding={!theme.hideBranding}>
-      {langs.length > 1 && !done && !already && (
-        <select className="lang" value={r.language} onChange={(e) => r.setLanguage(e.target.value)} aria-label={r.ui("language")}>
-          {langs.map((l) => (
-            <option key={l} value={l}>
-              {LANG_NAMES[l] ?? l}
-            </option>
-          ))}
-        </select>
-      )}
+    <SurveyFrame
+      survey={survey}
+      T={r.T}
+      background={bg}
+      topRight={
+        langs.length > 1 && !done && !already ? (
+          <select className="lang" value={r.language} onChange={(e) => r.setLanguage(e.target.value)} aria-label={r.ui("language")}>
+            {langs.map((l) => (
+              <option key={l} value={l}>
+                {LANG_NAMES[l] ?? l}
+              </option>
+            ))}
+          </select>
+        ) : null
+      }
+    >
+      <DocTitle title={r.T(survey.title)} />
       {error && (
         <p className="error" role="alert">
           {error}
@@ -189,16 +222,21 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
           onNext={() => void next()}
           nextLabel={isLastStep(survey, r) ? r.ui("submit") : r.ui("next")}
           endScreen={
-            <div className="screen end-screen" role="status">
-              <h2>{end ? r.T(end.title) : r.ui("thankYou")}</h2>
-              {end?.message && <p>{r.T(end.message)}</p>}
-              {end?.redirectUrl && <p className="muted small">{r.ui("redirecting")}</p>}
-            </div>
+            <ScreenContent kind="ending" design={end} T={r.T} defaultTitle={r.ui("thankYou")} role="status">
+              {end?.redirectUrl && <RedirectNotice ending={end} ui={r.ui} live={!!done} />}
+            </ScreenContent>
           }
         />
       )}
-    </Shell>
+    </SurveyFrame>
   );
+}
+
+function DocTitle({ title }: { title: string }) {
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+  return null;
 }
 
 /** The page ends the survey: answering it finishes, or it is the last page and only needs fixing first. */
@@ -209,22 +247,12 @@ function isLastStep(survey: Survey, r: ReturnType<typeof useRunner>): boolean {
 
 const LANG_NAMES: Record<string, string> = { en: "English", si: "සිංහල", ta: "தமிழ்", hi: "हिन्दी", fr: "Français", de: "Deutsch", es: "Español", ar: "العربية", zh: "中文", ja: "日本語" };
 
-function Shell({ title, children, style, className, logo, branding = true }: { title: string; children: ReactNode; style?: CSSProperties; className?: string; logo?: { url: string; alt: string } | undefined; branding?: boolean }) {
-  useEffect(() => {
-    document.title = title;
-  }, [title]);
+/** Before a survey has loaded (or when it can't): Wexmira's plain look. */
+function Shell({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className={`respond ${className ?? ""}`} style={style}>
-      <main className="respond-card" aria-label="Survey">
-        {logo && <img className="respond-logo" src={logo.url} alt={logo.alt} />}
-        {children}
-      </main>
-      {branding && (
-        <p className="made-with">
-          Made with <a href="https://github.com/Wexmira/wexmira">Wexmira</a>, the free survey builder
-        </p>
-      )}
-    </div>
+    <SurveyFrame survey={{ title }} T={(v) => text(v, "en")}>
+      <DocTitle title={title} />
+      <div className="screen">{children}</div>
+    </SurveyFrame>
   );
 }
-

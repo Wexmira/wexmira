@@ -7,6 +7,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { isVisible, localizeMessage, newSeed, questionOrder, render, runnerState, uiText, type AnswerValue, type Question, type Survey, type UiKey } from "@wexmira/schema";
 import { QuestionInput } from "./QuestionInput";
+import { QuestionPicture, ScreenContent } from "./SurveyLook";
 
 export interface RunnerInit {
   answers?: Record<string, AnswerValue>;
@@ -80,30 +81,49 @@ export function useRunner(survey: Survey, init: RunnerInit = {}, extra: { hidden
   };
 }
 
-/** Progress bar, welcome page, the current page or the end screen. */
-export function RunnerScreen({ r, onNext, busy, endScreen, nextLabel }: { r: Runner; onNext: () => void; busy?: boolean; endScreen: ReactNode; nextLabel?: string }) {
-  const { survey, state, page, T, started, submitted } = r;
+/** Progress bar, welcome page, the current page or the end screen. forcePage shows one page as it first appears (previews, screenshots). */
+export function RunnerScreen({ r, onNext, busy, endScreen, nextLabel, forcePage }: { r: Runner; onNext: () => void; busy?: boolean; endScreen: ReactNode; nextLabel?: string; forcePage?: string }) {
+  const { survey, state, T, started, submitted } = r;
+  const page = forcePage ? (survey.pages.find((p) => p.id === forcePage) ?? null) : r.page;
   const visible = (q: Question) => isVisible(q, state.ctx);
-  const progress = Math.round((state.path.length / Math.max(1, survey.pages.length)) * 100);
+  const total = Math.max(1, survey.pages.length);
+  const step = forcePage ? survey.pages.findIndex((p) => p.id === forcePage) + 1 : state.path.length;
+  const progress = Math.round((step / total) * 100);
+  const look = survey.theme?.progressBar;
+  const bar = survey.settings?.progressBar !== false && started && (
+    <div
+      className={`progress progress-${look?.style ?? "bar"} progress-${look?.position ?? "top"}`}
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={page ? progress : 100}
+      aria-label={r.ui("pageOf", { n: step, total: survey.pages.length })}
+    >
+      {look?.style === "steps" ? (
+        survey.pages.map((p, i) => <span key={p.id} className={i < (page ? step : total) ? "done" : ""} />)
+      ) : look?.style === "text" ? (
+        <span>{r.ui("pageOf", { n: page ? step : total, total: survey.pages.length })}</span>
+      ) : (
+        <div style={{ width: `${page ? progress : 100}%` }} />
+      )}
+    </div>
+  );
+  const bottom = look?.position === "bottom";
 
   return (
     <>
-      {survey.settings?.progressBar !== false && started && (
-        <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={page ? progress : 100} aria-label={r.ui("pageOf", { n: state.path.length, total: survey.pages.length })}>
-          <div style={{ width: `${page ? progress : 100}%` }} />
-        </div>
-      )}
+      {!bottom && bar}
       {!started && survey.welcome ? (
-        <div className="screen">
-          <h2>{T(survey.welcome.title)}</h2>
-          {survey.welcome.message && <p>{T(survey.welcome.message)}</p>}
+        <ScreenContent kind="welcome" design={survey.welcome} T={T}>
           {survey.welcome.estimatedMinutes && <p className="muted small">{r.ui("aboutMinutes", { n: survey.welcome.estimatedMinutes })}</p>}
-          <button className="primary" onClick={() => r.setStarted(true)}>
-            {T(survey.welcome.buttonLabel) || r.ui("start")}
-          </button>
-        </div>
+          <div className="wx-start">
+            <button className="primary" onClick={() => r.setStarted(true)}>
+              {T(survey.welcome.buttonLabel) || r.ui("start")}
+            </button>
+          </div>
+        </ScreenContent>
       ) : page ? (
-        <div className="screen">
+        <div className="screen wx-page" data-page={page.id}>
           {page.title && <h2>{T(page.title)}</h2>}
           {page.description && <p className="muted">{T(page.description)}</p>}
           {questionOrder(page, r.seed).map((q) => {
@@ -136,6 +156,7 @@ export function RunnerScreen({ r, onNext, busy, endScreen, nextLabel }: { r: Run
       ) : (
         endScreen
       )}
+      {bottom && bar}
     </>
   );
 }
@@ -145,14 +166,18 @@ function block(r: Runner, q: Question) {
   const issue = r.issues.find((i) => i.questionId === q.id);
   const required = "required" in q && q.required;
   return (
-    <div key={q.id} className={`q ${issue ? "has-issue" : ""}`} data-question={q.id}>
-      {"title" in q && q.title && (
-        <div className="q-label">
-          {r.T(q.title)}
-          {required && <span className="req"> *</span>}
-        </div>
-      )}
-      {"description" in q && q.description && <div className="muted small">{r.T(q.description)}</div>}
+    <div key={q.id} className={`q ${issue ? "has-issue" : ""}${"image" in q && q.image ? ` has-image image-${q.image.position ?? "above"}` : ""}`} data-question={q.id}>
+      {"image" in q && q.image && (q.image.position ?? "above") !== "below" && <QuestionPicture image={q.image} T={r.T} />}
+      <div className="q-head">
+        {"title" in q && q.title && (
+          <div className="q-label">
+            {r.T(q.title)}
+            {required && <span className="req"> *</span>}
+          </div>
+        )}
+        {"description" in q && q.description && <div className="muted small">{r.T(q.description)}</div>}
+      </div>
+      {"image" in q && q.image && q.image.position === "below" && <QuestionPicture image={q.image} T={r.T} />}
       <QuestionInput
         survey={r.survey}
         q={q}

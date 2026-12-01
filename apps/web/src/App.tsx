@@ -6,6 +6,8 @@ import { Account } from "./pages/Account";
 import { Email } from "./pages/Email";
 import { Login } from "./pages/Login";
 import { Respond } from "./pages/Respond";
+import { PreviewFrame } from "./pages/PreviewFrame";
+import { MediaPage } from "./pages/Media";
 import { SurveyDetail } from "./pages/SurveyDetail";
 import { Surveys } from "./pages/Surveys";
 import { Users } from "./pages/Users";
@@ -15,6 +17,8 @@ export function App() {
     <Routes>
       {/* Respondents need no account: the survey page lives outside the signed-in app. */}
       <Route path="/s/:id" element={<Respond />} />
+      {/* The screenshot renderer's page: one screen, handed over in window.__WX_PREVIEW__. */}
+      <Route path="/__preview" element={<PreviewFrame />} />
       <Route
         path="*"
         element={
@@ -40,6 +44,7 @@ function Shell() {
         <nav>
           <NavLink to="/surveys">Surveys</NavLink>
           <NavLink to="/email">Email</NavLink>
+          <NavLink to="/media">Media</NavLink>
           {user.role === "admin" && <NavLink to="/users">Users</NavLink>}
           {user.role === "admin" && <NavLink to="/admin">Admin</NavLink>}
         </nav>
@@ -58,6 +63,7 @@ function Shell() {
           <Route path="/surveys" element={<Surveys />} />
           <Route path="/surveys/:id/*" element={<SurveyDetail />} />
           <Route path="/email/*" element={<Email />} />
+          <Route path="/media" element={<MediaPage />} />
           <Route path="/users" element={user.role === "admin" ? <Users /> : <Navigate to="/surveys" replace />} />
           <Route path="/admin/*" element={user.role === "admin" ? <Admin /> : <Navigate to="/surveys" replace />} />
           <Route path="/account" element={<Account />} />

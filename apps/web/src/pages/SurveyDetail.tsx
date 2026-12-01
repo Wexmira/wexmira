@@ -10,6 +10,7 @@ import { Export } from "../components/Export";
 import { InlineText } from "../components/InlineText";
 import { JsonEditor } from "../components/JsonEditor";
 import { ThemeTab } from "../components/ThemeTab";
+import { ScreensTab } from "../components/ScreensTab";
 import { Translations } from "../components/Translations";
 import { Versions } from "../components/Versions";
 import { Logic } from "../components/Logic";
@@ -228,6 +229,7 @@ export function SurveyDetail() {
           ["design", "Design"],
           ["logic", "Logic & quotas"],
           ["theme", "Theme"],
+          ["screens", "Screens"],
           ["translations", "Translations"],
           ["json", "JSON"],
           ["preview", "Preview"],
@@ -248,6 +250,7 @@ export function SurveyDetail() {
         <Route path="design" element={<Design />} />
         <Route path="logic" element={<Logic />} />
         <Route path="theme" element={<ThemeTab />} />
+        <Route path="screens" element={<ScreensTab />} />
         <Route path="translations" element={<Translations />} />
         <Route path="json" element={<JsonEditor />} />
         <Route path="preview" element={<Preview />} />

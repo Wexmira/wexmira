@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { tool } from "../api";
 import { useSurvey } from "../pages/SurveyDetail";
 import { RunnerScreen, useRunner } from "./Runner";
-import { themeClass, themeStyle } from "./theme";
+import { RedirectNotice, ScreenContent, SurveyFrame, screenBackground } from "./SurveyLook";
 
 export function Preview() {
   const { detail } = useSurvey();
@@ -33,18 +33,25 @@ export function Preview() {
 
   return (
     <div className="preview-layout">
-      <div className={`phone ${themeClass(survey.theme)}`} style={themeStyle(survey.theme)} aria-label="Survey preview">
-        <RunnerScreen
-          r={r}
-          onNext={next}
-          endScreen={
-            <div className="screen end-screen">
-              <h2>{r.ending ? r.T(r.ending.title) : "Thank you!"}</h2>
-              {r.ending?.message && <p>{r.T(r.ending.message)}</p>}
-              <button onClick={r.restart}>Start again</button>
-            </div>
-          }
-        />
+      <div className="phone-wrap">
+        <SurveyFrame
+          survey={survey}
+          T={r.T}
+          embedded
+          label="Survey preview"
+          background={!r.started && survey.welcome ? screenBackground(survey, { kind: "welcome" }) : r.page ? screenBackground(survey, { kind: "page", pageId: r.page.id }) : r.ending?.background}
+        >
+          <RunnerScreen
+            r={r}
+            onNext={next}
+            endScreen={
+              <ScreenContent kind="ending" design={r.ending} T={r.T} defaultTitle="Thank you!">
+                {r.ending?.redirectUrl && <RedirectNotice ending={r.ending} ui={r.ui} live={false} />}
+                <button onClick={r.restart}>Start again</button>
+              </ScreenContent>
+            }
+          />
+        </SurveyFrame>
       </div>
 
       <aside className="card engine" aria-label="Engine state">

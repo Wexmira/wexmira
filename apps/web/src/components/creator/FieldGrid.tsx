@@ -33,7 +33,10 @@ export type JsonSchema = {
 
 const CONDITION_KEYS = new Set(["showIf", "enableIf", "requiredIf", "if", "when"]);
 
-export type FieldKind = "localized" | "condition" | "bool" | "number" | "enum" | "text" | "color" | "list" | "strings" | "object" | "json";
+export type FieldKind = "localized" | "condition" | "bool" | "number" | "enum" | "text" | "color" | "image" | "list" | "blocks" | "strings" | "object" | "json";
+
+/** Picture fields (ImageUrl): imageUrl, logoUrl, and url inside a picture object (not link buttons). */
+const isImageField = (key: string, s: JsonSchema) => key === "imageUrl" || key === "logoUrl" || (key === "url" && !/link/i.test(s.description ?? ""));
 
 const variants = (s: JsonSchema) => s.anyOf ?? s.oneOf ?? [];
 
@@ -46,8 +49,9 @@ export function fieldKind(key: string, s: JsonSchema): FieldKind {
   if (s.enum) return "enum";
   if (s.type === "boolean") return "bool";
   if (s.type === "number" || s.type === "integer") return "number";
-  if (s.type === "string") return s.pattern?.includes("0-9a-fA-F") ? "color" : "text";
+  if (s.type === "string") return s.pattern?.includes("0-9a-fA-F") ? "color" : isImageField(key, s) ? "image" : "text";
   if (s.type === "array" && s.items?.type === "string") return "strings";
+  if (s.type === "array" && s.items && variants(s.items).length && variants(s.items).every((x) => x.properties?.type?.const !== undefined)) return "blocks";
   if (s.type === "array" && s.items?.type === "object" && s.items.properties) return "list";
   if (s.type === "object" && s.properties) return "object";
   return "json";
@@ -68,6 +72,10 @@ export interface GridCtx {
   disabled?: boolean;
   /** The element being edited, so its conditions can't refer to itself. */
   selfId?: string;
+  /** Choose a picture from the media library (picture fields get a "Choose…" button). */
+  pickImage?: () => Promise<string | null>;
+  /** Put in front of every label, e.g. "Dark " for the dark-mode colours. */
+  labelPrefix?: string;
 }
 
 export function FieldGrid({ schema, value, onPatch, skip = [], ctx, order }: { schema: JsonSchema; value: Record<string, unknown>; onPatch: (key: string, v: unknown | null) => void; skip?: string[]; ctx: GridCtx; order?: string[] }) {
@@ -84,7 +92,7 @@ export function FieldGrid({ schema, value, onPatch, skip = [], ctx, order }: { s
 
 function Field({ name, schema, value, required, onChange, ctx }: { name: string; schema: JsonSchema; value: unknown; required: boolean; onChange: (v: unknown | null) => void; ctx: GridCtx }) {
   const kind = fieldKind(name, schema);
-  const label = humanize(name);
+  const label = `${ctx.labelPrefix ?? ""}${humanize(name)}`;
   const help = schema.description;
   const head = (
     <span className="field-label">
@@ -111,7 +119,7 @@ function Field({ name, schema, value, required, onChange, ctx }: { name: string;
           {head}
           <TextBox
             value={lt(value as LText, ctx.lang)}
-            multiline={/description|message|html/i.test(name)}
+            multiline={/description|message|html|^text$/i.test(name)}
             disabled={ctx.disabled}
             label={label}
             onSave={(t) => onChange(t === "" && !required ? null : setLt(value as LText, ctx.lang, t, ctx.defaultLang))}
@@ -135,6 +143,28 @@ function Field({ name, schema, value, required, onChange, ctx }: { name: string;
             <TextBox value={value === undefined ? "" : String(value)} disabled={ctx.disabled} label={label} onSave={(t) => onChange(t === "" ? null : t)} />
           </span>
         </label>
+      );
+    case "image":
+      return (
+        <div className="field field-image">
+          {head}
+          <span className="row">
+            {typeof value === "string" && value && <img className="field-thumb" src={value} alt="" />}
+            <TextBox value={value === undefined ? "" : String(value)} disabled={ctx.disabled} label={label} placeholder="/media/… or https://…" onSave={(t) => onChange(t === "" ? null : t)} />
+            {ctx.pickImage && !ctx.disabled && (
+              <button type="button" className="small" aria-label={`Choose ${label.toLowerCase()} from the media library`} onClick={() => void ctx.pickImage!().then((u) => u && onChange(u))}>
+                Choose…
+              </button>
+            )}
+          </span>
+        </div>
+      );
+    case "blocks":
+      return (
+        <div className="field field-wide">
+          {head}
+          <BlocksEditor schema={schema.items!} value={Array.isArray(value) ? (value as Record<string, unknown>[]) : []} onChange={(v) => onChange(v.length ? v : null)} ctx={ctx} />
+        </div>
       );
     case "number":
       return (
@@ -298,7 +328,7 @@ function StagedCondition({ value, onSave, ctx, label }: { value: Condition | und
 /** Options, rows, columns, items, validators: one row per entry, simple fields inline, the rest under "more". */
 export function ListEditor({ schema, value, onChange, ctx, name }: { schema: JsonSchema; value: Record<string, unknown>[]; onChange: (v: Record<string, unknown>[]) => void; ctx: GridCtx; name: string }) {
   const props = schema.properties ?? {};
-  const inline = Object.keys(props).filter((k) => ["id", "label", "value", "cellType", "imageUrl", "expr", "message", "inputType"].includes(k));
+  const inline = Object.keys(props).filter((k) => ["id", "label", "value", "cellType", "imageUrl", "expr", "message", "inputType", "color", "at", "url", "style"].includes(k));
   const more = Object.keys(props).filter((k) => !inline.includes(k));
   const [open, setOpen] = useState<number | null>(null);
   const [bulk, setBulk] = useState<string | null>(null);
@@ -461,5 +491,90 @@ function ListRow({ row, i, count, inline, more, props, open, setOpen, set, move,
         </tr>
       )}
     </>
+  );
+}
+
+/** Content blocks (welcome, end and closed pages): one card per block, its fields from that block type's schema. */
+export function BlocksEditor({ schema, value, onChange, ctx }: { schema: JsonSchema; value: Record<string, unknown>[]; onChange: (v: Record<string, unknown>[]) => void; ctx: GridCtx }) {
+  const types = variants(schema).map((v) => ({ type: String(v.properties!.type!.const), schema: v }));
+  const [adding, setAdding] = useState("");
+  const schemaOf = (t: unknown) => types.find((x) => x.type === t)?.schema;
+  const set = (i: number, k: string, v: unknown) =>
+    onChange(
+      value.map((b, j) => {
+        if (j !== i) return b;
+        const next = { ...b };
+        if (v === null || v === undefined) delete next[k];
+        else next[k] = v;
+        return next;
+      }),
+    );
+  const blank = (t: string): Record<string, unknown> => {
+    const s = schemaOf(t)!;
+    const o: Record<string, unknown> = { type: t };
+    for (const r of s.required ?? []) {
+      if (r === "type") continue;
+      const k = fieldKind(r, s.properties![r]!);
+      o[r] = r === "until" ? new Date(Date.now() + 7 * 86400_000).toISOString().replace(/\.\d+Z$/, "Z") : r === "height" ? 24 : r === "url" ? "https://" : k === "localized" || k === "text" ? (r === "alt" ? "" : `New ${t}`) : "";
+    }
+    return o;
+  };
+  const move = (i: number, d: number) => {
+    const next = [...value];
+    const [x] = next.splice(i, 1);
+    next.splice(i + d, 0, x!);
+    onChange(next);
+  };
+  return (
+    <div className="blocks-editor">
+      {value.map((b, i) => {
+        const s = schemaOf(b.type);
+        const what = `${String(b.type)} block ${i + 1}`;
+        return (
+          <div key={i} className="block-card" aria-label={what} role="group">
+            <div className="row">
+              <span className="pill">{String(b.type)}</span>
+              {!ctx.disabled && (
+                <span className="actions" style={{ marginLeft: "auto" }}>
+                  <button type="button" className="ghost tiny" disabled={i === 0} aria-label={`Move ${what} up`} onClick={() => move(i, -1)}>
+                    ↑
+                  </button>
+                  <button type="button" className="ghost tiny" disabled={i === value.length - 1} aria-label={`Move ${what} down`} onClick={() => move(i, 1)}>
+                    ↓
+                  </button>
+                  <button type="button" className="ghost tiny danger" aria-label={`Remove ${what}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+                    ×
+                  </button>
+                </span>
+              )}
+            </div>
+            {s ? <FieldGrid schema={s} value={b} skip={["type"]} ctx={ctx} onPatch={(k, v) => set(i, k, v)} /> : <code className="small">{JSON.stringify(b)}</code>}
+          </div>
+        );
+      })}
+      {!ctx.disabled && (
+        <div className="row">
+          <select aria-label="Block type to add" value={adding} onChange={(e) => setAdding(e.target.value)}>
+            <option value="">Add a block…</option>
+            {types.map((t) => (
+              <option key={t.type} value={t.type}>
+                {t.type}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="ghost small"
+            disabled={!adding}
+            onClick={() => {
+              onChange([...value, blank(adding)]);
+              setAdding("");
+            }}
+          >
+            + Add block
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

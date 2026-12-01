@@ -59,12 +59,13 @@ export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, on
     };
     const withOther = "allowOther" in cq && cq.allowOther;
     return (
-      <div className="choices" role={multiple ? "group" : "radiogroup"}>
+      <div className={q.type === "image_picker" ? "choices pic-grid" : "choices"} role={multiple ? "group" : "radiogroup"}>
         {opts.map((o) => (
-          <label key={o.id} className={picked.includes(o.id) ? "choice on" : "choice"}>
+          <label key={o.id} className={`choice wx-option${picked.includes(o.id) ? " on" : ""}${q.type === "image_picker" ? " pic-card" : ""}`}>
             <input type={multiple ? "checkbox" : "radio"} name={name} disabled={disabled} checked={picked.includes(o.id)} onChange={() => toggle(o)} />
-            {"imageUrl" in o && typeof o.imageUrl === "string" && <img src={o.imageUrl} alt="" className="choice-img" />}
-            {T(o.label)}
+            {/* The label next to the picture names it, so the picture itself is decorative unless labels are hidden. */}
+            {"imageUrl" in o && typeof o.imageUrl === "string" && <img src={o.imageUrl} alt={q.type === "image_picker" && q.showLabels === false ? T(o.label) : ""} className={q.type === "image_picker" ? "pic" : "choice-img"} loading="lazy" />}
+            {(q.type !== "image_picker" || q.showLabels !== false) && <span className="choice-text">{T(o.label)}</span>}
           </label>
         ))}
         {withOther && (
