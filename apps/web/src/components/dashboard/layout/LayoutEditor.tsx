@@ -7,6 +7,7 @@
  * stores the layout with set_dashboard_layout, in the survey draft.
  */
 import { useEffect, useMemo, useState } from "react";
+import { useBlocker } from "react-router";
 import {
   CONTAINER_TYPES,
   KPI_METRICS,
@@ -88,6 +89,13 @@ export function LayoutEditor(p: EditorProps) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  // Links inside the app (sidebar, tabs) ask too, while the edits are unsaved.
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && !saving && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (confirm("You have unsaved layout changes. Leave and lose them?")) blocker.proceed();
+    else blocker.reset();
+  }, [blocker]);
 
   const change = (next: DashboardLayout) => {
     setError("");
