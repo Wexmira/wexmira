@@ -24,7 +24,7 @@
   .theme-preview { position: static; }
   .admin { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
   .admin-nav { position: static; }
-  .admin-nav h2 { display: none; }
+  .admin-nav h2 { margin: 0 0 4px; }
   .admin-nav nav { flex-direction: row; flex-wrap: wrap; }
   .setting { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
   .login { grid-template-columns: minmax(0, 1fr); }

@@ -98,6 +98,8 @@ test("screens designer: welcome page with blocks, quota-full end page, closed pa
   await design.getByLabel("Title", { exact: true }).fill("Two minutes about Brightcart");
   await design.getByLabel("Title", { exact: true }).press("Enter");
   assert.ok(await until(async () => (await draft()).welcome?.title === "Two minutes about Brightcart"));
+  // The page has reloaded the new revision (the live preview shows the title) before the next edit.
+  await page.getByRole("heading", { name: "Two minutes about Brightcart" }).first().waitFor();
   await design.getByLabel("Block type to add").selectOption("text");
   await design.getByRole("button", { name: "+ Add block" }).click();
   assert.ok(await until(async () => (await draft()).welcome?.blocks?.[0]?.type === "text"));

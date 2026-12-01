@@ -112,7 +112,8 @@ details summary { cursor: pointer; color: var(--brand-ink); }
 .survey-head > div:first-child { min-width: 0; }
 .survey-head h1 { font-size: 30px; }
 .survey-head .head-actions { display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; justify-content: flex-end; }
-.survey-head button { white-space: nowrap; }
+.survey-head .head-actions button { white-space: nowrap; }
+.survey-head h1 .inline-text { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 .head-sep { width: 1px; height: 24px; background: var(--line); margin: 0 2px; }
 .meta { display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); margin-top: var(--s-2); }
 .meta > span:not(.pill) { display: inline-flex; align-items: center; gap: 5px; }
