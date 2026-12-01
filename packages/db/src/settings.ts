@@ -26,6 +26,8 @@ export interface SettingDef {
   options?: string[];
   min?: number;
   max?: number;
+  /** Text settings that can't be empty (set null to go back to the default). */
+  required?: boolean;
   /** Shown to every signed-in user (instance name, branding, export defaults); the rest is admin only. */
   public?: boolean;
 }
@@ -40,7 +42,7 @@ const tz = (() => {
 
 export const SETTINGS: SettingDef[] = [
   // General
-  { key: "general.name", group: "general", label: "Instance name", type: "string", default: "Wexmira", help: "Shown in the top bar and in emails.", public: true, max: 80 },
+  { key: "general.name", group: "general", label: "Instance name", type: "string", default: "Wexmira", help: "Shown in the top bar and in emails.", public: true, max: 80, required: true },
   { key: "general.baseUrl", group: "general", label: "Base URL", type: "url", default: "", env: "WEXMIRA_BASE_URL", help: "Public address respondents use, for survey and unsubscribe links. Read when the server starts." },
   { key: "general.language", group: "general", label: "Default language", type: "string", default: "en", help: "Language code (en, si, ta, ...) for new surveys.", public: true, max: 35 },
   { key: "general.timezone", group: "general", label: "Time zone", type: "select", default: "UTC", options: ["UTC", ...tz.filter((z) => z !== "UTC")], help: "Default time zone of new surveys (close dates, today() and age())." },
@@ -115,7 +117,10 @@ export function checkSetting(def: SettingDef, v: unknown): { value: unknown } | 
     default: {
       if (typeof v !== "string") return bad("must be text");
       const s = v.trim();
-      if (s.length > (def.max ?? (def.type === "text" ? 5000 : 500))) return bad(`can have at most ${def.max ?? 500} characters`);
+      // Control characters (NUL, escapes) are never wanted; text settings may keep line breaks and tabs.
+      if (def.type === "text" ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s) : /[\u0000-\u001f\u007f]/.test(s)) return bad("can't contain control characters");
+      if (def.required && !s) return bad("can't be empty");
+      if (s.length >(def.max ?? (def.type === "text" ? 5000 : 500))) return bad(`can have at most ${def.max ?? 500} characters`);
       if (def.type === "select" && !def.options!.includes(s)) return bad(`must be one of ${def.options!.slice(0, 8).map((o) => o || "(empty)").join(", ")}${def.options!.length > 8 ? ", ..." : ""}`);
       if (def.type === "color" && s && !HEX.test(s)) return bad("must be a colour like #2f6fed");
       if (def.type === "url" && s && !/^https?:\/\/[^\s]+$/i.test(s)) return bad("must be an http(s) URL");

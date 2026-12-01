@@ -150,6 +150,37 @@ test("versions over REST: draft, publish, compare, restore live and draft, unpub
   assert.equal((await viewer("POST", "/api/surveys/rest/versions/2/restore", { target: "live" })).status, 403);
 });
 
+test("QA admin/versions fixes: blank instance name, strict version numbers, compare before publish, archived make-live", async () => {
+  // Bug 1: the instance name can't be blank or carry control characters; null goes back to the default.
+  for (const name of ["", "   ", "Acme\u0000CX"]) assert.equal((await admin("PATCH", "/api/admin/settings", { "general.name": name })).status, 400, JSON.stringify(name));
+  assert.equal((await tool(admin, "update_settings", { settings: { "general.name": " " } })).status, 400);
+  assert.equal((await admin("PATCH", "/api/admin/settings", { "general.name": "  ශ්‍රී CX  " })).status, 200);
+  assert.equal((await admin("GET", "/api/auth/state")).body.instance["general.name"], "ශ්‍රී CX");
+  assert.equal((await admin("PATCH", "/api/admin/settings", { "general.name": null })).status, 200);
+  assert.equal((await admin("GET", "/api/auth/state")).body.instance["general.name"], "Wexmira");
+
+  // Bug 5: compare on a never-published survey says so (409), not a bare 404.
+  assert.equal((await tool(editor, "create_survey", { survey: { ...example, id: "qa-av" } })).status, 200);
+  let r = await editor("GET", "/api/surveys/qa-av/compare");
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /Nothing published yet/);
+  assert.equal((await editor("GET", "/api/surveys/qa-av/compare?from=draft&to=draft")).status, 200);
+
+  // Bug 4: version path segments are plain digits only.
+  assert.equal((await editor("POST", "/api/surveys/qa-av/publish", {})).body.version, 1);
+  assert.equal((await editor("GET", "/api/surveys/qa-av/versions/1")).status, 200);
+  for (const v of ["01", "1e0", "0x1", "%201", "1.0", "0"]) assert.equal((await editor("GET", `/api/surveys/qa-av/versions/${v}`)).status, 400, v);
+  assert.equal((await editor("GET", "/api/surveys/qa-av/compare?from=01")).status, 400);
+
+  // Bug 3: an archived survey isn't reported as "already live".
+  assert.equal((await editor("POST", "/api/surveys/qa-av/unpublish", {})).status, 200);
+  assert.equal((await tool(editor, "set_survey_status", { surveyId: "qa-av", status: "archived" })).status, 200);
+  r = await editor("POST", "/api/surveys/qa-av/versions/1/restore", { target: "live" });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /archived/);
+  assert.doesNotMatch(r.body.error, /already live/);
+});
+
 test("overview, health and the audit log", async () => {
   const o = (await admin("GET", "/api/admin/overview")).body;
   assert.ok(o.surveys.total >= 1 && o.users === 3 && o.versions >= 2);

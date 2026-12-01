@@ -527,6 +527,8 @@ export class Store {
     return this.tx(async (q) => {
       const row = await this.getSurveyRow(id, q);
       await this.getPublished(id, version, q); // must exist
+      if (row.status === "archived") throw new StoreError(`Survey '${id}' is archived; set its status to open or closed first, then make a version live`, "conflict");
+      if (row.publishedVersion === version && row.status === "closed") throw new StoreError(`Version ${version} is already the current version, but the survey is closed; open it to take responses again`, "conflict");
       if (row.publishedVersion === version && row.status !== "draft") throw new StoreError(`Version ${version} is already live`, "conflict");
       const status = row.status === "draft" ? "open" : row.status;
       await q.updateTable("surveys").set({ published_version: version, status, updated_at: now() }).where("id", "=", id).execute();
@@ -590,6 +592,9 @@ export class Store {
 
   /** Compare two versions; a or b may be "draft" or "live". */
   async compareVersions(id: string, a: number | "draft" | "live", b: number | "draft" | "live"): Promise<SurveyDiff & { from: number | "draft"; to: number | "draft" }> {
+    if ((a === "live" || b === "live") && (await this.getSurveyRow(id)).publishedVersion === null) {
+      throw new StoreError(`Nothing published yet: publish survey '${id}' first, then compare its draft with the live version`, "conflict");
+    }
     const load = async (v: number | "draft" | "live") => {
       if (v === "draft") return { label: "draft" as const, survey: (await this.getDraft(id)).survey };
       const p = await this.getPublished(id, v === "live" ? undefined : v);

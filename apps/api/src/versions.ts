@@ -16,8 +16,9 @@ import type { Store } from "@wexmira/db";
 const which = (v: string | null, d: "live" | "draft"): number | "live" | "draft" => {
   if (v === null || v === "") return d;
   if (v === "live" || v === "draft") return v;
-  const n = Number(v);
-  if (!Number.isInteger(n) || n < 1) throw new HttpError(400, "A version is a number, live or draft");
+  // Plain digits only: Number() would also take "01", "1e0" or " 1 ".
+  const n = /^[1-9][0-9]{0,8}$/.test(v) ? Number(v) : NaN;
+  if (!Number.isInteger(n)) throw new HttpError(400, "A version is a number, live or draft");
   return n;
 };
 
