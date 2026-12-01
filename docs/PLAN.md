@@ -1,6 +1,6 @@
 # Wexmira: plan (v1, 30 Nov 2026)
 
-**For:** Dinuka · **By:** Coder · **Status:** M0 scaffold and M1 format/engine done (30 Nov 2026); first web UI (users and roles, surveys, design editing, preview, responses, results) done 1 Dec 2026, pulled forward from M3/M5/M7 at Dinuka's request; email management, answer collection (respondent page, collection rules, personal links) and export options with web pages done 1 Dec 2026 (see docs/PROGRESS.md); next is the rest of M2
+**For:** Dinuka · **By:** Coder · **Status:** M0 scaffold and M1 format/engine done (30 Nov 2026); first web UI (users and roles, surveys, design editing, preview, responses, results) done 1 Dec 2026, pulled forward from M3/M5/M7 at Dinuka's request; email management, answer collection (respondent page, collection rules, personal links) and export options with web pages done 1 Dec 2026; Creator editing (M3), Dashboard analytics (M5), PDF generator (M6, without fillable forms) and en/si/ta runner strings pulled forward and done 1 Dec 2026 (see docs/PROGRESS.md); next is the rest of M2
 **Name:** Wexmira (chosen by Dinuka, 30 Nov 2026; npm/GitHub names to be claimed by Dinuka (placeholders/npm-wexmira, see placeholders/CLAIM-NAMES.md); wexmira.com to be registered by Dinuka)
 **Earlier research:** Scout, "Open-source survey platform: build, layer, or skip?" (29 Nov 2026, agent-os documents). Scout advised building only an agent layer on top of Formbricks. Dinuka decided to build our own survey builder anyway, narrowed to a *builder* (not a platform). This plan follows that decision and keeps the scope tight so it stays maintainable.
 
@@ -53,7 +53,7 @@ Panels and panel management, CRM, incentives and payouts, ticketing, in-app/webs
                                ▼
  ┌──────────────┐     ┌──────────────────────┐      ┌───────────────────────┐
  │ apps/web     │     │ packages/mcp         │      │ apps/api              │
- │ Creator      │     │ 83 tools, one per    │      │ public: survey JSON,  │
+ │ Creator      │     │ 92 tools, one per    │      │ public: survey JSON,  │
  │ Runner       │◄───►│ edit operation       │      │ responses, /u/ unsub  │
  │ Dashboard    │ HTTP└──────────┬───────────┘      │ admin: exports, CRUD  │
  └──────┬───────┘                │                  │ + mail worker         │
@@ -112,8 +112,8 @@ Legend: ✅ done (M0 scaffold or M1) · M2–M7 = milestone
 | Quiz mode (correct answers, score), timers (per page/survey) | ✅ M1 `correctAnswer` + `points`, `{quiz.score}`, pass mark; `timeLimitSeconds` per page and survey |
 | Import SurveyJS JSON | ✅ M1 `import_surveyjs_json` (reads their public format; warnings for anything unmapped) |
 | Preview answers before completing, read-only/display mode | M2 |
-| Multi-language surveys, translated UI strings | ✅ format · M2 runner UI strings (en, si, ta first) |
-| Themes | ✅ format (preset, colours, font, radius, logo) · M2 runner |
+| Multi-language surveys, translated UI strings | ✅ format · ✅ runner UI strings and messages in en, si, ta (1 Dec 2026) |
+| Themes | ✅ format (preset, colours, font, radius, logo) · ✅ runner incl. light/dark/minimal presets |
 | Partial results, resume later | ✅ API and respondent page (page-by-page saves, resume on the device) |
 | Progress bar, question numbers, back button | ✅ settings · M2 runner |
 | Accessibility (WCAG 2.2 AA), mobile | M2 |
@@ -122,42 +122,42 @@ Legend: ✅ done (M0 scaffold or M1) · M2–M7 = milestone
 ### Survey Creator (their paid designer)
 | Feature | Ours |
 |---|---|
-| Drag-and-drop designer, toolbox, inline editing, question type converter | M3 |
-| Property grid | M3 |
-| JSON editor with schema validation | M3 (CodeMirror + survey.schema.json) |
-| Logic tab (visual rules) | M3 (edits the same `logic` / `showIf` as MCP) |
-| Translations tab (side-by-side, import/export CSV) | M3 |
-| Theme editor | M3 |
-| Preview / test survey | M3 (+ `simulate_response` paths view) |
-| Undo/redo | M3 (ops are pure, so undo = keep previous docs) |
+| Drag-and-drop designer, toolbox, inline editing, question type converter | ✅ 1 Dec 2026 (all 25 types, `convert_question`) |
+| Property grid | ✅ 1 Dec 2026 (generated from the JSON Schema: every field of every type) |
+| JSON editor with schema validation | ✅ 1 Dec 2026 (textarea with line numbers + `validate_survey`; CodeMirror later) |
+| Logic tab (visual rules) | ✅ 1 Dec 2026 (condition builder, if/then rules, quotas; same JSON as MCP) |
+| Translations tab (side-by-side, import/export CSV) | ✅ 1 Dec 2026 |
+| Theme editor | ✅ 1 Dec 2026 (presets, fields, live preview) |
+| Preview / test survey | ✅ Preview tab (+ `simulate_response`); paths view M3 |
+| Undo/redo | ✅ 1 Dec 2026 (session history of whole drafts) |
 | Embed code | ✅ `get_share_links` / Collect tab (iframe) |
-| Everything above through MCP | ✅ 83 tools today, grows with each milestone |
+| Everything above through MCP | ✅ 92 tools today, grows with each milestone |
 
 ### Dashboard (their paid analytics)
 | Feature | Ours |
 |---|---|
-| Auto chart per question (bar, pie, doughnut, histogram, gauge, word cloud, text table, matrix charts) | M5 |
-| Cross-filtering (click a bar to filter all charts) | M5 |
-| NPS / CSAT / CES visualisers | M5 (with confidence intervals; CX is Dinuka's domain) |
-| Table view with column show/hide, sort, filter, export CSV/XLSX/PDF | M5 (CSV/XLSX/SAV ✅ already via API/MCP) |
-| Cross-tabs (not core in SurveyJS) | M5 with significance tests and column letters |
-| Saved dashboard layouts | M5 |
-| MCP analysis tools (summaries, cross-tabs, NPS by segment) | M5 |
+| Auto chart per question (bar, pie, doughnut, histogram, gauge, word cloud, text table, matrix charts) | ✅ 1 Dec 2026 (own SVG charts) |
+| Cross-filtering (click a bar to filter all charts) | ✅ 1 Dec 2026 (filters are survey conditions) |
+| NPS / CSAT / CES visualisers | ✅ 1 Dec 2026 (gauges, 95% intervals) |
+| Table view with column show/hide, sort, filter, export CSV/XLSX/PDF | ✅ Responses tab + exports; PDF report ✅ |
+| Cross-tabs (not core in SurveyJS) | ✅ 1 Dec 2026 (column letters, chi-square) |
+| Saved dashboard layouts | ✅ 1 Dec 2026 (`metadata.dashboards`) |
+| MCP analysis tools (summaries, cross-tabs, NPS by segment) | ✅ 1 Dec 2026 (7 tools) |
 
 ### PDF Generator (their paid PDF)
 | Feature | Ours |
 |---|---|
-| Blank survey to PDF (paper questionnaire) | M6 |
-| Filled PDF of one response | M6 |
+| Blank survey to PDF (paper questionnaire) | ✅ 1 Dec 2026 (codes, routing notes, si/ta shaped) |
+| Filled PDF of one response | ✅ 1 Dec 2026 |
 | Fillable (editable) PDF form | M6 (pdf-lib AcroForm; Latin scripts first, Sinhala/Tamil static only until shaping is solved) |
-| Header/footer, logo, page size, fonts | M6 |
-| `export_pdf` MCP tool | M6 |
+| Header/footer, logo, page size, fonts | ✅ 1 Dec 2026 (A4/Letter, landscape, page numbers) |
+| `export_pdf` MCP tool | ✅ 1 Dec 2026 (+ results report) |
 
 ---
 
 ## 5. MCP tools
 
-The current list (83 tools) is generated from code in **docs/MCP-TOOLS.md** (`npm run docs:tools`). Summary:
+The current list (92 tools) is generated from code in **docs/MCP-TOOLS.md** (`npm run docs:tools`). Summary:
 
 - **Survey design (27):** import_surveyjs_json, duplicate_page, duplicate_question, set_randomization, get_translations, set_translation, plus list_surveys, get_survey, get_survey_format, create_survey (title or full JSON), replace_survey, validate_survey, update_survey_settings, set_welcome_page, add_page, update_page, remove_page, move_page, add_question, update_question, remove_question, move_question, rename_id (updates every reference), set_ending (complete / screenout / quota-full pages), remove_ending, set_variable, set_hidden_field.
 - **Routing and quotas (10):** list_logic, add_logic_rule, update_logic_rule, move_logic_rule, remove_logic_rule, set_display_condition, list_quotas (with live progress), set_quota, remove_quota, simulate_response.
@@ -168,7 +168,9 @@ The current list (83 tools) is generated from code in **docs/MCP-TOOLS.md** (`np
 - **Email management (15, 1 Dec 2026):** update_mail_account, remove_mail_account, list_contact_lists, list_contacts, rename_contact_list, remove_from_list, delete_contact_list, delete_contact, list_campaigns, get_campaign, update_campaign, delete_campaign, retry_failed_emails, cancel_email, unsuppress_email.
 - **Exports (2 more, 1 Dec 2026):** get_codebook, preview_export; export_responses filters by status, dates, questions, language and metadata.
 
-**Planned:** M2 `upload_file`; M4 `check_sending_domain` (SPF/DKIM/DMARC), `schedule_campaign`, `connect_gmail_oauth`; M5 `analyze_question`, `crosstab`, `nps_by_segment`, `open_text_table`, `create_dashboard`; M6 `export_pdf`.
+- **Creator, analytics, PDF (9, 1 Dec 2026):** convert_question; analyze_question, crosstab, nps_by_segment, open_text_table, list_dashboards, save_dashboard, delete_dashboard; export_pdf.
+
+**Planned:** M2 `upload_file`; M4 `check_sending_domain` (SPF/DKIM/DMARC), `schedule_campaign`, `connect_gmail_oauth`; M6 fillable PDF forms.
 
 **Safety rules for agents:** tools carry `readOnlyHint` / `destructiveHint`; sending needs `confirm: true` after showing the preview; credentials are write-only; every write goes to the audit log.
 
@@ -232,10 +234,12 @@ Wexmira/
   packages/schema   format v1 (Zod → survey.schema.json), validate, engine, ops, expressions, quiz, seeded random,
                     SurveyJS importer, example cx-nps.json
   packages/db       SQLite store: surveys/versions, responses, quotas, contacts, lists, suppressions, mail accounts, campaigns, queue, audit
-  packages/exports  codebook → CSV, XLSX, SAV
+  packages/exports  codebook → CSV, XLSX, SAV; analytics (intervals, cross-tabs, NPS by segment)
   packages/mail     provider presets, templates (merge tags), queue worker, RFC 8058 headers
-  packages/mcp      MCP server (stdio), 83 tools
+  packages/pdf      print HTML (questionnaire, response, results) → PDF with the installed Chrome/Edge
+  packages/mcp      MCP server (stdio), 92 tools
   apps/api          HTTP API (public responses, unsubscribe, exports, sign-in, users, /api/tools = MCP tool handlers) + mail worker
-  apps/web          web UI: surveys, design editing, logic/quotas, engine preview, responses, results, users
+  apps/web          web UI: surveys, Creator (toolbox, properties, logic builder, theme, translations, JSON, undo), preview,
+                    respondent page, collect, email, responses, results, dashboard, export, users
   scripts/          tool-docs.mjs, sample-exports.mjs
 ```

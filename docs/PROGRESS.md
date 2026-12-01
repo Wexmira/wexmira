@@ -151,9 +151,43 @@ Tests: `npm test` 101 (100 pass, 1 skipped); `npm run test:ui` 18/18 (`ui.test.m
 
 **QA chunk 14 (exports):** for every question type and status, compare the Export tab's preview, `preview_export`, `get_codebook` and the three downloaded files (open the .sav in PSPP or with pyreadstat; the .xlsx in Excel/LibreOffice); date range edges (time zones, the "To" day), question picks including panels and dynamic panels, labels in si/ta, formula-looking answers (must stay text), empty results, very long texts, the API route's error messages, and the same options through MCP.
 
+## 1 Dec 2026: QA fixes (email, collection, exports) and SurveyJS-parity milestones
+
+**QA report fixes** (all 6 minor bugs of the 1 Dec email/collection/export QA run, each with a regression test):
+1. `preview_campaign_email` with an email merges that contact's name and attributes (`contactFound` says whether it exists).
+2. The text/plain part of invitations is made from raw values, not from the escaped HTML (`Tom & Jerry` stays as typed); `htmlToText` decodes the common entities.
+3. A client-chosen UUID is used for a response's first save, so a double-clicked Submit gives one response and a 409 (the respondent page picks the id up front); a racing insert on a database server is mapped to 409 too.
+4. `.sav` text is formula-safe like CSV and XLSX.
+5. A date question exports as a real date: SPSS DATE11, an Excel date cell, YYYY-MM-DD in CSV.
+6. Multiple choice: "seen, nothing ticked" is 0 in every option column, "never shown" is missing (the engine reports `skipped`, kept in the response's meta).
+
+**Creator (web, M3 pulled forward):**
+- Toolbox with all 25 question types (grouped; click adds after the selection, drag drops at a spot), drag and drop to move questions between pages and into panels and dynamic panels.
+- Property panel for the selected question or page, generated from the format's JSON Schema, so every field of every type is editable: localized texts (current language, default shown), numbers, enums, colours, nested settings, a list editor for options/rows/columns/items/validators (reorder, bulk edit, "more" per entry), JSON boxes for answer-shaped values (defaultValue, correctAnswer), id rename (`rename_id`).
+- Visual condition builder (question / variable / hidden field / expression, type-aware operators and value pickers, and/or groups, not) used by showIf/enableIf/requiredIf, rules and quotas.
+- Type converter: `ops.convertQuestion` + MCP **`convert_question`** (keeps texts, conditions, validators; options between choice types; rows between matrices; panel ↔ dynamic panel). `ops.questionTemplate` gives the smallest valid question of each type.
+- Logic tab: rules per page with an if/then editor (jump, end, set/add/compute variable, pre-fill), edit, reorder, remove; quota add/edit/remove; variables and hidden fields add/remove.
+- Theme tab: preset swatches, every theme field and the behaviour settings with a live preview; light/dark/minimal presets now apply on the respondent page and in Preview.
+- Translations tab: languages (add/remove, e.g. si, ta), side-by-side key/source/translation table with missing-only filter and progress, CSV export/import.
+- JSON tab: edit, parse status, Check (`validate_survey` with paths), Save (`replace_survey` with the revision check), download.
+- Undo/redo of the session's edits (buttons, Ctrl+Z / Ctrl+Shift+Z), cleared when someone else (an agent) changes the survey.
+
+**Runner:** respondent UI strings and validation messages in English, Sinhala and Tamil (`schema/ui-strings.ts`, see docs/LOCALIZATION.md); new inputs for matrix_dropdown (per-column dropdown, text, number, checkbox, rating, choices), matrix_dynamic (add/remove rows), dynamic_panel (entries with per-entry conditions, `{{panel.index}}` titles) and a signature pad; the last page's button says Submit even while answers still need fixing (was "Next").
+
+**Dashboard (M5 pulled forward):** `exports/analytics.ts` (own maths: t and Wilson 95% intervals, NPS interval, chi-square p-value via the regularized gamma function, two-proportion z-tests with column letters, Unicode word counts). Filters are survey Conditions. MCP: **`analyze_question`**, **`crosstab`**, **`nps_by_segment`**, **`open_text_table`**, **`list_dashboards`**, **`save_dashboard`**, **`delete_dashboard`** (dashboards live in `metadata.dashboards`). Web **Dashboard** tab: a chart per question (bars, columns, pie, doughnut, histogram, gauge, stacked, word cloud, tables; own SVG with text alternatives), click a bar/slice/cell/word to filter every chart, status picker, NPS and CSAT gauges with intervals, cross-tab builder with significance letters and chi-square, NPS by segment, saved views.
+
+**PDF generator (M6 pulled forward):** new package `@wexmira/pdf`: print HTML for the paper questionnaire (numbers, option codes, boxes, scales, matrices, dynamic tables and panels, signature box, routing and display conditions as interviewer notes), one filled response (answers marked, piped values filled in) and a results report (NPS/CSAT with intervals, bars, matrices, words); printed with the installed Chrome/Edge through playwright-core (no download, JavaScript off), A4/Letter, landscape, header and page-numbered footer. Sinhala and Tamil are real shaped text (checked with pdftotext). MCP **`export_pdf`** (MCP only: writes a file); web route `GET /api/surveys/:id/pdf` with buttons on the survey page (per language), the response drawer and the Dashboard (filtered report). Fillable AcroForm PDFs (pdf-lib) are still to do.
+
+Tests: `npm test` 128 (127 pass, 1 skipped: server engines need Docker); `npm run test:ui` 31/31 (new: `creator.test.mjs` 4, `logic.test.mjs` 2, `editor.test.mjs` 4, `runner-types.test.mjs` 1, `dashboard.test.mjs` 2). QA's suites committed: `qa-mail-collect` 12, `qa-exports` 7, `qa-ui-email` 3 (hand-run). MCP: 92 tools.
+
+**QA chunk 15 (Creator):** every toolbox type on every container (page, panel, dynamic panel), the property panel for each type (save, clear, invalid values, other languages), list editor (reorder, bulk edit keeping ids, "more" settings such as option showIf), condition builder for each question type and operator (between, includes*, matrix rows, variables, hidden fields, expressions), converter between all pairs (what is kept), rename, drag and drop, undo/redo across tabs, JSON tab with broken and valid JSON, two browsers (or an agent over MCP) editing at once.
+**QA chunk 16 (logic, theme, translations):** rules on every page (jump targets, endings, variables, pre-fill), reorder and check with `simulate_response`; quotas with early checks; theme presets on the respondent page (dark mode contrast, minimal), logo, radius, fonts; translations to si/ta, CSV round trip with Excel (BOM, quotes, newlines), the respondent page in Sinhala and Tamil (buttons, required and validation messages).
+**QA chunk 17 (runner types, dashboard):** matrix_dropdown / matrix_dynamic / dynamic_panel / signature on phone and desktop, min/max rows and entries, required cells, resume after reload; dashboard numbers against exports (counts, %, NPS, CSAT, means), intervals against a stats tool, cross-filtering combinations, cross-tab letters and chi-square against SPSS/PSPP, saved views via MCP and web.
+**QA chunk 18 (PDF):** blank/response/results PDFs for every question type, si/ta texts, long texts, page breaks, A4/Letter/landscape, logo, filters on reports, a missing browser (`WEXMIRA_CHROME` pointing nowhere gives a clear 400), `export_pdf` paths.
+
 ## Next: M2 (rest of the respondent runner)
 
-Accessibility pass, en/si/ta UI strings, file uploads, Hono, Streamable HTTP MCP at `/mcp` with API keys, choices from REST URLs, input masks, early quota exit in the runner; then M4's SPSS syntax file and missing values.
+Accessibility pass (WCAG 2.2 AA audit), file uploads (`upload_file`), Hono, Streamable HTTP MCP at `/mcp` with API keys, choices from REST URLs, input masks, early quota exit in the runner; fillable AcroForm PDFs; then M4's SPSS syntax file and missing values.
 
 ## Work split for the QA agent (Sonnet 5.5)
 
@@ -173,3 +207,7 @@ Each chunk can be tested on its own through the MCP server (`npm run mcp`, tools
 12. **Email**: see QA chunk 12 in the 1 Dec email and collection entry above.
 13. **Answer collection**: see QA chunk 13 in the same entry.
 14. **Exports**: see QA chunk 14 in the 1 Dec exports entry above.
+15. **Creator**: see QA chunk 15 in the 1 Dec SurveyJS-parity entry above.
+16. **Logic, theme, translations**: QA chunk 16 there.
+17. **Runner types and Dashboard**: QA chunk 17 there.
+18. **PDF**: QA chunk 18 there.
