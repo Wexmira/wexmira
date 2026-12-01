@@ -455,6 +455,41 @@ ALTER TABLE responses ADD COLUMN meta_json TEXT;
       await db.schema.createIndex("responses_version").on("responses").columns(["survey_id", "version"]).execute();
     },
   },
+  {
+    id: 6,
+    // Survey look: the media library (pictures kept in the database as base64 text, so every engine, backup and
+    // copy carries them) and saved themes and design templates.
+    up: async (db, d) => {
+      const T = columnTypes(d);
+      await table(db, d, "media")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("name", T.short, nn)
+        .addColumn("mime", T.short, nn)
+        .addColumn("size", T.int, nn)
+        .addColumn("width", T.int)
+        .addColumn("height", T.int)
+        .addColumn("alt", T.long)
+        .addColumn("sha256", T.short, nn)
+        .addColumn("data_b64", T.long, nn)
+        .addColumn("survey_id", T.id)
+        .addColumn("source", T.short, nn)
+        .addColumn("source_url", T.long)
+        .addColumn("created_at", T.short, nn)
+        .addColumn("created_by", T.short)
+        .execute();
+      await db.schema.createIndex("media_sha").on("media").column("sha256").execute();
+      await table(db, d, "themes")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("kind", T.short, (c) => c.notNull().check(inList("kind", ["theme", "template"])))
+        .addColumn("name", T.short, nn)
+        .addColumn("description", T.long)
+        .addColumn("data_json", T.long, nn)
+        .addColumn("created_at", T.short, nn)
+        .addColumn("updated_at", T.short, nn)
+        .addColumn("created_by", T.short)
+        .execute();
+    },
+  },
 ];
 
 /** Add nullable columns (SQL Server writes "ADD col" in one statement; the others one ALTER per column). */

@@ -16,6 +16,7 @@ import { openKysely } from "./dialects.js";
 import { columnTypes, MIGRATIONS, splitSql } from "./migrations.js";
 import type { Secrets } from "./secrets.js";
 import { checkSetting, envName, fromEnv, SETTING_BY_KEY, SETTINGS, type SettingGroup, type SettingView } from "./settings.js";
+import { ImageError, inspectImage, mediaFileName } from "./media.js";
 
 export type SurveyStatus = "draft" | "open" | "closed" | "archived";
 export type ResponseStatus = "partial" | "complete" | "screenout" | "quota_full";
@@ -209,6 +210,40 @@ const slug = (s: string) =>
     .slice(0, 40) || "survey";
 
 /** Length limits: emails per RFC 5321, names fit varchar(255), long passwords would only cost scrypt time. */
+export type MediaSource = "upload" | "url" | "path" | "base64";
+
+/** A picture in the media library (without its bytes). url is where respondents' browsers load it. */
+export interface MediaRow {
+  id: string;
+  name: string;
+  url: string;
+  mime: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  alt: string | null;
+  sha256: string;
+  surveyId: string | null;
+  source: string;
+  sourceUrl: string | null;
+  createdAt: string;
+  createdBy: string | null;
+}
+
+/** A saved theme (data: a survey theme) or design template (data: theme, welcome, endings, closedPage). */
+export interface SavedThemeRow {
+  id: string;
+  kind: "theme" | "template";
+  name: string;
+  description: string | null;
+  data: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string | null;
+}
+
+const MEDIA_COLS = ["id", "name", "mime", "size", "width", "height", "alt", "sha256", "survey_id", "source", "source_url", "created_at", "created_by"] as const;
+
 export const USER_LIMITS = { email: 254, name: 200, password: 256 } as const;
 /** Survey titles longer than this are refused (question texts have no limit beyond the request size). */
 export const MAX_SURVEY_TITLE = 1000;
@@ -1951,5 +1986,204 @@ export class Store {
   /** Distinct actions in the audit log (for the filter list). */
   async auditActions(): Promise<string[]> {
     return (await this.db.selectFrom("audit_log").select("action").distinct().orderBy("action").execute()).map((r) => String(r.action));
+  }
+
+  // -------------------------------------------------------------------------
+  // Media library and saved themes / design templates
+  // -------------------------------------------------------------------------
+
+  private mediaRow(r: Row): MediaRow {
+    const id = String(r.id);
+    const name = String(r.name);
+    return {
+      id,
+      name,
+      url: `/media/${id}/${encodeURIComponent(name)}`,
+      mime: String(r.mime),
+      size: Number(r.size),
+      width: r.width === null || r.width === undefined ? null : Number(r.width),
+      height: r.height === null || r.height === undefined ? null : Number(r.height),
+      alt: str(r.alt),
+      sha256: String(r.sha256),
+      surveyId: str(r.survey_id),
+      source: String(r.source),
+      sourceUrl: str(r.source_url),
+      createdAt: String(r.created_at),
+      createdBy: str(r.created_by),
+    };
+  }
+
+  /**
+   * Add a picture to the media library after checking what it really is
+   * (inspectImage) and its size (storage.maxImageMb). The same bytes twice
+   * give the existing picture back (duplicate: true; a new alt text replaces an empty one).
+   */
+  async addMedia(m: { data: Buffer; name?: string; alt?: string; surveyId?: string; source: MediaSource; sourceUrl?: string; createdBy?: string }): Promise<MediaRow & { duplicate: boolean }> {
+    const maxMb = Number(await this.setting("storage.maxImageMb")) || 5;
+    if (m.data.length > maxMb * 1024 * 1024) throw new StoreError(`The picture is ${(m.data.length / 1024 / 1024).toFixed(1)} MB; the largest allowed is ${maxMb} MB (Admin > Settings > Storage).`, "invalid");
+    let info;
+    try {
+      info = inspectImage(m.data);
+    } catch (e) {
+      if (e instanceof ImageError) throw new StoreError(e.message, "invalid");
+      throw e;
+    }
+    if (m.alt !== undefined && m.alt.length > 1000) throw new StoreError("Alt text can have at most 1000 characters", "invalid");
+    if (m.surveyId) await this.getSurveyRow(m.surveyId);
+    const sha256 = createHash("sha256").update(m.data).digest("hex");
+    const same = await this.db.selectFrom("media").select(MEDIA_COLS).where("sha256", "=", sha256).executeTakeFirst();
+    if (same) {
+      if (m.alt && !same.alt) await this.db.updateTable("media").set({ alt: m.alt }).where("id", "=", same.id).execute();
+      return { ...(await this.getMedia(String(same.id))), duplicate: true };
+    }
+    // Ids are letters and digits only (no "_"), so they are safe inside LIKE patterns (mediaUsage).
+    const id = `m${randomBytes(8).toString("hex")}`;
+    await this.db
+      .insertInto("media")
+      .values({
+        id,
+        name: mediaFileName(m.name, info.ext),
+        mime: info.mime,
+        size: m.data.length,
+        width: info.width,
+        height: info.height,
+        alt: m.alt ?? null,
+        sha256,
+        data_b64: m.data.toString("base64"),
+        survey_id: m.surveyId ?? null,
+        source: m.source,
+        source_url: m.sourceUrl ? m.sourceUrl.slice(0, 2000) : null,
+        created_at: now(),
+        created_by: m.createdBy ?? null,
+      })
+      .execute();
+    await this.audit(m.createdBy ?? "system", "upload_image", id, { name: m.name, size: m.data.length, mime: info.mime, source: m.source });
+    return { ...(await this.getMedia(id)), duplicate: false };
+  }
+
+  async getMedia(id: string): Promise<MediaRow> {
+    const r = await this.db.selectFrom("media").select(MEDIA_COLS).where("id", "=", id).executeTakeFirst();
+    if (!r) throw new StoreError(`No picture '${id}' in the media library`, "not_found");
+    return this.mediaRow(r);
+  }
+
+  /** A picture's bytes, for serving it. */
+  async mediaData(id: string): Promise<{ row: MediaRow; data: Buffer }> {
+    const r = await this.db.selectFrom("media").selectAll().where("id", "=", id).executeTakeFirst();
+    if (!r) throw new StoreError(`No picture '${id}' in the media library`, "not_found");
+    return { row: this.mediaRow(r), data: Buffer.from(String(r.data_b64), "base64") };
+  }
+
+  /** Newest first. search matches the name, alt text and id. */
+  async listMedia(opts: { search?: string; surveyId?: string; limit?: number; offset?: number } = {}): Promise<{ total: number; items: MediaRow[] }> {
+    const base = () => {
+      let qb = this.db.selectFrom("media");
+      if (opts.surveyId) qb = qb.where("survey_id", "=", opts.surveyId);
+      const s = opts.search?.trim().toLowerCase().replace(/[%_\[\]]/g, "");
+      if (s) qb = qb.where((eb) => eb.or(["name", "alt", "id"].map((c) => eb(sql`lower(${sql.ref(c)})`, "like", `%${s}%`))));
+      return qb;
+    };
+    const total = Number((await base().select((eb) => eb.fn.countAll().as("n")).executeTakeFirstOrThrow()).n);
+    const rows = await this.page(base().select(MEDIA_COLS).orderBy("created_at", "desc").orderBy("id"), Math.min(opts.limit ?? 50, 200), opts.offset ?? 0).execute();
+    return { total, items: rows.map((r) => this.mediaRow(r)) };
+  }
+
+  async updateMedia(id: string, patch: { alt?: string | null; name?: string }, actor = "system"): Promise<MediaRow> {
+    const row = await this.getMedia(id);
+    if (patch.alt && patch.alt.length > 1000) throw new StoreError("Alt text can have at most 1000 characters", "invalid");
+    const set: Record<string, unknown> = {};
+    if (patch.alt !== undefined) set.alt = patch.alt;
+    if (patch.name !== undefined) set.name = mediaFileName(patch.name, row.name.split(".").pop()!);
+    if (Object.keys(set).length) await this.db.updateTable("media").set(set).where("id", "=", id).execute();
+    await this.audit(actor, "update_media", id, patch);
+    return this.getMedia(id);
+  }
+
+  /** Surveys whose draft or any published version shows this picture. */
+  async mediaUsage(id: string): Promise<{ surveyId: string; title: string; draft: boolean; versions: number[] }[]> {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) return [];
+    const pattern = `%/media/${id}%`;
+    const drafts = await this.db.selectFrom("surveys").select(["id", "title"]).where("draft_json", "like", pattern).execute();
+    const versions = await this.db.selectFrom("survey_versions").select(["survey_id", "version"]).where("survey_json", "like", pattern).orderBy("survey_id").orderBy("version").execute();
+    const out = new Map<string, { surveyId: string; title: string; draft: boolean; versions: number[] }>();
+    for (const d of drafts) out.set(String(d.id), { surveyId: String(d.id), title: String(d.title), draft: true, versions: [] });
+    for (const v of versions) {
+      const sid = String(v.survey_id);
+      if (!out.has(sid)) out.set(sid, { surveyId: sid, title: (await this.getSurveyRow(sid)).title, draft: false, versions: [] });
+      out.get(sid)!.versions.push(Number(v.version));
+    }
+    return [...out.values()];
+  }
+
+  /** Delete a picture. Refused while a draft or a published version uses it, unless force (those surveys then show a broken picture). */
+  async deleteMedia(id: string, opts: { force?: boolean; actor?: string } = {}): Promise<{ deleted: string; usedBy: { surveyId: string; draft: boolean; versions: number[] }[] }> {
+    await this.getMedia(id);
+    const usedBy = await this.mediaUsage(id);
+    if (usedBy.length && !opts.force) {
+      throw new StoreError(`The picture is still used by ${usedBy.map((u) => `${u.surveyId} (${[u.draft ? "draft" : "", ...u.versions.map((v) => `v${v}`)].filter(Boolean).join(", ")})`).join("; ")}. Replace it there first, or delete with force.`, "conflict", usedBy);
+    }
+    await this.db.deleteFrom("media").where("id", "=", id).execute();
+    await this.audit(opts.actor ?? "system", "delete_media", id, { usedBy: usedBy.map((u) => u.surveyId), force: !!opts.force });
+    return { deleted: id, usedBy };
+  }
+
+  private themeRow(r: Row): SavedThemeRow {
+    return {
+      id: String(r.id),
+      kind: r.kind as "theme" | "template",
+      name: String(r.name),
+      description: str(r.description),
+      data: parse(r.data_json, {}),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+      createdBy: str(r.created_by),
+    };
+  }
+
+  /** Save a theme (data = a survey theme) or a design template (data = { theme, welcome, endings, closedPage }). */
+  async saveTheme(t: { kind: "theme" | "template"; name: string; description?: string; data: Record<string, unknown>; createdBy?: string }): Promise<SavedThemeRow> {
+    const name = t.name.trim();
+    if (!name || name.length > 200) throw new StoreError("Give a name of 1 to 200 characters", "invalid");
+    if (await this.db.selectFrom("themes").select("id").where("kind", "=", t.kind).where("name", "=", name).executeTakeFirst()) throw new StoreError(`A ${t.kind} called '${name}' already exists: update it, or pick another name`, "conflict");
+    const id = `${t.kind === "theme" ? "th" : "tpl"}${randomBytes(6).toString("hex")}`;
+    const at = now();
+    await this.db.insertInto("themes").values({ id, kind: t.kind, name, description: t.description ?? null, data_json: JSON.stringify(t.data), created_at: at, updated_at: at, created_by: t.createdBy ?? null }).execute();
+    await this.audit(t.createdBy ?? "system", t.kind === "theme" ? "create_theme" : "save_design_template", id, { name });
+    return this.getTheme(id);
+  }
+
+  async getTheme(id: string): Promise<SavedThemeRow> {
+    const r = await this.db.selectFrom("themes").selectAll().where("id", "=", id).executeTakeFirst();
+    if (!r) throw new StoreError(`No saved theme or template '${id}'`, "not_found");
+    return this.themeRow(r);
+  }
+
+  async listThemes(kind?: "theme" | "template"): Promise<SavedThemeRow[]> {
+    let qb = this.db.selectFrom("themes").selectAll();
+    if (kind) qb = qb.where("kind", "=", kind);
+    return (await qb.orderBy("name").orderBy("id").execute()).map((r) => this.themeRow(r));
+  }
+
+  async updateTheme(id: string, patch: { name?: string; description?: string | null; data?: Record<string, unknown> }, actor = "system"): Promise<SavedThemeRow> {
+    const row = await this.getTheme(id);
+    const set: Record<string, unknown> = { updated_at: now() };
+    if (patch.name !== undefined) {
+      const name = patch.name.trim();
+      if (!name || name.length > 200) throw new StoreError("Give a name of 1 to 200 characters", "invalid");
+      const clash = await this.db.selectFrom("themes").select("id").where("kind", "=", row.kind).where("name", "=", name).where("id", "<>", id).executeTakeFirst();
+      if (clash) throw new StoreError(`A ${row.kind} called '${name}' already exists`, "conflict");
+      set.name = name;
+    }
+    if (patch.description !== undefined) set.description = patch.description;
+    if (patch.data !== undefined) set.data_json = JSON.stringify(patch.data);
+    await this.db.updateTable("themes").set(set).where("id", "=", id).execute();
+    await this.audit(actor, row.kind === "theme" ? "update_theme" : "update_design_template", id, { name: patch.name, data: patch.data !== undefined });
+    return this.getTheme(id);
+  }
+
+  async deleteTheme(id: string, actor = "system"): Promise<void> {
+    const row = await this.getTheme(id);
+    await this.db.deleteFrom("themes").where("id", "=", id).execute();
+    await this.audit(actor, row.kind === "theme" ? "delete_theme" : "delete_design_template", id, { name: row.name });
   }
 }

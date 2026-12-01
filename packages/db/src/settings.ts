@@ -68,6 +68,8 @@ export const SETTINGS: SettingDef[] = [
   // Storage and uploads
   { key: "storage.uploadDir", group: "storage", label: "Upload folder", type: "string", default: "uploads", env: "WEXMIRA_UPLOAD_DIR", help: "Where respondents' files (file_upload questions) are kept." },
   { key: "storage.maxUploadMb", group: "storage", label: "Largest upload (MB)", type: "number", default: 10, min: 1, max: 1024 },
+  { key: "storage.maxImageMb", group: "storage", label: "Largest picture (MB)", type: "number", default: 5, min: 1, max: 25, help: "Pictures in the media library (logos, backgrounds, question and answer pictures). They are kept in the database." },
+  { key: "storage.imageFetchPrivate", group: "storage", label: "Let upload_image fetch from private network addresses", type: "boolean", default: false, help: "Off: picture URLs that point at this server's own network (localhost, 10.x, 192.168.x...) are refused, so agents can't reach internal services." },
   { key: "storage.allowedTypes", group: "storage", label: "Allowed file types", type: "list", default: ["pdf", "png", "jpg", "jpeg", "gif", "webp", "docx", "xlsx", "csv", "txt"], help: "File extensions, comma separated." },
 
   // Exports

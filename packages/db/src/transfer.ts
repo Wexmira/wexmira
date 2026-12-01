@@ -34,6 +34,8 @@ export const BACKUP_TABLES = [
   "users",
   "api_keys",
   "settings",
+  "media",
+  "themes",
   "audit_log",
 ] as const;
 

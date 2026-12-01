@@ -14,7 +14,7 @@ import { Store } from "./store.js";
 import { backupDatabase, copyDatabase, restoreDatabase } from "./transfer.js";
 
 /** Child tables first, so deletes and drops never break a foreign key. */
-export const TABLES = ["survey_events", "settings", "sessions", "users", "audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "survey_links", "responses", "survey_versions", "surveys"];
+export const TABLES = ["media", "themes", "survey_events", "settings", "sessions", "users", "audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "survey_links", "responses", "survey_versions", "surveys"];
 
 /** Remove every Wexmira table (test databases only). */
 export async function dropAll(target: string): Promise<void> {
@@ -84,10 +84,10 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       const store = await fresh();
       const info = await store.ping();
       assert.ok(info.version.length > 0);
-      assert.deepEqual(await store.migrations(), [1, 2, 3, 4, 5]);
+      assert.deepEqual(await store.migrations(), [1, 2, 3, 4, 5, 6]);
       if (reopen) {
         const again = await reopen();
-        assert.deepEqual(await again.migrations(), [1, 2, 3, 4, 5]);
+        assert.deepEqual(await again.migrations(), [1, 2, 3, 4, 5, 6]);
         await again.close();
       }
       await store.close();
@@ -632,6 +632,54 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       await store.close();
     });
 
+    test("media library and saved themes: checked pictures, dedupe, usage guard, backup", async () => {
+      const store = await fresh();
+      const png = Buffer.from(PNG_1PX, "base64");
+      const a = await store.addMedia({ data: png, name: "C:\\pics\\Logo Final!.PNG", alt: "Brightcart logo", source: "path", createdBy: "test" });
+      assert.equal(a.mime, "image/png");
+      assert.equal(a.name, "Logo-Final.png");
+      assert.deepEqual([a.width, a.height, a.duplicate], [1, 1, false]);
+      assert.equal(a.url, `/media/${a.id}/Logo-Final.png`);
+      const again = await store.addMedia({ data: png, name: "copy.png", source: "base64" });
+      assert.equal(again.id, a.id);
+      assert.equal(again.duplicate, true);
+      assert.ok((await store.mediaData(a.id)).data.equals(png));
+      await assert.rejects(store.addMedia({ data: Buffer.from("<html><script>alert(1)</script></html>"), source: "upload" }), /Not a supported picture/);
+      await assert.rejects(store.addMedia({ data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'), source: "upload" }), /not safe/);
+      await store.updateSettings({ "storage.maxImageMb": 1 });
+      await assert.rejects(store.addMedia({ data: Buffer.concat([png, Buffer.alloc(1024 * 1024 + 1)]), source: "upload" }), /largest allowed is 1 MB/);
+      const svg = await store.addMedia({ data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="120" height="40" fill="#0c8599"/></svg>'), name: "badge.svg", alt: "Badge", source: "upload" });
+      assert.deepEqual([svg.mime, svg.width, svg.height], ["image/svg+xml", 120, 40]);
+      assert.equal((await store.listMedia({ search: "logo" })).total, 1);
+      assert.equal((await store.listMedia()).items[0]!.id, svg.id, "newest first");
+      assert.equal((await store.updateMedia(svg.id, { alt: "Green badge" })).alt, "Green badge");
+
+      // A survey that shows the picture (draft and a published version) keeps it from being deleted.
+      await store.createSurvey({ ...feedback, theme: { logoUrl: a.url, logoAlt: "Logo" } } as Survey);
+      await store.publish("fb", "v1", "test");
+      assert.deepEqual(await store.mediaUsage(a.id), [{ surveyId: "fb", title: "Feedback", draft: true, versions: [1] }]);
+      await assert.rejects(store.deleteMedia(a.id), /still used by fb \(draft, v1\)/);
+      await store.deleteMedia(svg.id);
+      await assert.rejects(store.getMedia(svg.id), /No picture/);
+
+      // Themes and templates: unique names per kind.
+      const th = await store.saveTheme({ kind: "theme", name: "Teal", data: { primaryColor: "#0c8599" } });
+      await assert.rejects(store.saveTheme({ kind: "theme", name: "Teal", data: {} }), /already exists/);
+      const tpl = await store.saveTheme({ kind: "template", name: "Teal", description: "Look + pages", data: { theme: { primaryColor: "#0c8599" }, endings: [] } });
+      assert.deepEqual((await store.listThemes("theme")).map((t) => t.id), [th.id]);
+      assert.equal((await store.updateTheme(th.id, { data: { primaryColor: "#000000" } })).data.primaryColor, "#000000");
+      await store.deleteTheme(tpl.id);
+      assert.equal((await store.listThemes()).length, 1);
+
+      // Pictures and themes travel with backups.
+      const backup = await backupDatabase(store);
+      assert.equal(backup.tables.media!.length, 1);
+      assert.equal(backup.tables.themes!.length, 1);
+      await restoreDatabase(store, JSON.parse(JSON.stringify(backup)));
+      assert.ok((await store.mediaData(a.id)).data.equals(png));
+      await store.close();
+    });
+
     test("backup, restore and copy to another database keep every row", async () => {
       const store = await fresh();
       await store.createSurvey(feedback);
@@ -685,3 +733,6 @@ export async function freshServerStore(url: string): Promise<Store> {
 }
 
 export const testSecrets = secrets;
+
+/** A 1x1 PNG. */
+export const PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
