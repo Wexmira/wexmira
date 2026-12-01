@@ -426,7 +426,7 @@ test("admin tools: settings (no secrets over MCP), overview, health, audit log, 
   assert.equal(o.responses.perDay.length, 14);
   const h = await call<{ app: { version: string }; database: { migrations: { pending: number[]; latest: number } }; tables: Record<string, number>; queue: { paused: boolean } }>("system_health");
   assert.deepEqual(h.database.migrations.pending, []);
-  assert.equal(h.database.migrations.latest, 5);
+  assert.equal(h.database.migrations.latest, 6);
   assert.match(h.app.version, /^\d+\.\d+\.\d+/);
   assert.equal(h.queue.paused, false);
   const log = await call<{ total: number; entries: { action: string; actor: string }[]; actions: string[] }>("list_audit_log", { action: "update_settings" });

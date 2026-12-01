@@ -240,9 +240,10 @@ export function lookTools(ctx: Ctx) {
         layout: nullable(z.enum(["standard", "centered", "split"])),
         enabled: nullable(z.boolean()),
         ...screenFields,
+        replace: z.boolean().optional().describe("true: the welcome page becomes exactly the fields given (title needed) instead of merging."),
         expectedRevision,
       }),
-      handler: async ({ surveyId, expectedRevision, ...patch }) => edit(ctx, surveyId, (s) => ops.designWelcome(s, patch), expectedRevision),
+      handler: async ({ surveyId, expectedRevision, replace, ...patch }) => edit(ctx, surveyId, (s) => ops.designWelcome(s, patch, { ...(replace ? { replace } : {}) }), expectedRevision),
     }),
     tool({
       name: "design_end_page",
@@ -259,17 +260,18 @@ export function lookTools(ctx: Ctx) {
         redirectDelaySeconds: nullable(z.number().int().min(0).max(120)),
         showCountdown: nullable(z.boolean()),
         ...screenFields,
+        replace: z.boolean().optional().describe("true: the end page becomes exactly the fields given (title needed) instead of merging."),
         expectedRevision,
       }),
-      handler: async ({ surveyId, endingId, expectedRevision, ...patch }) => edit(ctx, surveyId, (s) => ops.designEnding(s, endingId, patch), expectedRevision),
+      handler: async ({ surveyId, endingId, expectedRevision, replace, ...patch }) => edit(ctx, surveyId, (s) => ops.designEnding(s, endingId, patch, { ...(replace ? { replace } : {}) }), expectedRevision),
     }),
     tool({
       name: "design_closed_page",
       title: "Design closed page",
       description:
         "Design what people see when the survey is closed, past its close date or at its response limit: title, message, image, blocks (e.g. a countdown to the next wave), buttons, background, align. Fields merge; null removes one; remove: true deletes the closed page (the default 'This survey is closed' shows). Published with the survey like any change.",
-      input: z.object({ surveyId, title: nullable(LocalizedText), message: nullable(LocalizedText), ...screenFields, remove: z.boolean().optional(), expectedRevision }),
-      handler: async ({ surveyId, remove, expectedRevision, ...patch }) => edit(ctx, surveyId, (s) => ops.designClosedPage(s, remove ? null : patch), expectedRevision),
+      input: z.object({ surveyId, title: nullable(LocalizedText), message: nullable(LocalizedText), ...screenFields, remove: z.boolean().optional(), replace: z.boolean().optional().describe("true: the closed page becomes exactly the fields given instead of merging."), expectedRevision }),
+      handler: async ({ surveyId, remove, replace, expectedRevision, ...patch }) => edit(ctx, surveyId, (s) => ops.designClosedPage(s, remove ? null : patch, { ...(replace ? { replace } : {}) }), expectedRevision),
     }),
     tool({
       name: "set_question_image",

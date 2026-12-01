@@ -723,20 +723,20 @@ export function setBackground(s: Survey, target: BackgroundTarget, background: B
 }
 
 /** Design the welcome page: patch merges into it (creating it when missing, which needs a title); null removes a field. */
-export function designWelcome(s: Survey, patch: Record<string, unknown>): Survey {
+export function designWelcome(s: Survey, patch: Record<string, unknown>, opts: { replace?: boolean } = {}): Survey {
   const out = clone(s);
-  if (!out.welcome && !patch.title) throw new OpError("The survey has no welcome page yet: give a title to create it.");
-  out.welcome = deepMerge(out.welcome, patch);
+  if ((!out.welcome || opts.replace) && !patch.title) throw new OpError(opts.replace ? "replace needs the whole welcome page, title included." : "The survey has no welcome page yet: give a title to create it.");
+  out.welcome = deepMerge(opts.replace ? undefined : out.welcome, patch);
   return out;
 }
 
 /** Design an end page by id: patch merges into it (a new one needs a title; kind defaults to complete). */
-export function designEnding(s: Survey, endingId: string, patch: Record<string, unknown>): Survey {
+export function designEnding(s: Survey, endingId: string, patch: Record<string, unknown>, opts: { replace?: boolean } = {}): Survey {
   const out = clone(s);
   const list = out.endings ?? [];
   const i = list.findIndex((e) => e.id === endingId);
-  if (i < 0 && !patch.title) throw new OpError(`No end page '${endingId}' yet: give a title (and kind) to create it.`);
-  const next = deepMerge<Ending>(i >= 0 ? list[i] : ({ id: endingId } as Ending), patch);
+  if ((i < 0 || opts.replace) && !patch.title) throw new OpError(opts.replace ? "replace needs the whole end page, title included." : `No end page '${endingId}' yet: give a title (and kind) to create it.`);
+  const next = deepMerge<Ending>(i >= 0 && !opts.replace ? list[i] : ({ id: endingId } as Ending), patch);
   next.id = endingId;
   if (i >= 0) list[i] = next;
   else list.push(next);
@@ -745,11 +745,11 @@ export function designEnding(s: Survey, endingId: string, patch: Record<string, 
 }
 
 /** Design the closed page (survey closed, past its close date or at its response limit); null removes it. */
-export function designClosedPage(s: Survey, patch: Record<string, unknown> | null): Survey {
+export function designClosedPage(s: Survey, patch: Record<string, unknown> | null, opts: { replace?: boolean } = {}): Survey {
   const out = clone(s);
   if (patch === null) delete out.closedPage;
   else {
-    const next = deepMerge<NonNullable<Survey["closedPage"]>>(out.closedPage, patch);
+    const next = deepMerge<NonNullable<Survey["closedPage"]>>(opts.replace ? undefined : out.closedPage, patch);
     if (Object.keys(next).length) out.closedPage = next;
     else delete out.closedPage;
   }
