@@ -34,8 +34,39 @@
 .matrix thead th { color: var(--muted); font-weight: 600; font-size: var(--fs-xs); }
 .matrix tbody th { text-align: left; font-weight: 500; }
 .matrix tbody tr:hover { background: var(--brand-soft); }
-.ranking { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
-.ranking li { display: flex; align-items: center; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 6px 10px; background: var(--field, var(--card)); }
+/* Ranking (RankingInput.tsx): numbered, draggable items; top-N mode adds a pool of unranked items. */
+.rk { display: flex; flex-direction: column; gap: var(--s-2); }
+.rk-hint { margin: 0; }
+.rk-zone { display: flex; flex-direction: column; gap: 6px; border-radius: calc(var(--radius) * 0.8); transition: background var(--t-fast) var(--ease), outline-color var(--t-fast) var(--ease); outline: 2px dashed transparent; outline-offset: 4px; }
+.rk-zone.over { outline-color: color-mix(in srgb, var(--brand) 55%, transparent); }
+.rk-zone-title { font-size: 0.8em; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+.rk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-height: 44px; }
+.rk-item, .rk-slot { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 6px 4px 2px; border: 1px solid var(--line); border-radius: calc(var(--radius) * 0.8); background: var(--field, var(--card)); color: var(--text); }
+.rk-item { cursor: grab; user-select: none; -webkit-user-select: none; transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease); }
+.rk-item:hover { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); }
+.rk-item.on { border-color: color-mix(in srgb, var(--brand) 60%, var(--line)); }
+.rk-item:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent); }
+.rk-pool-item { background: var(--subtle, var(--field, var(--card))); }
+.rk-pool-item.rk-full { cursor: default; opacity: 0.7; }
+.rk-slot { border-style: dashed; border-width: 1.5px; color: var(--muted); background: transparent; font-size: 0.9em; }
+.rk-num { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--brand); color: var(--on-brand, #fff); font-weight: 700; font-size: 0.85em; font-variant-numeric: tabular-nums; }
+.rk-slot .rk-num, .rk-unset .rk-num { background: var(--subtle, #eef0f4); color: var(--muted); }
+.rk-label { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.rk .rk-handle { flex: none; width: 32px; height: 40px; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); cursor: grab; touch-action: none; box-shadow: none; }
+.rk .rk-handle:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.rk-actions { display: flex; gap: 4px; flex: none; }
+.rk .rk-btn { min-width: 36px; height: 36px; padding: 0; display: grid; place-items: center; box-shadow: none; }
+.rk .rk-btn:disabled { opacity: 0.35; }
+.rk .rk-remove:hover:not(:disabled) { color: var(--danger, #c92a2a); border-color: currentColor; }
+.rk-keep { align-self: flex-start; }
+.rk-full-note { margin: 0; }
+.rk-dragging { opacity: 0.45; border-style: dashed; box-shadow: none; }
+.rk-ghost { position: fixed; z-index: 1000; pointer-events: none; margin: 0; cursor: grabbing; box-shadow: 0 14px 30px -10px rgba(16, 24, 40, 0.45); transform: rotate(-1deg); }
+.rk-is-dragging, .rk-is-dragging * { cursor: grabbing; }
+@media (pointer: coarse) { .rk .rk-btn { min-width: 42px; height: 42px; } .rk .rk-handle { width: 40px; height: 44px; } }
+@media (max-width: 600px) { .rk-actions { gap: 2px; } .rk-item { gap: 4px; } }
+.choice-limit { margin: 0 0 6px; }
+.choice.at-limit { opacity: 0.55; cursor: not-allowed; }
 .nav-buttons { display: flex; justify-content: space-between; gap: var(--s-2); margin-top: var(--s-2); }
 .nav-buttons .primary { margin-left: auto; }
 .matrix-scroll { overflow-x: auto; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }

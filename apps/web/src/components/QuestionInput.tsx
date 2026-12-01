@@ -4,8 +4,9 @@
  * engine can check them.
  */
 import type { AnswerValue, Option, Question, RunContext, Survey } from "@wexmira/schema";
-import { choiceOptions, optionOrder, render, uiText, type ChoiceQuestion, type UiKey } from "@wexmira/schema";
+import { choiceInstruction, choiceOptions, optionOrder, render, uiText, type ChoiceQuestion, type UiKey } from "@wexmira/schema";
 import { DynamicPanelInput, MatrixDropdownInput, MatrixDynamicInput, SignatureInput } from "./MoreInputs";
+import { RankingInput } from "./RankingInput";
 
 interface Props {
   survey: Survey;
@@ -58,11 +59,24 @@ export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, on
       onChange(next.length ? next : undefined);
     };
     const withOther = "allowOther" in cq && cq.allowOther;
+    // Multi-select limits come from the question (minSelect/maxSelect), never a fixed number.
+    const limits: { min?: number | undefined; max?: number | undefined } = multiple && (cq.type === "multiple_choice" || cq.type === "tagbox" || cq.type === "image_picker") ? { min: cq.minSelect, max: cq.maxSelect } : {};
+    const of = opts.length + (withOther ? 1 : 0);
+    const hint = multiple ? choiceInstruction(ctx.language, limits.min, limits.max, of) : null;
+    const atMax = limits.max !== undefined && picked.length >= limits.max;
+    const blocked = (id: string) => atMax && !picked.includes(id);
+    const hintId = `${name}-limit`;
     return (
-      <div className={q.type === "image_picker" ? "choices pic-grid" : "choices"} role={multiple ? "group" : "radiogroup"}>
+      <>
+      {hint && (
+        <p className="choice-limit small muted" id={hintId} data-limit-min={limits.min} data-limit-max={limits.max}>
+          {hint}
+        </p>
+      )}
+      <div className={q.type === "image_picker" ? "choices pic-grid" : "choices"} role={multiple ? "group" : "radiogroup"} aria-describedby={hint ? hintId : undefined}>
         {opts.map((o) => (
-          <label key={o.id} className={`choice wx-option${picked.includes(o.id) ? " on" : ""}${q.type === "image_picker" ? " pic-card" : ""}`}>
-            <input type={multiple ? "checkbox" : "radio"} name={name} disabled={disabled} checked={picked.includes(o.id)} onChange={() => toggle(o)} />
+          <label key={o.id} className={`choice wx-option${picked.includes(o.id) ? " on" : ""}${q.type === "image_picker" ? " pic-card" : ""}${blocked(o.id) && !o.exclusive ? " at-limit" : ""}`}>
+            <input type={multiple ? "checkbox" : "radio"} name={name} disabled={disabled || (blocked(o.id) && !o.exclusive)} checked={picked.includes(o.id)} onChange={() => toggle(o)} />
             {/* The label next to the picture names it, so the picture itself is decorative unless labels are hidden. */}
             {"imageUrl" in o && typeof o.imageUrl === "string" && <img src={o.imageUrl} alt={q.type === "image_picker" && q.showLabels === false ? T(o.label) : ""} className={q.type === "image_picker" ? "pic" : "choice-img"} loading="lazy" />}
             {(q.type !== "image_picker" || q.showLabels !== false) && <span className="choice-text">{T(o.label)}</span>}
@@ -70,12 +84,13 @@ export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, on
         ))}
         {withOther && (
           <label className={picked.includes("other") ? "choice on" : "choice"}>
-            <input type={multiple ? "checkbox" : "radio"} name={name} disabled={disabled} checked={picked.includes("other")} onChange={() => toggle({ id: "other", label: ui("other") })} />
+            <input type={multiple ? "checkbox" : "radio"} name={name} disabled={disabled || blocked("other")} checked={picked.includes("other")} onChange={() => toggle({ id: "other", label: ui("other") })} />
             {T("otherLabel" in cq ? (cq.otherLabel as string | undefined) : undefined) || ui("other")}
             {picked.includes("other") && <input className="other" aria-label={`Other answer for ${q.id}`} value={other} onChange={(e) => onOther(e.target.value)} />}
           </label>
         )}
       </div>
+      </>
     );
   };
 
@@ -122,9 +137,9 @@ export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, on
         const [lo, hi] = Array.isArray(value) ? (value as number[]) : [min, max];
         return (
           <div className="row">
-            <input type="number" aria-label="Low" min={min} max={max} value={lo} disabled={disabled} onChange={(e) => onChange([Number(e.target.value), hi ?? max])} />
+            <input type="number" aria-label="Low" min={min} max={max} step={q.step ?? 1} value={lo} disabled={disabled} onChange={(e) => onChange([Number(e.target.value), hi ?? max])} />
             <span>to</span>
-            <input type="number" aria-label="High" min={min} max={max} value={hi} disabled={disabled} onChange={(e) => onChange([lo ?? min, Number(e.target.value)])} />
+            <input type="number" aria-label="High" min={min} max={max} step={q.step ?? 1} value={hi} disabled={disabled} onChange={(e) => onChange([lo ?? min, Number(e.target.value)])} />
           </div>
         );
       }
@@ -179,36 +194,8 @@ export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, on
         </table>
       );
     }
-    case "ranking": {
-      const opts = optionOrder(q, choiceOptions(survey, q, ctx), seed);
-      const order = arr(value).length ? arr(value) : opts.map((o) => o.id);
-      const move = (i: number, d: number) => {
-        const next = [...order];
-        [next[i], next[i + d]] = [next[i + d]!, next[i]!];
-        onChange(next);
-      };
-      return (
-        <ol className="ranking">
-          {order.map((id, i) => (
-            <li key={id}>
-              {T(opts.find((o) => o.id === id)?.label)}
-              <span className="spacer" />
-              <button type="button" className="ghost tiny" disabled={disabled || i === 0} onClick={() => move(i, -1)} aria-label="Up">
-                ↑
-              </button>
-              <button type="button" className="ghost tiny" disabled={disabled || i === order.length - 1} onClick={() => move(i, 1)} aria-label="Down">
-                ↓
-              </button>
-            </li>
-          ))}
-          {!arr(value).length && (
-            <button type="button" className="ghost small" onClick={() => onChange(order)}>
-              Keep this order
-            </button>
-          )}
-        </ol>
-      );
-    }
+    case "ranking":
+      return <RankingInput q={q} options={optionOrder(q, choiceOptions(survey, q, ctx), seed)} label={(o) => T(o.label)} lang={ctx.language} value={value} disabled={disabled} onChange={onChange} />;
     case "multiple_text": {
       const cur = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, AnswerValue>;
       return (
