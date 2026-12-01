@@ -2,6 +2,7 @@
  * The Wexmira MCP server. Works with any MCP client: Claude Code,
  * Google Antigravity, OpenAI Codex CLI, Gemini CLI, Cursor... over stdio.
  */
+import { readFileSync } from "node:fs";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { StoreError } from "@wexmira/db";
@@ -24,7 +25,10 @@ export function allTools(ctx: Ctx): ToolDef[] {
   return [...designTools(ctx), ...logicTools(ctx), ...dataTools(ctx), ...analyticsTools(ctx), ...pdfTools(ctx), ...collectTools(ctx), ...mailTools(ctx)];
 }
 
-export function createServer(ctx: Ctx, version = "0.0.1"): Server {
+/** The package version (dist/server.js sits next to ../package.json, also in the npm tarball). */
+export const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+
+export function createServer(ctx: Ctx, version = VERSION): Server {
   const tools = allTools(ctx);
   const byName = new Map(tools.map((t) => [t.name, t]));
   const server = new Server({ name: "wexmira", version }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });

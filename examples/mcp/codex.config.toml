@@ -1,9 +1,9 @@
 [mcp_servers.wexmira]
 command = "node"
-args = ["--experimental-sqlite", "--no-warnings", "D:/Projects/SurveyBuilder/packages/mcp/dist/index.js"]
+args = ["--experimental-sqlite", "--no-warnings", "/path/to/wexmira/packages/mcp/dist/index.js"]
 
 [mcp_servers.wexmira.env]
-WEXMIRA_DB = "D:/Projects/SurveyBuilder/data/wexmira.db"
+WEXMIRA_DB = "/path/to/wexmira/wexmira.db"
 WEXMIRA_SECRET = "change-me-to-a-long-random-string"
 WEXMIRA_BASE_URL = "http://localhost:8787"
-WEXMIRA_EXPORT_DIR = "D:/Projects/SurveyBuilder/data/exports"
+WEXMIRA_EXPORT_DIR = "/path/to/wexmira/exports"

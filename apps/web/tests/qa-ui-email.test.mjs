@@ -34,6 +34,8 @@ after(async () => ui?.stop());
 const signInAs = async (email) => {
   await ui.page.goto(ui.base);
   const out = ui.page.getByRole("button", { name: "Sign out" });
+  // wait until the session check settles (signed in or sign-in form), else count() races the first render
+  await out.or(ui.page.getByRole("heading", { name: "Sign in" })).first().waitFor();
   if (await out.count()) { await out.click(); await ui.page.getByRole("heading", { name: "Sign in" }).waitFor(); }
   await ui.page.getByLabel("Email", { exact: true }).fill(email);
   await ui.page.getByLabel("Password", { exact: true }).fill("password-123");

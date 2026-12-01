@@ -1,6 +1,6 @@
 {
   "name": "@wexmira/mcp",
-  "version": "0.0.1",
+  "version": "0.1.0-rc.1",
   "description": "MCP server for Wexmira: design surveys (pages, welcome/end/quota pages, questions), routing and quotas, publishing, email distribution and exports from Claude Code, Antigravity, Codex CLI or any MCP client.",
   "license": "Apache-2.0",
   "type": "module",
@@ -12,11 +12,11 @@
   "files": ["dist"],
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@wexmira/db": "0.0.1",
-    "@wexmira/exports": "0.0.1",
-    "@wexmira/mail": "0.0.1",
-    "@wexmira/pdf": "0.0.1",
-    "@wexmira/schema": "0.0.1",
+    "@wexmira/db": "0.1.0-rc.1",
+    "@wexmira/exports": "0.1.0-rc.1",
+    "@wexmira/mail": "0.1.0-rc.1",
+    "@wexmira/pdf": "0.1.0-rc.1",
+    "@wexmira/schema": "0.1.0-rc.1",
     "zod": "^4.1.0"
   }
 }

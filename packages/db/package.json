@@ -1,6 +1,6 @@
 {
   "name": "@wexmira/db",
-  "version": "0.0.1",
+  "version": "0.1.0-rc.1",
   "description": "Storage for Wexmira: surveys (draft + published versions), responses, contacts, suppressions, mail settings and the email queue. SQLite (node:sqlite), PostgreSQL, CockroachDB, MySQL, MariaDB and SQL Server through Kysely.",
   "license": "Apache-2.0",
   "type": "module",
@@ -20,7 +20,7 @@
     "dist"
   ],
   "dependencies": {
-    "@wexmira/schema": "0.0.1",
+    "@wexmira/schema": "0.1.0-rc.1",
     "kysely": "^0.29.9",
     "mysql2": "^3.26.0",
     "pg": "^8.23.1",

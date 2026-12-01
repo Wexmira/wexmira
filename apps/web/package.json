@@ -1,6 +1,6 @@
 {
   "name": "@wexmira/web",
-  "version": "0.0.1",
+  "version": "0.1.0-rc.1",
   "private": true,
   "description": "Wexmira web app: sign-in, users, surveys, survey detail and editing, preview with the shared engine, responses and results.",
   "license": "Apache-2.0",
@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@wexmira/schema": "0.0.1",
+    "@wexmira/schema": "0.1.0-rc.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router": "^7.9.0"

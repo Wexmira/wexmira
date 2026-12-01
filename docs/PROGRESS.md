@@ -185,6 +185,10 @@ Tests: `npm test` 128 (127 pass, 1 skipped: server engines need Docker); `npm ru
 **QA chunk 17 (runner types, dashboard):** matrix_dropdown / matrix_dynamic / dynamic_panel / signature on phone and desktop, min/max rows and entries, required cells, resume after reload; dashboard numbers against exports (counts, %, NPS, CSAT, means), intervals against a stats tool, cross-filtering combinations, cross-tab letters and chi-square against SPSS/PSPP, saved views via MCP and web.
 **QA chunk 18 (PDF):** blank/response/results PDFs for every question type, si/ta texts, long texts, page breaks, A4/Letter/landscape, logo, filters on reports, a missing browser (`WEXMIRA_CHROME` pointing nowhere gives a clear 400), `export_pdf` paths.
 
+## 1 Dec 2026: v0.1.0-rc.1 (first release candidate)
+
+QA's final run gave a GO (131 tests: 130 pass, 1 skipped; `test:ui` 31/31; all QA suites green). Open points fixed: README tool count (92) and test-count caption, the `qa-ui-email` sign-in race (it checked "Sign out" before the session check finished; now waits for either state), an empty stray `wexmira.db` removed. Fresh-install check on a new clone of GitHub main in an empty temp folder: `npm install` (1.5 min), `npm test` 131 (130 pass, 1 skip), `npm start` serves the UI and `/api/auth/state`, the MCP server answers `initialize` with 92 tools and runs `create_survey`/`list_surveys`, `npm run test:ui` 31/31; temp folder deleted. New: README quick start (one-command start, MCP config for Claude Code, Antigravity and Codex CLI, databases, email setup), `.env.example` read by `npm start`, `npm run dev:api` and `npm run mcp` (`--env-file-if-exists`, so Node 22.9+), portable `examples/mcp` paths. All workspace versions are 0.1.0-rc.1 and the MCP server reports its package version. Tag `v0.1.0-rc.1`.
+
 ## Next: M2 (rest of the respondent runner)
 
 Accessibility pass (WCAG 2.2 AA audit), file uploads (`upload_file`), Hono, Streamable HTTP MCP at `/mcp` with API keys, choices from REST URLs, input masks, early quota exit in the runner; fillable AcroForm PDFs; then M4's SPSS syntax file and missing values.
