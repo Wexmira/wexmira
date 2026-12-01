@@ -27,14 +27,14 @@
   --text: #14171f;
   --text-2: #394050;
   --muted: #5d6574;
-  --faint: #8b92a0;
+  --faint: #646b7a; /* text too: 4.7:1 or more on every light surface (AA) */
   --line: #e7e9ee;
   --line-strong: #d5d9e1;
   --sidebar: #ffffff;
   --overlay: rgba(16, 19, 30, 0.42);
 
   /* Status colours: ink on a tinted background; both modes keep AA contrast. */
-  --ok: #0f8a5f;
+  --ok: #0c7a54;
   --ok-bg: #e5f6ee;
   --warn: #a35a00;
   --warn-bg: #fdf1dc;
@@ -123,7 +123,7 @@
   --text: #e8eaf1;
   --text-2: #c7cbd6;
   --muted: #9ba2b4;
-  --faint: #737b8e;
+  --faint: #8a92a5; /* 4.7:1 or more on every dark surface */
   --line: #262b38;
   --line-strong: #353b4b;
   --sidebar: #12141c;
