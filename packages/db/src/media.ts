@@ -135,14 +135,15 @@ export function decodeBase64(input: string): Buffer | null {
   return Buffer.from(body, "base64");
 }
 
-/** A tidy file name for a picture: the given name's base (letters, digits, - _ .) with the real extension. */
+/** A tidy file name for a picture: the given name's base (letters and digits of any script, - _ .) with the real extension. */
 export function mediaFileName(name: string | undefined, ext: string): string {
   const baseName = (name ?? "")
     .split(/[\\/]/)
     .pop()!
     .replace(/\.[A-Za-z0-9]{1,5}$/, "")
-    .normalize("NFKD")
-    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    // Letters and digits of any script stay (ලාංකික photo.png); the URL percent-encodes them.
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-")
     .replace(/^[-.]+|[-.]+$/g, "")
     .slice(0, 80);
   return `${baseName || "picture"}.${ext}`;

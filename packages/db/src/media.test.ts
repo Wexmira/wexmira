@@ -58,6 +58,10 @@ test("base64 and data URLs decode; file names are tidied", () => {
   assert.equal(decodeBase64("data:image/svg+xml,%3Csvg%3E%3C/svg%3E")!.toString(), "<svg></svg>");
   assert.equal(decodeBase64("not base64 at all!"), null);
   assert.equal(mediaFileName("../../etc/passwd", "png"), "passwd.png");
-  assert.equal(mediaFileName("Café menu (2).JPG", "jpg"), "Cafe-menu-2.jpg");
+  assert.equal(mediaFileName("Café menu (2).JPG", "jpg"), "Café-menu-2.jpg");
+  // Letters of any script stay; control and direction characters don't.
+  assert.equal(mediaFileName("ලාංකික photo (1).png", "png"), "ලාංකික-photo-1.png");
+  assert.equal(mediaFileName("தமிழ் படம்.png", "png"), "தமிழ்-படம்.png");
+  assert.equal(mediaFileName("evil‮gnp.exe <x>.png", "png"), "evil-gnp.exe-x.png");
   assert.equal(mediaFileName(undefined, "webp"), "picture.webp");
 });
