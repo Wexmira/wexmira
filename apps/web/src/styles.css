@@ -380,3 +380,10 @@ input.invalid { border-color: var(--red); }
   .toolbox { display: flex; flex-wrap: wrap; gap: 6px; }
   .toolbox .tool-group { flex: 1 1 180px; }
 }
+.rule-form { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: #fbfcff; margin-top: 8px; }
+.rule-part { display: grid; grid-template-columns: 50px 1fr; gap: 8px; align-items: start; }
+.actions-editor { display: flex; flex-direction: column; gap: 6px; }
+.action-row select, .action-row input { font-size: 13px; padding: 3px 6px; }
+.grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.section-title h2 { margin: 0; }
+.w-num { width: 110px; }
