@@ -159,7 +159,7 @@ test("layout: duplicate gives fresh ids inside containers; options rescale; outl
   const text = layoutOutline(resolveLayout(l));
   assert.match(text, /desktop: 12 columns/);
   assert.match(text, /- box \[card container\] x0 y0 w12/);
-  assert.match(text, /\n {4}- in1 \[chart role\]/);
+  assert.match(text, /\n {4}- in1 \[chart question=role\]/);
 });
 
 test("dashboards: a default layout from the saved questions, layout checks, renames reach the layout", () => {

@@ -125,5 +125,7 @@ export function dashboardLayout(s: Survey, d: Dashboard): DashboardLayout {
 /** Change a dashboard's layout (made from its questions first when it has none yet). */
 export function editDashboardLayout(s: Survey, id: string, fn: (l: DashboardLayout) => DashboardLayout): Survey {
   const d = getDashboard(s, id);
-  return setDashboard(s, { ...d, layout: fn(dashboardLayout(s, d)) });
+  const next = DashboardLayout.safeParse(fn(dashboardLayout(s, d)));
+  if (!next.success) throw new OpError(`That layout change doesn't fit the layout format: ${next.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+  return setDashboard(s, { ...d, layout: next.data });
 }

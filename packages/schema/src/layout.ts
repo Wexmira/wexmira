@@ -109,10 +109,7 @@ export interface LayoutContainer {
 }
 export type LayoutItem = LayoutWidget | LayoutContainer;
 
-export const LayoutWidget = z
-  .object({
-    ...itemBase,
-    kind: z.literal("widget"),
+const widgetFields = {
     type: z.enum(WIDGET_TYPES).describe("chart (question), nps (NPS question: gauge + groups), kpi (metric), table (question: counts or text answers), crosstab (row + column), nps_segment (question + segment), text, image."),
     question: Id.optional().describe("chart, nps, table, nps_segment; kpi metrics nps/csat/ces/mean/answered/top_option."),
     chart: z.enum(LAYOUT_CHART_TYPES).optional().describe("chart: bar, column, pie, doughnut, histogram, gauge, stacked, wordcloud or table. Default: picked by question type."),
@@ -128,20 +125,22 @@ export const LayoutWidget = z
     align: z.enum(["left", "center", "right"]).optional(),
     limit: z.number().int().min(1).max(500).optional().describe("table: rows to show (text answers). Default 20."),
     subtitle: z.string().max(300).optional(),
-  })
-  .strict() as unknown as z.ZodType<LayoutWidget>;
+};
+export const LayoutWidget = z.object({ ...itemBase, kind: z.literal("widget"), ...widgetFields }).strict() as unknown as z.ZodType<LayoutWidget>;
+/** A new widget for add_widget: like a layout widget, without kind and with an optional id. */
+export const WidgetInput = z.object({ ...itemBase, id: Id.optional().describe("Default: made from the type, e.g. chart2."), ...widgetFields }).strict();
 
-export const LayoutContainer = z
-  .object({
-    ...itemBase,
-    kind: z.literal("container"),
+const containerFields = {
     type: z.enum(CONTAINER_TYPES).describe("section (titled grid area), card (grid area on a card), row (items left to right), column (items stacked), tabs (one item a time; each item's title is its tab)."),
     columns: z.number().int().min(1).max(24).optional().describe("section/card/row: columns of the inner grid. Default: the outer grid's."),
     collapsible: z.boolean().optional(),
     collapsed: z.boolean().optional(),
-    items: z.array(z.lazy(() => LayoutItem)).max(100),
-  })
+};
+export const LayoutContainer = z
+  .object({ ...itemBase, kind: z.literal("container"), ...containerFields, items: z.array(z.lazy(() => LayoutItem)).max(100) })
   .strict() as unknown as z.ZodType<LayoutContainer>;
+/** A new container for add_container (its items are added afterwards, or moved in with moveItems). */
+export const ContainerInput = z.object({ ...itemBase, id: Id.optional().describe("Default: made from the type, e.g. section2."), ...containerFields }).strict();
 
 export const LayoutItem: z.ZodType<LayoutItem> = z.lazy(() => z.union([LayoutWidget, LayoutContainer])) as z.ZodType<LayoutItem>;
 
@@ -493,7 +492,8 @@ export function layoutOutline(r: ResolvedLayout): string {
   const walk = (items: ResolvedItem[], depth: number) => {
     for (const i of [...items].sort((a, b) => a.y - b.y || a.x - b.x)) {
       const it = i.item;
-      const what = it.kind === "container" ? `${it.type} container` : `${it.type}${it.question ? ` ${it.question}` : ""}${it.metric ? ` ${it.metric}` : ""}${it.row ? ` ${it.row}x${it.column}` : ""}`;
+      const fields = it.kind === "widget" ? (["metric", "question", "row", "column", "segment", "chart"] as const).filter((k) => it[k]).map((k) => ` ${k}=${it[k]}`).join("") : "";
+      const what = it.kind === "container" ? `${it.type} container` : `${it.type}${fields}`;
       lines.push(`${"  ".repeat(depth)}- ${it.id} [${what}] x${i.x} y${i.y} w${i.w} h${i.h}${it.title ? ` "${it.title}"` : ""}`);
       if (i.inner) walk(i.inner.items, depth + 1);
     }

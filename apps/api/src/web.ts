@@ -46,8 +46,8 @@ const ADMIN_TOOLS = new Set([
   "list_audit_log",
   "test_database_connection",
 ]);
-/** Tools that touch the server's file system: MCP only (the web UI downloads exports from /api/surveys/:id/export and PDFs from /api/surveys/:id/pdf). */
-const NOT_ON_WEB = new Set(["export_responses", "export_pdf"]);
+/** Tools that touch the server's file system: MCP only (the web UI downloads exports from /api/surveys/:id/export and PDFs from /api/surveys/:id/pdf and .../dashboards/:id/pdf). */
+const NOT_ON_WEB = new Set(["export_responses", "export_pdf", "export_dashboard_pdf"]);
 
 export function toolRole(t: ToolDef): UserRole | null {
   if (NOT_ON_WEB.has(t.name)) return null;
