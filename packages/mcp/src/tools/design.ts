@@ -15,6 +15,7 @@ import {
   Id,
   LanguageCode,
   LocalizedText,
+  Option,
   Page,
   QUESTION_TYPES,
   Question,
@@ -24,7 +25,11 @@ import {
   Variable,
   Welcome,
   importSurveyJs,
+  choiceOptions,
+  findQuestion,
   ops,
+  rankingInstruction,
+  rankingLimits,
   surveyJsonSchema,
   validateSurvey,
   type QuestionType,
@@ -392,6 +397,55 @@ export function designTools(ctx: Ctx) {
           },
           expectedRevision,
         ),
+    }),
+    tool({
+      name: "set_ranking",
+      title: "Set ranking (how many to rank)",
+      description:
+        "Configure a ranking question: mode 'all' (respondents put every item in order) or 'top' (they pick and order only their top N: top = the most, min = the fewest, default exactly N), its items (replaces the options) and random order. Respondents rank by drag and drop or move buttons; the instruction text and the answer check follow these settings. Returns the instruction respondents see.",
+      input: z.object({
+        surveyId,
+        questionId: Id,
+        mode: z.enum(["all", "top"]).optional().describe("all = rank every item (default); top = rank only the top N."),
+        top: z.number().int().min(1).optional().describe("Top mode: the most items to rank (N). Default 3 when switching to top, capped at the number of items."),
+        min: z.number().int().min(1).nullable().optional().describe("Top mode: the fewest items to rank (default top = exactly N). null resets."),
+        items: z.array(Option).min(2).optional().describe("The items to rank (replaces the options)."),
+        randomize: z.boolean().optional().describe("Show the items in random order per respondent."),
+        expectedRevision,
+      }),
+      handler: async ({ surveyId, questionId, mode, top, min, items, randomize, expectedRevision }) => {
+        let instruction = "";
+        const result = await edit(
+          ctx,
+          surveyId,
+          (s) => {
+            const q = findQuestion(s, questionId);
+            if (!q) throw new ToolError(`No question '${questionId}'.`);
+            if (q.type !== "ranking") throw new ToolError(`'${questionId}' is a ${q.type} question; use convert_question to make it a ranking first.`);
+            const count = items ? items.length + choiceOptions(s, { ...q, options: [] }).length : choiceOptions(s, q).length;
+            const wantMode = mode ?? (top !== undefined || (min !== undefined && min !== null) ? "top" : (q.rankMode ?? (q.rankTop !== undefined ? "top" : "all")));
+            const patch: Record<string, unknown> = {};
+            if (items) patch.options = items;
+            if (randomize !== undefined) patch.randomize = randomize || null;
+            if (wantMode === "all") {
+              if (top !== undefined || (min !== undefined && min !== null)) throw new ToolError("top and min only apply to mode 'top'.");
+              Object.assign(patch, { rankMode: null, rankTop: null, rankMin: null });
+            } else {
+              const n = top ?? q.rankTop ?? Math.min(3, count);
+              if (n > count) throw new ToolError(`top is ${n} but '${questionId}' has only ${count} items.`);
+              const lo = min === null ? undefined : (min ?? (top === undefined ? q.rankMin : undefined));
+              if (lo !== undefined && lo > n) throw new ToolError(`min (${lo}) is larger than top (${n}).`);
+              Object.assign(patch, { rankMode: "top", rankTop: n, rankMin: lo === undefined || lo === n ? null : lo });
+            }
+            const next = ops.updateQuestion(s, questionId, patch);
+            const nq = findQuestion(next, questionId) as Extract<Question, { type: "ranking" }>;
+            instruction = rankingInstruction(s.defaultLanguage ?? "en", rankingLimits(nq, choiceOptions(next, nq).length));
+            return next;
+          },
+          expectedRevision,
+        );
+        return { ...result, instruction };
+      },
     }),
     tool({
       name: "get_translations",
