@@ -8,11 +8,15 @@
 }
 @media (max-width: 1180px) {
   .app-content { padding: var(--s-5); }
+  .topbar { padding: 0 var(--s-5); }
 }
 @media (max-width: 1080px) and (min-width: 721px) {
   .app { --sidebar-w: 68px; }
   .sidebar { padding: var(--s-3) 10px; align-items: stretch; }
   .sidebar .brand { justify-content: center; padding: 4px 0 var(--s-3); }
+  .side-new { width: 44px; height: 40px; padding: 0; align-self: center; }
+  .side-new span, .side-nav .nav-label { display: none; }
+  .side-nav a.active::before { left: -10px; }
   .sidebar .brand-name, .sidebar .nav-label, .sidebar .side-nav a span, .sidebar-foot .small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .side-nav a { justify-content: center; padding: 10px 0; }
   .sidebar-foot { padding: var(--s-3) 0 0; align-items: center; }

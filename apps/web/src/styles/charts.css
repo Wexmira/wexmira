@@ -1,7 +1,7 @@
 /* Results, KPIs, dashboard charts (own SVG/CSS charts; colours from dashboard/charts.tsx PALETTE). */
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--s-4); margin-bottom: var(--s-4); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--s-4); margin-bottom: var(--s-4); }
 .kpi, :root[data-theme="dark"] a.kpi { --tone: var(--brand); position: relative; display: flex; flex-direction: column; gap: 2px; margin: 0; padding: var(--s-4) var(--s-5); text-decoration: none; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); overflow: hidden; transition: border-color var(--t-fast), box-shadow var(--t-fast), transform var(--t-fast); }
-.kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--tone); opacity: 0.9; }
+.kpi::before { content: ""; position: absolute; left: var(--s-5); top: 0; width: 28px; height: 3px; border-radius: 0 0 3px 3px; background: var(--tone); }
 a.kpi:hover { border-color: var(--brand-line); box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .kpi-value { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .kpi-label { font-size: var(--fs-sm); font-weight: 550; color: var(--muted); }
