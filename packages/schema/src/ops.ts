@@ -794,6 +794,18 @@ export function mediaIds(s: unknown): string[] {
   return [...ids];
 }
 
+/** Every /media/<id> reference in a survey or theme, with its JSON path ($.pages[0].questions[1].image.url). */
+export function mediaRefs(s: unknown): { id: string; path: string }[] {
+  const out: { id: string; path: string }[] = [];
+  const walk = (v: unknown, path: string) => {
+    if (typeof v === "string") for (const m of v.matchAll(/\/media\/([A-Za-z0-9_-]{1,64})/g)) out.push({ id: m[1]!, path });
+    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`));
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`);
+  };
+  walk(s, "$");
+  return out;
+}
+
 /** The design parts of a survey (for templates): theme, welcome page, end pages and closed page. */
 export const DESIGN_PARTS = ["theme", "welcome", "endings", "closedPage"] as const;
 export type DesignPart = (typeof DESIGN_PARTS)[number];

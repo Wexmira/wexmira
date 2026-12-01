@@ -7,7 +7,7 @@
  * publish_survey refuses while any remain.
  */
 import { fileURLToPath } from "node:url";
-import { dbConfigFromEnv, Secrets, Store } from "@wexmira/db";
+import { dbConfigFromEnv, Secrets, Store, StoreError } from "@wexmira/db";
 import { ops, OpError, Survey, validateSurvey, type Issue } from "@wexmira/schema";
 
 export interface Ctx {
@@ -74,6 +74,27 @@ export interface EditResult {
   outline: string;
 }
 
+/**
+ * Warnings for /media/<id> pictures that are not in the media library (deleted or mistyped): respondents
+ * would see a broken picture. The schema can't know this, so the tools add it to validateSurvey's warnings.
+ */
+export async function missingMediaWarnings(store: Store, doc: unknown): Promise<Issue[]> {
+  const refs = ops.mediaRefs(doc);
+  const missing = new Set<string>();
+  for (const id of new Set(refs.map((r) => r.id))) {
+    try {
+      await store.getMedia(id);
+    } catch (e) {
+      if (e instanceof StoreError && e.code === "not_found") missing.add(id);
+      else throw e;
+    }
+  }
+  return refs
+    .filter((r) => missing.has(r.id))
+    .slice(0, 20)
+    .map((r) => ({ path: r.path, message: `Picture /media/${r.id} is not in the media library (deleted or mistyped): respondents would see a broken picture. Upload it with upload_image and use the new url.` }));
+}
+
 /** Apply one edit to a draft and save it. */
 export async function edit(ctx: Ctx, surveyId: string, fn: (s: Survey) => Survey, expectedRevision?: number): Promise<EditResult> {
   const { survey, row } = await ctx.store.getDraft(surveyId);
@@ -93,5 +114,6 @@ export async function edit(ctx: Ctx, surveyId: string, fn: (s: Survey) => Survey
   }
   const saved = await ctx.store.saveDraft(surveyId, shape.data, expectedRevision ?? row.revision);
   const check = validateSurvey(shape.data);
-  return { surveyId, revision: saved.revision, ok: check.ok, errors: check.errors, warnings: check.warnings, outline: ops.outline(shape.data) };
+  const warnings = [...check.warnings, ...(await missingMediaWarnings(ctx.store, shape.data))];
+  return { surveyId, revision: saved.revision, ok: check.ok, errors: check.errors, warnings, outline: ops.outline(shape.data) };
 }

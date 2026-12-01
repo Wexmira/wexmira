@@ -29,7 +29,7 @@ import {
   validateSurvey,
   type QuestionType,
 } from "@wexmira/schema";
-import { edit, newSurveyDefaults, ToolError, type Ctx } from "../context.js";
+import { edit, missingMediaWarnings, newSurveyDefaults, ToolError, type Ctx } from "../context.js";
 import { tool } from "../registry.js";
 
 const surveyId = Id.describe("Survey id (see list_surveys).");
@@ -162,7 +162,7 @@ export function designTools(ctx: Ctx) {
         const doc = survey ?? (surveyId ? (await ctx.store.getDraft(surveyId)).survey : undefined);
         if (!doc) throw new ToolError("Give surveyId or survey.");
         const r = validateSurvey(doc);
-        return { ok: r.ok, errors: r.errors, warnings: r.warnings };
+        return { ok: r.ok, errors: r.errors, warnings: [...r.warnings, ...(await missingMediaWarnings(ctx.store, doc))] };
       },
     }),
     tool({

@@ -217,6 +217,24 @@ test("design changes are draft edits: publish, compare, roll back", async () => 
   assert.deepEqual((await call("get_media", { mediaId: logoId })).usedBy[0].versions, [1]);
 });
 
+test("pictures missing from the media library are flagged by edits, validate_survey, publish_survey and saved themes (QA21-7)", async () => {
+  await call("create_survey", { title: "Ghost pictures", id: "ghost" });
+  const page = (await call("get_survey", { surveyId: "ghost" })).survey.pages[0].id;
+  await call("add_question", { surveyId: "ghost", pageId: page, question: { id: "q1", type: "open_text", title: "Q" } });
+  const edited = await call("set_question_image", { surveyId: "ghost", questionId: "q1", image: { url: "/media/mdeadbeefdeadbeef/x.png", alt: "ghost" } });
+  const ghost = (w: { path: string; message: string }[]) => w.find((x) => /not in the media library/.test(x.message) && /mdeadbeefdeadbeef/.test(x.message));
+  assert.match(ghost(edited.warnings)?.path ?? "", /^\$\.pages\[0\]\.questions\[\d+\]\.image\.url$/, JSON.stringify(edited.warnings));
+  assert.ok(ghost((await call("validate_survey", { surveyId: "ghost" })).warnings));
+  assert.ok(ghost((await call("publish_survey", { surveyId: "ghost" })).warnings), "publish still works but says so");
+  // A real picture is not flagged.
+  await call("set_question_image", { surveyId: "ghost", questionId: "q1", image: { url: logoUrl, alt: "logo" } });
+  assert.equal(ghost((await call("validate_survey", { surveyId: "ghost" })).warnings), undefined);
+  const t = await call("create_theme", { name: "Ghost logo", theme: { logoUrl: "/media/mdeadbeefdeadbeef/l.png", logoAlt: "x" } });
+  assert.equal(ghost(t.warnings)?.path, "$.theme.logoUrl");
+  assert.ok(ghost((await call("update_theme", { themeId: t.id, name: "Ghost logo 2" })).warnings));
+  await call("delete_theme", { themeId: t.id });
+});
+
 const canShoot = !!findBrowser() && existsSync(fileURLToPath(new URL("../../../apps/web/dist/index.html", import.meta.url)));
 
 test("preview_survey_screenshot returns a PNG the agent can look at", { skip: canShoot ? false : "needs Chrome/Edge and the built web app (npm run build:web)" }, async () => {

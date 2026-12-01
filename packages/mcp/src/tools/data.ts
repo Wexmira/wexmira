@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { allQuestions, Id, isAnswerable, LanguageCode } from "@wexmira/schema";
 import { codebook, previewRows, summarize, toCsv, toSav, toXlsx, type ExportOptions } from "@wexmira/exports";
-import { ToolError, type Ctx } from "../context.js";
+import { missingMediaWarnings, ToolError, type Ctx } from "../context.js";
 import { tool } from "../registry.js";
 
 const surveyId = Id.describe("Survey id.");
@@ -61,7 +61,8 @@ export function dataTools(ctx: Ctx) {
       handler: async ({ surveyId, note }) => {
         const r = await ctx.store.publish(surveyId, note, ctx.actor ?? "mcp");
         await ctx.store.audit(ctx.actor ?? "mcp", "publish_survey", surveyId, r);
-        return { ...r, link: `${ctx.baseUrl.replace(/\/$/, "")}/s/${surveyId}` };
+        const missing = await missingMediaWarnings(ctx.store, (await ctx.store.getDraft(surveyId)).survey);
+        return { ...r, link: `${ctx.baseUrl.replace(/\/$/, "")}/s/${surveyId}`, warnings: [...r.warnings, ...missing] };
       },
     }),
     tool({

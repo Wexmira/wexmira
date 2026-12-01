@@ -14,7 +14,7 @@ import { decodeBase64, type MediaRow } from "@wexmira/db";
 import { PdfUnavailable, screenshotSurvey, webBuildReady } from "@wexmira/pdf";
 import { Background, ContentBlock, Id, ImageUrl, LocalizedText, LanguageCode, PageButton, QuestionImage, RedirectUrl, Theme, ops, scopeCss, checkCustomCss, type Survey } from "@wexmira/schema";
 import { z } from "zod";
-import { edit, ToolError, type Ctx } from "../context.js";
+import { edit, missingMediaWarnings, ToolError, type Ctx } from "../context.js";
 import { FetchImageError, fetchImage } from "../fetch-image.js";
 import { tool } from "../registry.js";
 import { BUILTIN_THEMES } from "../themes.js";
@@ -45,6 +45,12 @@ function checkTheme(theme: unknown): Survey["theme"] {
   const r = Theme.safeParse(theme);
   if (!r.success) throw new ToolError("That theme does not fit the format; nothing was saved.", r.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
   return r.data;
+}
+
+/** A saved theme, plus warnings when its pictures (logo, header, background) are missing from the media library. */
+async function withMediaWarnings<T extends { data: unknown }>(ctx: Ctx, row: T): Promise<T & { warnings?: { path: string; message: string }[] }> {
+  const warnings = await missingMediaWarnings(ctx.store, row.data);
+  return warnings.length ? { ...row, warnings: warnings.map((w) => ({ ...w, path: w.path.replace(/^\$/, "$.theme") })) } : row;
 }
 
 async function themeById(ctx: Ctx, themeId: string): Promise<{ id: string; name: string; theme: NonNullable<Survey["theme"]> }> {
@@ -336,7 +342,7 @@ export function lookTools(ctx: Ctx) {
         if (theme) data = ops.deepMerge(data, theme);
         if (!Object.keys(data).length) throw new ToolError("Give theme, fromSurveyId (a survey with a theme) or basedOn.");
         const row = await ctx.store.saveTheme({ kind: "theme", name, ...(description ? { description } : {}), data: checkTheme(data) as Record<string, unknown>, createdBy: ctx.actor ?? "mcp" });
-        return row;
+        return withMediaWarnings(ctx, row);
       },
     }),
     tool({
@@ -349,7 +355,7 @@ export function lookTools(ctx: Ctx) {
         const row = await ctx.store.getTheme(themeId);
         if (row.kind !== "theme") throw new ToolError(`'${themeId}' is a design template, not a theme.`);
         const data = theme ? (checkTheme(replace ? theme : ops.deepMerge(row.data, theme)) as Record<string, unknown>) : undefined;
-        return ctx.store.updateTheme(themeId, { ...(name ? { name } : {}), ...(description !== undefined ? { description } : {}), ...(data ? { data } : {}) }, ctx.actor ?? "mcp");
+        return withMediaWarnings(ctx, await ctx.store.updateTheme(themeId, { ...(name ? { name } : {}), ...(description !== undefined ? { description } : {}), ...(data ? { data } : {}) }, ctx.actor ?? "mcp"));
       },
     }),
     tool({
