@@ -57,6 +57,24 @@ Notes:
 - Email addresses match without case everywhere (contacts, suppressions, unsubscribes). PostgreSQL and CockroachDB get unique `lower(email)` indexes; the others use case-insensitive collations.
 - The email queue is claimed with conditional `UPDATE`s, so several workers can share one PostgreSQL, MySQL or SQL Server database without sending an email twice.
 
+## Switching engines, backups and restores
+
+The web admin (**Admin › Database**, admin role) shows the engine in use, how it was configured (`WEXMIRA_DB_URL`, `WEXMIRA_CONFIG`, `WEXMIRA_DB` or the default file), the applied migrations and the rows per table. From there:
+
+- **Test connection**: fill in engine, host, port, database, user, password and TLS (or a path for SQLite, or a whole URL). Wexmira connects without changing anything and reports the server version and whether the database is empty, already holds Wexmira tables (with their migrations) or holds other tables. Passwords are never sent back. Also MCP `test_database_connection` and `POST /api/admin/database/test`.
+- **Copy all data to this database**: creates the Wexmira tables in the tested (empty) database, copies every row, then compares the row counts table by table. Nothing changes in the database in use. Then set `WEXMIRA_DB_URL` to the new URL (in `.env` or the service's environment), keep `WEXMIRA_SECRET` the same (mail passwords are encrypted with it) and restart; MCP clients need the same URL. Responses that arrive between the copy and the restart stay in the old database, so copy during a quiet time or close the surveys first.
+- **Download backup**: one JSON file (`wexmira-backup`, format 1) with every table, readable by any engine. Mail credentials stay encrypted; sign-in sessions are left out.
+- **Restore from a backup**: replaces the rows of every table with the backup's, in one transaction where the engine allows it. A safety backup of the current data is written first (to `backups/`, or `WEXMIRA_BACKUP_DIR`), and everyone has to sign in again. A backup from a newer Wexmira (more migrations) is refused.
+
+Without the web app (server stopped):
+
+```sh
+npm run db:copy -- postgres://wexmira:secret@db.example.com:5432/wexmira   # copy ./wexmira.db (or WEXMIRA_DB_URL) into PostgreSQL
+npm run db:copy -- --backup wexmira-backup.json                             # write a JSON backup
+```
+
+The copy, backup and restore code is `packages/db/src/transfer.ts`; it is covered by the storage suite (so it runs on every engine in `npm run test:engines`), by `apps/api/src/admin.test.ts` and by the browser test `apps/web/tests/admin.test.mjs`. SQLite → PostgreSQL was also checked by hand on 1 Dec 2026 (see docs/PROGRESS.md).
+
 ## Testing every engine
 
 `docker/test-dbs.compose.yml` starts throwaway PostgreSQL, MySQL, MariaDB, SQL Server and CockroachDB containers on loopback ports (55432, 53306, 53307, 51433, 56257).
