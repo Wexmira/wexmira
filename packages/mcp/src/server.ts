@@ -8,6 +8,7 @@ import { StoreError } from "@wexmira/db";
 import { ToolError, type Ctx } from "./context.js";
 import { jsonSchemaFor, type ToolDef } from "./registry.js";
 import { collectTools } from "./tools/collect.js";
+import { analyticsTools } from "./tools/analytics.js";
 import { dataTools } from "./tools/data.js";
 import { designTools } from "./tools/design.js";
 import { logicTools } from "./tools/logic.js";
@@ -19,7 +20,7 @@ Existing SurveyJS surveys: import_surveyjs_json. Panels group questions (add_que
 Every edit returns the new revision, an outline and open problems; publishing is blocked until errors are fixed. Read get_survey_format before writing survey JSON by hand.`;
 
 export function allTools(ctx: Ctx): ToolDef[] {
-  return [...designTools(ctx), ...logicTools(ctx), ...dataTools(ctx), ...collectTools(ctx), ...mailTools(ctx)];
+  return [...designTools(ctx), ...logicTools(ctx), ...dataTools(ctx), ...analyticsTools(ctx), ...collectTools(ctx), ...mailTools(ctx)];
 }
 
 export function createServer(ctx: Ctx, version = "0.0.1"): Server {

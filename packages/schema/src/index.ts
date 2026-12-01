@@ -9,3 +9,4 @@ export { importSurveyJs, type ImportResult } from "./import-surveyjs.js";
 export * as ops from "./ops.js";
 export { OpError } from "./ops.js";
 export { surveyJsonSchema } from "./json-schema.js";
+export * from "./dashboard.js";
