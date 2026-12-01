@@ -44,7 +44,8 @@ export function render(template: string, d: MergeData, html: boolean): string {
 
 export function renderEmail(t: { subject: string; html: string; text?: string | null }, d: MergeData): { subject: string; html: string; text: string } {
   let html = render(t.html, d, true);
-  let text = t.text ? render(t.text, d, false) : htmlToText(html);
+  // The plain part is made from the template with raw values, not from the escaped HTML (a name like "Tom & Jerry" stays as typed).
+  let text = render(t.text || htmlToText(t.html), d, false);
   if (!t.html.includes("unsubscribe_link")) {
     html += `<p style="font-size:12px;color:#666">Don't want these emails? <a href="${d.unsubscribeLink}">Unsubscribe</a>.</p>`;
   }
@@ -58,6 +59,10 @@ export function htmlToText(html: string): string {
     .replace(/<(br|\/p|\/div|\/h\d|\/li)>/gi, "\n")
     .replace(/<[^>]+>/g, "")
     .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
