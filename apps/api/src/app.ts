@@ -11,10 +11,14 @@
  * Admin (Authorization: Bearer $WEXMIRA_API_KEY, or a signed-in web user):
  *   GET  /api/surveys                       list
  *   GET  /api/surveys/:id                   draft + meta
- *   GET  /api/surveys/:id/responses         list (?status=complete,partial)
+ *   GET  /api/surveys/:id/responses         list (?status=complete,partial &version=1,2)
+ *   versions, compare, draft, publish, restore, unpublish: see versions.ts
  *   GET  /api/surveys/:id/pdf?kind=blank|response|results  (+ responseId= language= pageSize=A4|Letter landscape=1 routing=0 draft=1 status=a,b filters=<JSON conditions>)
- *   GET  /api/surveys/:id/export?format=csv|xlsx|sav  (+ status=a,b since= until= labels=1 header=labels language= questions=a,b meta=0 version=)
+ *   GET  /api/surveys/:id/export?format=csv|xlsx|sav  (+ status=a,b since= until= labels=1 header=labels language= questions=a,b meta=0 version= versions=1,2)
  * Web UI (session cookie, see web.ts): /api/auth/*, /api/me, /api/users, /api/tools/:name
+ * Admin dashboard (admin role, see admin.ts): /api/admin/* (settings, database, tokens, audit log, health)
+ * API keys made in Admin > API keys work as Authorization: Bearer wxk_... with the key's role.
+ * MCP over HTTP: POST /mcp with Authorization: Bearer wxm_... (an MCP access token); tools are limited to its role.
  * Everything else under GET / serves the web app (apps/web/dist) when webDir is set.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -24,8 +28,11 @@ import { timingSafeEqual } from "node:crypto";
 import { StoreError, type ResponseStatus, type Store, type UserRole, type UserRow } from "@wexmira/db";
 import { ResponseInput } from "@wexmira/schema";
 import { toCsv, toSav, toXlsx } from "@wexmira/exports";
-import { exportData, makePdf, PdfArgs, ToolError, type ExportArgs } from "@wexmira/mcp";
-import { webRoutes } from "./web.js";
+import { exportData, handleMcpHttp, makePdf, PdfArgs, ToolError, type ExportArgs } from "@wexmira/mcp";
+import type { Secrets } from "@wexmira/db";
+import { adminRoutes } from "./admin.js";
+import { versionRoutes } from "./versions.js";
+import { toolRole, webRoutes } from "./web.js";
 
 export interface AppOptions {
   store: Store;
@@ -36,6 +43,10 @@ export interface AppOptions {
   baseUrl?: string;
   /** Mark the session cookie Secure (serve over HTTPS). Default: baseUrl starts with https. */
   secureCookies?: boolean;
+  /** WEXMIRA_SECRET, for copying a database (mail credentials) and the admin pages. */
+  secrets?: Secrets;
+  /** Environment shown on the database page (default process.env). */
+  env?: Record<string, string | undefined>;
 }
 
 /** The caller of a request: a signed-in web user, or the API key (acts as admin). */
@@ -88,7 +99,7 @@ export async function readJson(req: IncomingMessage, limit = 1_000_000): Promise
   // Read the whole body even when it is too big: leaving it half read makes the next request on the connection hang.
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > DRAIN_LIMIT) throw new HttpError(413, "Body too large", undefined, true);
+    if (size > Math.max(DRAIN_LIMIT, limit)) throw new HttpError(413, "Body too large", undefined, true);
     if (size <= limit) chunks.push(c as Buffer);
   }
   if (size > limit) throw new HttpError(413, "Body too large");
@@ -100,6 +111,14 @@ export async function readJson(req: IncomingMessage, limit = 1_000_000): Promise
   }
 }
 
+/** "1,3" -> [1, 3] (responses given to these survey versions). */
+function versionList(v: string | null): number[] | undefined {
+  if (!v) return undefined;
+  const list = v.split(",").map((x) => Number(x.trim()));
+  if (list.some((n) => !Number.isInteger(n) || n < 1)) throw new HttpError(400, "versions must be whole numbers, e.g. 1,2");
+  return list;
+}
+
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const page = (title: string, body: string) =>
   `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><body style="font-family:system-ui,sans-serif;max-width:560px;margin:10vh auto;padding:0 20px;color:#1b1f24">${body}</body></html>`;
@@ -109,6 +128,8 @@ export function createApp(opts: AppOptions) {
   const routes: { method: string; re: RegExp; access: Access; h: Handler }[] = [];
   const route: Route = (method, path, h, access = false) => routes.push({ method, re: new RegExp(`^${path.replace(/:\w+/g, "([^/]+)")}$`), access, h });
   const web = webRoutes(route, opts);
+  adminRoutes(route, opts);
+  versionRoutes(route, store);
 
   const authorised = (req: IncomingMessage) => {
     if (!apiKey) return false;
@@ -209,7 +230,10 @@ export function createApp(opts: AppOptions) {
   route(
     "GET",
     "/api/surveys/:id/responses",
-    async (_q, res, [id], url) => send(res, 200, await store.listResponses(id!, { status: (url.searchParams.get("status")?.split(",") ?? ["complete"]) as ResponseStatus[] })),
+    async (_q, res, [id], url) => {
+      const versions = versionList(url.searchParams.get("version"));
+      send(res, 200, await store.listResponses(id!, { status: (url.searchParams.get("status")?.split(",") ?? ["complete"]) as ResponseStatus[], ...(versions ? { versions } : {}) }));
+    },
     "viewer",
   );
   route(
@@ -237,6 +261,7 @@ export function createApp(opts: AppOptions) {
         since: time("since"),
         until: time("until"),
         version,
+        versions: versionList(p.get("versions")),
         language: p.get("language") || undefined,
         questions: list("questions"),
         meta: p.get("meta") === "0" ? false : undefined,
@@ -295,12 +320,31 @@ export function createApp(opts: AppOptions) {
     "viewer",
   );
 
-  /** Who is calling: the API key (admin) or the session cookie's user. */
+  /** Who is calling: the API key from the environment (admin), an API key made in the admin (its role) or the session cookie's user. */
   const callerOf = async (req: IncomingMessage): Promise<Caller | null> => {
-    if (req.headers.authorization) return authorised(req) ? { user: null, role: "admin", actor: "api" } : null;
+    if (req.headers.authorization) {
+      if (authorised(req)) return { user: null, role: "admin", actor: "api" };
+      const key = await store.tokenCaller((req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""), "api");
+      return key ? { user: null, role: key.role, actor: `key:${key.name}` } : null;
+    }
     const user = await web.sessionUser(req);
     return user ? { user, role: user.role, actor: `web:${user.email}` } : null;
   };
+
+  // Remote MCP for coding agents, with an MCP access token (Admin > API keys & MCP tokens).
+  route("POST", "/mcp", async (req, res) => {
+    const token = await store.tokenCaller((req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""), "mcp");
+    if (!token) {
+      for await (const _ of req); // drain
+      res.setHeader("www-authenticate", 'Bearer realm="wexmira"');
+      throw new HttpError(401, "Send an MCP access token: Authorization: Bearer wxm_...");
+    }
+    const body = await readJson(req, 4_000_000);
+    const ctx = { store, baseUrl: opts.baseUrl ?? "http://localhost:8787", exportDir: (await store.setting<string>("exports.dir")) || "exports", actor: `mcp:${token.name}` };
+    // Tools that write files on this server (export_responses, export_pdf) need an admin token.
+    await handleMcpHttp(ctx, req, res, body, (t) => ROLE_RANK[token.role] >= ROLE_RANK[toolRole(t) ?? "admin"]);
+  });
+  for (const m of ["GET", "DELETE"]) route(m, "/mcp", async (_q, res) => send(res, 405, { error: "This MCP endpoint is stateless: POST JSON-RPC messages" }));
 
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");

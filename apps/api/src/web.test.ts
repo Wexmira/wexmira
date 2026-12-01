@@ -47,7 +47,9 @@ const editor = browser();
 const viewer = browser();
 
 test("first visit: setup creates the admin and signs in; setup is then closed", async () => {
-  assert.deepEqual((await admin("GET", "/api/auth/state")).body, { setupNeeded: true, user: null });
+  const first = (await admin("GET", "/api/auth/state")).body;
+  assert.deepEqual({ setupNeeded: first.setupNeeded, user: first.user }, { setupNeeded: true, user: null });
+  assert.equal(first.instance["general.name"], "Wexmira", "public settings (name, branding) come with the state");
   assert.equal((await admin("GET", "/api/users")).status, 401);
   const r = await admin("POST", "/api/auth/setup", { email: "Owner@Example.com", name: "Owner", password: "owner-password" });
   assert.equal(r.status, 200);

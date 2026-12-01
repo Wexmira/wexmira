@@ -39,7 +39,9 @@ const login = async (email, password = "password-123") => {
 
 test("setup: validation, once only, Sinhala name stored as-is", async () => {
   const c = admin.c;
-  assert.deepEqual((await c("GET", "/api/auth/state")).body, { setupNeeded: true, user: null });
+  const first = (await c("GET", "/api/auth/state")).body;
+  assert.deepEqual({ setupNeeded: first.setupNeeded, user: first.user }, { setupNeeded: true, user: null });
+  assert.equal(first.instance["general.name"], "Wexmira", "public settings (name, branding) come with the state");
   assert.equal((await c("POST", "/api/auth/setup", { email: "a@x.com", password: "short" })).status, 400);
   assert.equal((await c("POST", "/api/auth/setup", { email: "notanemail", password: "long-enough-1" })).status, 400);
   assert.equal((await c("POST", "/api/auth/setup", {})).status, 400);

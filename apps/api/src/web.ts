@@ -26,10 +26,26 @@ import { allTools, ToolError, type Ctx, type ToolDef } from "@wexmira/mcp";
 import { HttpError, readJson, ROLE_RANK, send, type AppOptions, type Caller, type Route } from "./app.js";
 
 const COOKIE = "wx_session";
-const SESSION_HOURS = 24 * 7;
 
 /** Tools only admins may run. */
-const ADMIN_TOOLS = new Set(["delete_survey", "add_mail_account", "update_mail_account", "remove_mail_account", "test_mail_account", "process_email_queue", "suppress_email", "unsuppress_email", "delete_contact"]);
+const ADMIN_TOOLS = new Set([
+  "delete_survey",
+  "add_mail_account",
+  "update_mail_account",
+  "remove_mail_account",
+  "test_mail_account",
+  "process_email_queue",
+  "suppress_email",
+  "unsuppress_email",
+  "delete_contact",
+  // Admin dashboard
+  "get_settings",
+  "update_settings",
+  "admin_overview",
+  "system_health",
+  "list_audit_log",
+  "test_database_connection",
+]);
 /** Tools that touch the server's file system: MCP only (the web UI downloads exports from /api/surveys/:id/export and PDFs from /api/surveys/:id/pdf). */
 const NOT_ON_WEB = new Set(["export_responses", "export_pdf"]);
 
@@ -77,15 +93,17 @@ export function webRoutes(route: Route, opts: AppOptions) {
   const setCookie = (token: string, maxAgeSeconds: number) =>
     `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${secure ? "; Secure" : ""}`;
 
-  // Failed sign-ins in a 15-minute window: 10 per account from one address, 100 per address. Counting per
-  // account keeps one person's typos from locking out everyone behind the same proxy or office NAT.
+  // Failed sign-ins in a 15-minute window: security.maxFailedLogins (10) per account from one address, 10x that per
+  // address. Counting per account keeps one person's typos from locking out everyone behind the same proxy or office NAT.
   const failures = new Map<string, { n: number; until: number }>();
-  const LIMITS = { account: 10, address: 100 };
   const over = (key: string, max: number) => {
     const f = failures.get(key);
     return !!f && f.until > Date.now() && f.n >= max;
   };
-  const limited = (ip: string, email: string) => over(`a:${ip}:${email}`, LIMITS.account) || over(`ip:${ip}`, LIMITS.address);
+  const limited = async (ip: string, email: string) => {
+    const max = await store.setting<number>("security.maxFailedLogins");
+    return over(`a:${ip}:${email}`, max) || over(`ip:${ip}`, max * 10);
+  };
   const failed = (ip: string, email: string) => {
     for (const key of [`a:${ip}:${email}`, `ip:${ip}`]) {
       const f = failures.get(key);
@@ -96,9 +114,13 @@ export function webRoutes(route: Route, opts: AppOptions) {
   };
 
   const startSession = async (res: Parameters<typeof send>[0], user: UserRow) => {
-    const s = await store.createSession(user.id, SESSION_HOURS);
-    res.setHeader("set-cookie", setCookie(s.token, SESSION_HOURS * 3600));
+    const hours = await store.setting<number>("security.sessionHours");
+    const s = await store.createSession(user.id, hours);
+    res.setHeader("set-cookie", setCookie(s.token, hours * 3600));
   };
+
+  /** Public settings (name, branding, export defaults, languages): also shown on the sign-in page. */
+  const instance = async () => Object.fromEntries((await store.listSettings({ publicOnly: true })).map((s) => [s.key, s.value]));
 
   const body = async (req: IncomingMessage) => {
     const b = await readJson(req);
@@ -108,7 +130,7 @@ export function webRoutes(route: Route, opts: AppOptions) {
 
   route("GET", "/api/auth/state", async (req, res) => {
     const user = await sessionUser(req);
-    send(res, 200, { setupNeeded: (await store.countUsers()) === 0, user: user ? publicUser(user) : null });
+    send(res, 200, { setupNeeded: (await store.countUsers()) === 0, user: user ? publicUser(user) : null, instance: await instance() });
   });
 
   route("POST", "/api/auth/setup", async (req, res) => {
@@ -126,7 +148,7 @@ export function webRoutes(route: Route, opts: AppOptions) {
     const ip = req.socket.remoteAddress ?? "?";
     const b = await body(req);
     const email = str(b.email, "email").trim().toLowerCase();
-    if (limited(ip, email)) throw new HttpError(429, "Too many failed sign-ins; try again in 15 minutes");
+    if (await limited(ip, email)) throw new HttpError(429, "Too many failed sign-ins; try again in 15 minutes");
     const user = await store.verifyLogin(email, str(b.password, "password"));
     if (!user) {
       failed(ip, email);

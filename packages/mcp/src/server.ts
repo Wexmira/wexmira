@@ -31,8 +31,9 @@ export function allTools(ctx: Ctx): ToolDef[] {
 /** The package version (dist/server.js sits next to ../package.json, also in the npm tarball). */
 export const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
-export function createServer(ctx: Ctx, version = VERSION): Server {
-  const tools = allTools(ctx);
+/** allow: only these tools (the /mcp endpoint limits them to the access token's role). */
+export function createServer(ctx: Ctx, version = VERSION, allow?: (t: ToolDef) => boolean): Server {
+  const tools = allow ? allTools(ctx).filter(allow) : allTools(ctx);
   const byName = new Map(tools.map((t) => [t.name, t]));
   const server = new Server({ name: "wexmira", version }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
 
@@ -70,4 +71,5 @@ export { ToolError, edit, type Ctx, type EditResult } from "./context.js";
 export { exportData, type ExportArgs } from "./tools/data.js";
 export { makePdf, PdfArgs } from "./tools/pdf.js";
 export { systemHealth } from "./tools/admin.js";
+export { handleMcpHttp } from "./http.js";
 export type { ToolDef } from "./registry.js";

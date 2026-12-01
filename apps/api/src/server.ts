@@ -13,11 +13,14 @@ import { createApp } from "./app.js";
 const env = process.env;
 const port = Number(env.PORT ?? 8787);
 const db = dbConfigFromEnv(env);
-const store = await Store.open(db, env.WEXMIRA_SECRET ? new Secrets(env.WEXMIRA_SECRET) : undefined);
-const baseUrl = env.WEXMIRA_BASE_URL ?? `http://localhost:${port}`;
+const secrets = env.WEXMIRA_SECRET ? new Secrets(env.WEXMIRA_SECRET) : undefined;
+const store = await Store.open(db, secrets);
+store.env = env;
+// WEXMIRA_BASE_URL, else Admin > Settings > General > Base URL (read at start), else localhost.
+const baseUrl = (await store.setting<string>("general.baseUrl")) || `http://localhost:${port}`;
 const webDir = env.WEXMIRA_WEB_DIR ?? fileURLToPath(new URL("../../web/dist", import.meta.url));
 if (!existsSync(webDir)) console.warn(`[api] no web app at ${webDir}: run npm run build:web (the API still works)`);
-const app = createApp({ store, baseUrl, webDir, ...(env.WEXMIRA_API_KEY ? { apiKey: env.WEXMIRA_API_KEY } : {}) });
+const app = createApp({ store, baseUrl, webDir, env, ...(secrets ? { secrets } : {}), ...(env.WEXMIRA_API_KEY ? { apiKey: env.WEXMIRA_API_KEY } : {}) });
 
 let worker: MailWorker | null = null;
 if (env.WEXMIRA_SECRET) {
