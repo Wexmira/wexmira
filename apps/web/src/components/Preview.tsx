@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { tool } from "../api";
 import { useSurvey } from "../pages/SurveyDetail";
 import { RunnerScreen, useRunner } from "./Runner";
+import { themeClass, themeStyle } from "./theme";
 
 export function Preview() {
   const { detail } = useSurvey();
@@ -32,7 +33,7 @@ export function Preview() {
 
   return (
     <div className="preview-layout">
-      <div className="phone" aria-label="Survey preview">
+      <div className={`phone ${themeClass(survey.theme)}`} style={themeStyle(survey.theme)} aria-label="Survey preview">
         <RunnerScreen
           r={r}
           onNext={next}

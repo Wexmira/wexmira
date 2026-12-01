@@ -10,6 +10,7 @@ import { useParams, useSearchParams } from "react-router";
 import { runnerState, uiText, type Survey } from "@wexmira/schema";
 import { RunnerScreen, useRunner, type RunnerInit } from "../components/Runner";
 import { newId } from "../util";
+import { themeClass, themeStyle } from "../components/theme";
 
 interface Loaded {
   version: number;
@@ -150,16 +151,10 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
 
   const end = survey.endings?.find((e) => e.id === (done?.ending ?? r.state.ending));
   const theme = survey.theme ?? {};
-  const style = {
-    ...(theme.primaryColor ? { "--brand": theme.primaryColor } : {}),
-    ...(theme.backgroundColor ? { "--bg": theme.backgroundColor, background: theme.backgroundColor } : {}),
-    ...(theme.textColor ? { color: theme.textColor } : {}),
-    ...(theme.fontFamily ? { fontFamily: theme.fontFamily } : {}),
-    ...(theme.radius !== undefined ? { "--radius": `${theme.radius}px` } : {}),
-  } as CSSProperties;
+  const style = themeStyle(theme);
 
   return (
-    <Shell title={r.T(survey.title)} style={style} logo={theme.logoUrl ? { url: theme.logoUrl, alt: theme.logoAlt ?? "" } : undefined} branding={!theme.hideBranding}>
+    <Shell title={r.T(survey.title)} style={style} className={themeClass(theme)} logo={theme.logoUrl ? { url: theme.logoUrl, alt: theme.logoAlt ?? "" } : undefined} branding={!theme.hideBranding}>
       {langs.length > 1 && !done && !already && (
         <select className="lang" value={r.language} onChange={(e) => r.setLanguage(e.target.value)} aria-label={r.ui("language")}>
           {langs.map((l) => (
@@ -200,12 +195,12 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
 
 const LANG_NAMES: Record<string, string> = { en: "English", si: "සිංහල", ta: "தமிழ்", hi: "हिन्दी", fr: "Français", de: "Deutsch", es: "Español", ar: "العربية", zh: "中文", ja: "日本語" };
 
-function Shell({ title, children, style, logo, branding = true }: { title: string; children: ReactNode; style?: CSSProperties; logo?: { url: string; alt: string } | undefined; branding?: boolean }) {
+function Shell({ title, children, style, className, logo, branding = true }: { title: string; children: ReactNode; style?: CSSProperties; className?: string; logo?: { url: string; alt: string } | undefined; branding?: boolean }) {
   useEffect(() => {
     document.title = title;
   }, [title]);
   return (
-    <div className="respond" style={style}>
+    <div className={`respond ${className ?? ""}`} style={style}>
       <main className="respond-card" aria-label="Survey">
         {logo && <img className="respond-logo" src={logo.url} alt={logo.alt} />}
         {children}

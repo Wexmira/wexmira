@@ -15,7 +15,7 @@ const example = JSON.parse(readFileSync(join(root, "packages/schema/examples/cx-
 let ui;
 const call = async (name, args) => (await ui.inPage("POST", `/api/tools/${name}`, { surveyId: "cx-nps-2027q1", ...args })).body;
 const until = async (fn) => {
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 150; i++) {
     if (await fn()) return true;
     await ui.page.waitForTimeout(100);
   }

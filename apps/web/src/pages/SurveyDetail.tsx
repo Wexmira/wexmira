@@ -2,10 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import { Link, NavLink, Navigate, Route, Routes, useParams } from "react-router";
 import { ApiError, errorText, tool, type EditResult, type SurveyDetail as Detail } from "../api";
 import { useCan } from "../auth";
+import type { Survey } from "@wexmira/schema";
 import { Collect } from "../components/Collect";
 import { Design } from "../components/Design";
 import { Export } from "../components/Export";
 import { InlineText } from "../components/InlineText";
+import { JsonEditor } from "../components/JsonEditor";
+import { ThemeTab } from "../components/ThemeTab";
+import { Translations } from "../components/Translations";
 import { Logic } from "../components/Logic";
 import { Preview } from "../components/Preview";
 import { Responses } from "../components/Responses";
@@ -31,6 +35,9 @@ export function SurveyDetail() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [showProblems, setShowProblems] = useState(false);
+  // Undo/redo: whole drafts before each of this session's edits (ops are pure, so a step back is the previous document).
+  const [past, setPast] = useState<Survey[]>([]);
+  const [future, setFuture] = useState<Survey[]>([]);
 
   const reload = useCallback(async () => {
     setDetail(await tool<Detail>("get_survey", { surveyId: id }));
@@ -40,7 +47,7 @@ export function SurveyDetail() {
     reload().catch((e) => setError(errorText(e)));
   }, [reload]);
 
-  const edit = useCallback(
+  const call = useCallback(
     async (name: string, args: Record<string, unknown>) => {
       setError("");
       setNotice("");
@@ -51,6 +58,8 @@ export function SurveyDetail() {
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) {
           await reload();
+          setPast([]);
+          setFuture([]);
           setError("Someone else changed this survey (perhaps an agent over MCP). It has been reloaded; please make your change again.");
         } else setError(errorText(e));
         return false;
@@ -58,6 +67,54 @@ export function SurveyDetail() {
     },
     [id, detail?.revision, reload],
   );
+
+  const edit = useCallback(
+    async (name: string, args: Record<string, unknown>) => {
+      const before = detail?.survey;
+      const ok = await call(name, args);
+      if (ok && before) {
+        setPast((p) => [...p.slice(-49), before]);
+        setFuture([]);
+      }
+      return ok;
+    },
+    [call, detail?.survey],
+  );
+
+  const undo = useCallback(async () => {
+    const prev = past[past.length - 1];
+    if (!prev || !detail) return;
+    if (await call("replace_survey", { survey: prev })) {
+      setPast((p) => p.slice(0, -1));
+      setFuture((f) => [detail.survey, ...f]);
+    }
+  }, [past, detail, call]);
+  const redo = useCallback(async () => {
+    const next = future[0];
+    if (!next || !detail) return;
+    if (await call("replace_survey", { survey: next })) {
+      setFuture((f) => f.slice(1));
+      setPast((p) => [...p, detail.survey]);
+    }
+  }, [future, detail, call]);
+
+  // Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) outside text fields.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (!(e.ctrlKey || e.metaKey) || el.closest("input, textarea, select, [contenteditable]")) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) {
+        e.preventDefault();
+        void undo();
+      } else if (k === "y" || (k === "z" && e.shiftKey)) {
+        e.preventDefault();
+        void redo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
 
   const run = async (name: string, args: Record<string, unknown>, done: string) => {
     setError("");
@@ -101,6 +158,12 @@ export function SurveyDetail() {
         </div>
         {canEdit && (
           <div className="row">
+            <button className="ghost" disabled={!past.length} onClick={() => void undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
+              ↶ Undo
+            </button>
+            <button className="ghost" disabled={!future.length} onClick={() => void redo()} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+              ↷ Redo
+            </button>
             <button className="primary" disabled={detail.errors.length > 0} title={detail.errors.length ? "Fix the errors first" : "Freeze this draft as a new version"} onClick={() => run("publish_survey", {}, "Published. New responses use this version.")}>
               Publish{detail.publishedVersion ? " new version" : ""}
             </button>
@@ -135,6 +198,9 @@ export function SurveyDetail() {
         {[
           ["design", "Design"],
           ["logic", "Logic & quotas"],
+          ["theme", "Theme"],
+          ["translations", "Translations"],
+          ["json", "JSON"],
           ["preview", "Preview"],
           ["collect", "Collect"],
           ["responses", "Responses"],
@@ -150,6 +216,9 @@ export function SurveyDetail() {
         <Route index element={<Navigate to="design" replace />} />
         <Route path="design" element={<Design />} />
         <Route path="logic" element={<Logic />} />
+        <Route path="theme" element={<ThemeTab />} />
+        <Route path="translations" element={<Translations />} />
+        <Route path="json" element={<JsonEditor />} />
         <Route path="preview" element={<Preview />} />
         <Route path="collect" element={<Collect />} />
         <Route path="responses" element={<Responses />} />
