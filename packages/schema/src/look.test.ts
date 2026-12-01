@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkCustomCss, scopeCss } from "./css.js";
-import { backgroundRules, themeColors, themeCss, themeVars } from "./look.js";
+import { backgroundRules, contrast, lowButtonContrast, themeColors, themeCss, themeVars } from "./look.js";
 import * as ops from "./ops.js";
 import { Survey, Theme } from "./survey.js";
 import { validateSurvey } from "./validate.js";
@@ -90,6 +90,26 @@ test("theme CSS: colours per mode, auto follows the device, backgrounds layer", 
   // Quotes and angle brackets in picture URLs can't break out of url("...").
   assert.match(backgroundRules({ image: { url: "https://x.example/a\"b<c>.png" } }, ".s"), /url\("https:\/\/x\.example\/a%22b%3Cc%3E\.png"\)/);
   assert.match(themeCss({ customCss: ".q { color: red }" }, ".wx"), /\.wx \.q\{color: red\}/);
+});
+
+test("button text keeps AA contrast on any primary colour unless the theme sets its own (QA21-8)", () => {
+  for (const primaryColor of ["#ffd43b", "#74c0fc", "#3b5bdb", "#c92a2a", "#ffffff", "#000000", "#808080", "#2f9e44", "#7a7a7a"]) {
+    for (const mode of ["light", "dark"] as const) {
+      const c = themeColors({ primaryColor, mode: "auto" }, mode);
+      assert.ok(contrast(c.primaryColor, c.buttonTextColor) >= 4.5, `${primaryColor} ${mode}: ${c.buttonTextColor}`);
+    }
+  }
+  assert.equal(themeColors({ primaryColor: "#ffd43b" }, "light").buttonTextColor, "#0e0f1d");
+  assert.equal(themeColors({ primaryColor: "#777777" }, "light").buttonTextColor, "#000000", "mid-tone: black reaches AA");
+  assert.equal(themeColors({ primaryColor: "#3b5bdb", mode: "dark" }, "dark").buttonTextColor, "#ffffff");
+  assert.match(themeCss({ primaryColor: "#3b5bdb", mode: "auto" }, ".s"), /@media \(prefers-color-scheme: dark\) \{ \.s \{ [^}]*--on-brand: #ffffff/);
+  // The theme's own choice wins, and validation warns when it is too faint.
+  const own: Theme = { primaryColor: "#ffd43b", buttonTextColor: "#ffffff" };
+  assert.equal(themeColors(own, "light").buttonTextColor, "#ffffff");
+  assert.deepEqual(lowButtonContrast(own).map((x) => x.mode), ["light"]);
+  assert.deepEqual(lowButtonContrast({ primaryColor: "#ffd43b" }), []);
+  const v = validateSurvey({ schemaVersion: 1, id: "c", title: "C", theme: own, pages: [{ id: "p", questions: [{ id: "q", type: "open_text", title: "Q" }] }] });
+  assert.ok(v.warnings.some((w) => w.path === "$.theme.buttonTextColor" && /4\.5:1/.test(w.message)), JSON.stringify(v.warnings));
 });
 
 test("design ops: theme patch, backgrounds, screens, pictures, templates", () => {

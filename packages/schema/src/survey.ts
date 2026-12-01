@@ -822,7 +822,7 @@ const ColorSet = {
   mutedColor: HexColor.optional().describe("Secondary text (descriptions, hints)."),
   borderColor: HexColor.optional().describe("Lines and field borders."),
   fieldColor: HexColor.optional().describe("Input backgrounds."),
-  buttonTextColor: HexColor.optional().describe("Text on primary buttons. Default white."),
+  buttonTextColor: HexColor.optional().describe("Text on primary buttons. Default: white or near-black, whichever has more contrast with primaryColor (WCAG AA); validate_survey warns when a set colour is below 4.5:1."),
   errorColor: HexColor.optional(),
 };
 export const ThemeColors = z.object(ColorSet).strict();

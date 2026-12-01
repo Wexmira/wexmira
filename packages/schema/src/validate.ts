@@ -6,6 +6,7 @@
  */
 import { choiceOptions, isAnswerable, isInput, pipingRefs, validateAnswer } from "./engine.js";
 import { ExprError, exprRefs, parseExpr } from "./expression.js";
+import { lowButtonContrast, themeMode } from "./look.js";
 import { QUIZ_FIELDS } from "./quiz.js";
 import { Survey, type Condition, type Question } from "./survey.js";
 
@@ -371,6 +372,8 @@ export function validateSurvey(input: unknown): ValidationResult {
   screen(survey.closedPage, "$.closedPage");
   picture(survey.theme?.logoUrl, survey.theme?.logoAlt, "$.theme.logoUrl");
   picture(survey.theme?.background?.image?.url, "", "$.theme.background.image", false);
+  for (const low of lowButtonContrast(survey.theme))
+    warnings.push({ path: low.mode === "dark" && themeMode(survey.theme) !== "dark" ? "$.theme.dark.buttonTextColor" : "$.theme.buttonTextColor", message: `Button text on the primary colour has contrast ${low.ratio}:1 in ${low.mode} mode (AA needs 4.5:1): remove buttonTextColor to have it picked automatically, or choose a darker/lighter one.` });
   for (const p of places.values()) {
     const q = p.q as { image?: { url: string; alt: unknown }; options?: { imageUrl?: string; label: unknown }[] };
     if (q.image) picture(q.image.url, q.image.alt, `${p.path}.image`);

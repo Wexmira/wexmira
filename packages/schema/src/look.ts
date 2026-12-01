@@ -62,9 +62,13 @@ export function contrast(a: string, b: string): number {
   return (x + 0.05) / (y + 0.05);
 }
 
-/** White or near-black, whichever reads better on the button colour. */
+/**
+ * White or near-black, whichever reads better on the button colour. Mid-tones (around #777) reach
+ * only about 4.4:1 with either, so they get pure black, which always reaches AA (4.5:1).
+ */
 export function textOn(background: string): string {
-  return contrast(background, "#ffffff") >= contrast(background, "#0e0f1d") ? "#ffffff" : "#0e0f1d";
+  const best = contrast(background, "#ffffff") >= contrast(background, "#0e0f1d") ? "#ffffff" : "#0e0f1d";
+  return contrast(background, best) >= 4.5 ? best : "#000000";
 }
 
 /** The colours a theme ends up with in one mode (theme colours over the preset over Wexmira's). */
@@ -76,6 +80,18 @@ export function themeColors(theme: Theme | undefined, mode: "light" | "dark"): R
   // Button text the theme doesn't set follows the button colour, so it keeps AA contrast on any primary colour.
   if (!own.buttonTextColor && /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(colors.primaryColor)) colors.buttonTextColor = textOn(colors.primaryColor);
   return colors;
+}
+
+/** Modes in which the theme's own button text colour is below AA on its primary colour (for validation warnings). */
+export function lowButtonContrast(theme: Theme | undefined): { mode: "light" | "dark"; ratio: number }[] {
+  const mode = themeMode(theme);
+  const modes: ("light" | "dark")[] = mode === "auto" ? ["light", "dark"] : [mode];
+  return modes
+    .map((m) => {
+      const c = themeColors(theme, m);
+      return { mode: m, ratio: Math.round(contrast(c.primaryColor, c.buttonTextColor) * 100) / 100 };
+    })
+    .filter((x) => x.ratio < 4.5);
 }
 
 function pickColors(t: Theme): Colors {
