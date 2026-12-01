@@ -55,6 +55,8 @@ export async function makePdf(ctx: Ctx, a: PdfArgs): Promise<{ buffer: Buffer; n
     html = resultsHtml(survey, { total: responses.length, ...result }, { ...(a.language ? { language: a.language } : {}), ...(a.filters ? { filters: a.filters } : {}), counts: await ctx.store.responseCounts(a.surveyId) });
     name = `${a.surveyId}-results-${day}.pdf`;
   }
+  // Like the exports: a language the survey doesn't have is refused, not printed silently in the default language.
+  if (a.language && !(survey.languages ?? [survey.defaultLanguage ?? "en"]).includes(a.language)) throw new ToolError(`The survey has no '${a.language}' translation.`);
   const title = typeof survey.title === "string" ? survey.title : (Object.values(survey.title)[0] ?? a.surveyId);
   try {
     const buffer = await htmlToPdf(html, { ...(a.pageSize ? { pageSize: a.pageSize } : {}), ...(a.landscape ? { landscape: true } : {}), header: title, footer: `${a.kind === "results" ? "Results" : a.kind === "response" ? "Response" : "Questionnaire"} · ${day} · Wexmira` });
