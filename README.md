@@ -120,6 +120,18 @@ Agents and people design how a survey looks with the same tools:
 
 Every look change is a **draft edit** like any other: respondents see it after **Publish**, `compare_versions` lists theme and page changes, and `restore_version` rolls them back.
 
+### Dashboards and layouts
+
+Saved dashboards (**Dashboard** tab › View) are laid out on a grid that people and agents arrange the same way:
+
+- **Layout editor** (**Edit layout**, editors and admins): drag a widget by its ⠿ grip to move it, drag its right or bottom edge or its corner to resize it; it snaps to whole grid columns and rows, and items in the way move down while you drag. Width and height can also be typed in (columns × rows), with **Full width**; arrows move the selected item, Shift+arrows resize, Delete removes, Ctrl+D duplicates; undo/redo; **Compact** closes gaps. Changes are saved with **Save layout**.
+- **Widgets**: chart (bar, column, pie, doughnut, histogram, gauge, stacked, word cloud, table), NPS gauge, **KPI card** (responses, completion rate, NPS, CSAT, CES, mean, answered, top answer), table (counts or text answers), cross-tab, NPS by segment, text (headings, bullets, bold) and image (from the media library). Clicking a bar, slice or word filters every widget.
+- **Containers** group widgets and nest (up to three deep): **section** and **card** (their own grid), **row** (left to right), **column** (stacked) and **tabs** (one at a time). Each has a title, background colour, text colour, padding, inner column count and can be collapsible; widgets have the same colour and padding options.
+- **Screen sizes**: desktop (12 columns by default), tablet (6) and phone (1). Without their own place, items flow in reading order on tablet and phone; in the editor's Tablet/Phone view you can give an item its own place or size, or hide it there. Grid options: columns, row height, gap, **full width** or **fixed width** (max width in px).
+- **Stored with the dashboard**: the layout is part of the dashboard definition in the survey (`metadata.dashboards[].layout`), so it is in the draft, in every published version and in the survey JSON.
+- **PDF and read-only links**: **PDF** downloads the dashboard drawn with its layout (headless Chrome, landscape A4). **Share** makes a read-only link (`/share/d/wxd_…`, label, optional expiry, view count, revoke) that shows the dashboard and its PDF without an account. Only a hash of the link is stored.
+- **MCP** (`get_dashboard_layout` gives the definition plus a text picture of the grid; `add_widget`, `add_container`, `set_widget_size`, `move_widget`, `update_layout_item`, `duplicate_layout_item`, `remove_layout_item`, `set_layout_options`, `set_dashboard_layout`, `dashboard_data`, `preview_dashboard_screenshot` (a PNG at desktop, tablet or phone width), `export_dashboard_pdf`, `share_dashboard`, `list_dashboard_shares`, `revoke_dashboard_share`) and **REST** (`/api/surveys/:id/dashboards/:did/layout|data|pdf|preview.png|shares`, public `/api/share/dashboards/:token`). `npm run dashboard:demo` lays out a sample dashboard with these tools and renders it.
+
 ### Roles
 
 | Role | Can |
@@ -144,6 +156,17 @@ The UI has no survey logic of its own: every action is a call to `/api/tools/<na
 Tables are created and migrated automatically. `npm run db:check` tests a connection; **Admin › Database** (or `npm run db:copy -- <url>`) copies everything to another engine and makes JSON backups; `npm run test:engines` runs the storage and MCP tests on every engine in throwaway Docker containers. Not supported: Oracle, MongoDB, D1/libSQL (yet). Details: [docs/DATABASES.md](docs/DATABASES.md).
 
 ## Screenshots
+
+### Dashboard layouts (1 Dec 2026)
+
+A dashboard laid out by an agent with the MCP layout tools (`npm run dashboard:demo`), rendered at desktop, tablet and phone width, and the layout editor in the web app:
+
+| | |
+|---|---|
+| ![Dashboard laid out by an agent, desktop](docs/screenshots/dashboard-layout-desktop.png) | ![The same dashboard on a phone](docs/screenshots/dashboard-layout-phone.png) |
+| ![Layout editor](docs/screenshots/web-dashboard-layout-editor.png) | ![Read-only link](docs/screenshots/web-dashboard-shared.png) |
+
+Also: `dashboard-layout-tablet.png`, `web-dashboard-layout-view.png`, `web-dashboard-layout-phone.png`, `web-dashboard-share.png`, and `dashboard-layout-grid.txt` (what `get_dashboard_layout` tells an agent).
 
 ### Survey look (1 Dec 2026)
 
@@ -206,7 +229,7 @@ The terminal pictures are the commands' real output, rendered unchanged into a t
 
 ## Scripts
 
-`npm start` · `npm run build` · `npm run build:web` · `npm test` · `npm run test:ui` · `npm run screenshots` · `npm run look:demo` · `npm run dev:web` · `npm run test:engines` · `npm run db:check` · `npm run db:copy` · `npm run validate -- file.json` · `npm run schema:json` · `npm run docs:tools` · `npm run sample:exports`
+`npm start` · `npm run build` · `npm run build:web` · `npm test` · `npm run test:ui` · `npm run screenshots` · `npm run look:demo` · `npm run dashboard:demo` · `npm run dev:web` · `npm run test:engines` · `npm run db:check` · `npm run db:copy` · `npm run validate -- file.json` · `npm run schema:json` · `npm run docs:tools` · `npm run sample:exports`
 
 ## Licence
 

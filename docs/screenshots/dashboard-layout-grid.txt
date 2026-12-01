@@ -1,0 +1,31 @@
+desktop: 12 columns, 31 rows of 40px (gap 12px)
+  - intro [text] x0 y0 w12 h3
+  - k_resp [kpi metric=responses] x0 y3 w3 h3 "Responses"
+  - k_rate [kpi metric=completion_rate] x3 y3 w3 h3 "Completion rate"
+  - k_nps [kpi metric=nps question=nps] x6 y3 w3 h3 "NPS"
+  - k_top [kpi metric=top_option question=role] x9 y3 w3 h3 "Largest group"
+  - drivers [section container] x0 y6 w12 h16 "What drives the score"
+    - gauge [nps question=nps] x0 y0 w4 h7 "Net Promoter Score"
+    - by_role [nps_segment question=nps segment=role] x4 y0 w8 h7 "NPS by role"
+    - why_not [chart question=detractor_why chart=bar] x0 y7 w6 h7 "Why detractors hold back"
+    - praise [chart question=promoter_why chart=wordcloud] x6 y7 w6 h7 "What promoters praise"
+  - detail [tabs container] x0 y22 w12 h9 "Detail"
+    - xt [crosstab row=nps column=role] x0 y0 w12 h8 "NPS groups by role"
+    - roles [chart question=role chart=doughnut] x0 y0 w12 h8 "Roles"
+    - comments [table question=promoter_why] x0 y0 w12 h8 "Comments"
+
+phone: 1 columns, 55 rows of 40px (gap 12px)
+  - intro [text] x0 y0 w1 h4
+  - k_resp [kpi metric=responses] x0 y4 w1 h3 "Responses"
+  - k_rate [kpi metric=completion_rate] x0 y7 w1 h3 "Completion rate"
+  - k_nps [kpi metric=nps question=nps] x0 y10 w1 h3 "NPS"
+  - k_top [kpi metric=top_option question=role] x0 y13 w1 h3 "Largest group"
+  - drivers [section container] x0 y16 w1 h30 "What drives the score"
+    - gauge [nps question=nps] x0 y0 w1 h7 "Net Promoter Score"
+    - by_role [nps_segment question=nps segment=role] x0 y7 w1 h7 "NPS by role"
+    - why_not [chart question=detractor_why chart=bar] x0 y14 w1 h7 "Why detractors hold back"
+    - praise [chart question=promoter_why chart=wordcloud] x0 y21 w1 h7 "What promoters praise"
+  - detail [tabs container] x0 y46 w1 h9 "Detail"
+    - xt [crosstab row=nps column=role] x0 y0 w1 h8 "NPS groups by role"
+    - roles [chart question=role chart=doughnut] x0 y0 w1 h8 "Roles"
+    - comments [table question=promoter_why] x0 y0 w1 h8 "Comments"
