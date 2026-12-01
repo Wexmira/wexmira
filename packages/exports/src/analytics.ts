@@ -7,7 +7,7 @@
  * evaluated per response with the engine, so "click a bar to filter" and an
  * agent's filter mean exactly the same thing.
  */
-import { allQuestions, choiceOptions, defaultLanguage, evaluate, isAnswerable, newContext, text, type ChoiceQuestion, type Condition, type Question, type Survey } from "@wexmira/schema";
+import { allQuestions, choiceOptions, conditionQuestionIds, defaultLanguage, evaluate, isAnswerable, newContext, text, type ChoiceQuestion, type Condition, type Question, type Survey } from "@wexmira/schema";
 import type { ExportResponse } from "./columns.js";
 import { summarize, type CountRow, type QuestionStats } from "./stats.js";
 
@@ -16,6 +16,9 @@ const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 /** Responses that match every filter (Conditions on answers, hidden fields and variables). */
 export function filterResponses(survey: Survey, responses: ExportResponse[], filters: Condition[] = []): ExportResponse[] {
   if (!filters.length) return responses;
+  // A filter on a question that doesn't exist would quietly match nothing and look like "no data".
+  const known = new Set(allQuestions(survey).map((q) => q.id));
+  for (const id of conditionQuestionIds(filters)) if (!known.has(id)) throw new Error(`Filter: no question '${id}'.`);
   return responses.filter((r) => {
     const ctx = newContext(survey, { answers: r.answers as never, hidden: r.hidden ?? {}, variables: (r.variables ?? {}) as never });
     return filters.every((f) => evaluate(f, ctx));
@@ -160,12 +163,12 @@ const STOP = new Set(
   "a an and are as at be but by for from has have i in is it its me my not of on or our so that the their them they this to was we were what when which who will with you your very just really also too can it's i'm im dont don't no yes".split(" "),
 );
 
-/** Most frequent words in open text (Unicode letters and marks, so Sinhala and Tamil words stay whole). */
+/** Most frequent words in open text (Unicode letters and marks, plus the zero-width joiner/non-joiner, so Sinhala words such as "shri" (with a joiner) and Tamil words stay whole). */
 export function wordCounts(texts: string[], limit = 60): { word: string; count: number }[] {
   const m = new Map<string, number>();
   for (const t of texts)
-    for (const w of t.toLowerCase().split(/[^\p{L}\p{M}\p{N}'’-]+/u)) {
-      const word = w.replace(/^['’-]+|['’-]+$/g, "");
+    for (const w of t.toLowerCase().split(/[^\p{L}\p{M}\p{N}\u200C\u200D'’-]+/u)) {
+      const word = w.replace(/^['’\u200C\u200D-]+|['’\u200C\u200D-]+$/g, "");
       if (!word || STOP.has(word) || (/^[a-z]+$/.test(word) && word.length < 3) || /^\d+$/.test(word)) continue;
       m.set(word, (m.get(word) ?? 0) + 1);
     }
@@ -197,6 +200,10 @@ export function analyze(survey: Survey, all: ExportResponse[], questionIds: stri
   const responses = filterResponses(survey, all, opts.filters);
   const lang = opts.language ?? defaultLanguage(survey);
   const wanted = new Set(questionIds);
+  for (const id of wanted) {
+    const q = allQuestions(survey).find((x) => x.id === id);
+    if (!q || !isAnswerable(q)) throw new Error(`No answerable question '${id}'.`);
+  }
   const stats = summarize(survey, responses, { language: lang, samples: 0 }).filter((s) => !wanted.size || wanted.has(s.id));
   const byId = new Map(allQuestions(survey).map((q) => [q.id, q]));
   const questions = stats.map((s): QuestionAnalysis => {

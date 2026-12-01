@@ -65,3 +65,10 @@ test("NPS by segment and word counts (Sinhala words stay whole)", () => {
   const words = wordCounts(["Great price, great support", "මිල වැඩියි", "මිල අඩු කරන්න", "the price is OK"]);
   assert.deepEqual(words.slice(0, 3), [{ word: "price", count: 2 }, { word: "great", count: 2 }, { word: "මිල", count: 2 }].sort((a, b) => b.count - a.count || a.word.localeCompare(b.word)));
 });
+
+test("unknown questions are refused, not answered with an empty result; joiners keep Sinhala words whole (QA 1 Dec)", () => {
+  assert.throws(() => analyze(cx, rows, ["ghost"]), /No answerable question 'ghost'/);
+  assert.throws(() => analyze(cx, rows, [], { filters: [{ question: "ghost", op: "equals", value: 1 }] }), /Filter: no question 'ghost'/);
+  assert.throws(() => filterResponses(cx, rows, [{ not: { question: "ghost", op: "answered" } }]), /no question 'ghost'/);
+  assert.deepEqual(wordCounts(Array(3).fill("ශ්‍රී ලංකාව")), [{ word: "ලංකාව", count: 3 }, { word: "ශ්‍රී", count: 3 }].sort((a, b) => a.word.localeCompare(b.word)));
+});
