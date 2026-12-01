@@ -11,9 +11,10 @@ import { parseDbUrl, type DbConfig } from "./config.js";
 import { openKysely } from "./dialects.js";
 import { Secrets } from "./secrets.js";
 import { Store } from "./store.js";
+import { backupDatabase, copyDatabase, restoreDatabase } from "./transfer.js";
 
 /** Child tables first, so deletes and drops never break a foreign key. */
-export const TABLES = ["sessions", "users", "audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "survey_links", "responses", "survey_versions", "surveys"];
+export const TABLES = ["survey_events", "settings", "sessions", "users", "audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "survey_links", "responses", "survey_versions", "surveys"];
 
 /** Remove every Wexmira table (test databases only). */
 export async function dropAll(target: string): Promise<void> {
@@ -83,10 +84,10 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       const store = await fresh();
       const info = await store.ping();
       assert.ok(info.version.length > 0);
-      assert.deepEqual(await store.migrations(), [1, 2, 3, 4]);
+      assert.deepEqual(await store.migrations(), [1, 2, 3, 4, 5]);
       if (reopen) {
         const again = await reopen();
-        assert.deepEqual(await again.migrations(), [1, 2, 3, 4]);
+        assert.deepEqual(await again.migrations(), [1, 2, 3, 4, 5]);
         await again.close();
       }
       await store.close();
@@ -309,10 +310,12 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       assert.deepEqual(await store.enqueueCampaign(campaign), { queued: 2, skippedSuppressed: 1, skippedDuplicate: 0 });
       assert.deepEqual(await store.enqueueCampaign(campaign), { queued: 0, skippedSuppressed: 1, skippedDuplicate: 2 });
 
-      const claimed = await store.claimDue(10);
+      // A few seconds ahead: the store's strictly increasing clock can run a little ahead of Date.now() in a fast test.
+      const soon = new Date(Date.now() + 5000);
+      const claimed = await store.claimDue(10, 120, soon);
       assert.equal(claimed.length, 2);
       assert.ok(claimed.every((r) => r.status === "sending" && r.attempts === 1));
-      assert.equal((await store.claimDue(10)).length, 0, "locked rows are not claimed twice");
+      assert.equal((await store.claimDue(10, 120, soon)).length, 0, "locked rows are not claimed twice");
       const [first, second] = claimed;
       await store.markSent(first!.id, "msg-1");
       await store.markFailed(second!.id, "421 try later");
@@ -492,6 +495,183 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       assert.deepEqual((await store.listLists()).map((l) => l.name), ["Team"]);
       await store.deleteMailAccount(acct);
       assert.deepEqual(await store.listMailAccounts(), []);
+      await store.close();
+    });
+
+    test("versions: publish, switch live, restore into the draft, unpublish, compare, responses per version", async () => {
+      const store = await fresh();
+      await store.createSurvey(quotaSurvey);
+      const p1 = await store.publish("qs", "first", "web:a@x.io");
+      assert.deepEqual([p1.version, p1.previous, p1.unchanged], [1, null, false]);
+      const answer = async () => (await store.submitResponse("qs", { answers: { role: "user" } })).response!;
+      assert.equal((await answer()).version, 1);
+
+      const { row, survey } = await store.getDraft("qs");
+      await store.saveDraft("qs", { ...survey, description: "second" } as Survey, row.revision);
+      assert.equal((await store.draftChanges("qs"))!.changes[0]!.fields![0]!.path, "description");
+      const p2 = await store.publish("qs", "with a description", "mcp");
+      assert.deepEqual([p2.version, p2.previous, p2.unchanged], [2, 1, false]);
+      assert.equal((await store.draftChanges("qs"))!.same, true);
+      assert.equal((await answer()).version, 2);
+
+      // Switch live back to v1: new responses use v1, the next publish is still v3.
+      const sw = await store.setLiveVersion("qs", 1, "web:a@x.io", "rollback");
+      assert.equal(sw.publishedVersion, 1);
+      await assert.rejects(store.setLiveVersion("qs", 1), /already live/);
+      await assert.rejects(store.setLiveVersion("qs", 9), /no version 9/);
+      assert.equal((await answer()).version, 1);
+      assert.equal((await store.publish("qs", undefined, "mcp")).version, 3);
+      assert.equal((await store.publish("qs")).unchanged, true, "publishing the same content says so");
+
+      const versions = await store.listVersions("qs");
+      assert.deepEqual(versions.map((v) => [v.version, v.live, v.responses, v.publishedBy]), [[1, false, 2, "web:a@x.io"], [2, false, 1, "mcp"], [3, false, 0, "mcp"], [4, true, 0, "system"]]);
+      assert.equal((await store.listResponses("qs", { versions: [1] })).length, 2);
+      assert.deepEqual(await store.responseCountsByVersion("qs"), { 1: 2, 2: 1 });
+
+      // Compare and restore v1 into the draft (the live version is untouched).
+      const cmp = await store.compareVersions("qs", 1, 2);
+      assert.deepEqual([cmp.from, cmp.to, cmp.summary.changed], [1, 2, 1]);
+      assert.equal((await store.compareVersions("qs", "live", "draft")).same, true);
+      const before = (await store.getSurveyRow("qs")).revision;
+      await assert.rejects(store.restoreToDraft("qs", 1, "x", before - 1), /changed/);
+      const restored = await store.restoreToDraft("qs", 1, "web:a@x.io", before);
+      assert.equal(restored.revision, before + 1);
+      assert.equal(restored.publishedVersion, 4);
+      assert.equal((await store.getDraft("qs")).survey.description, undefined);
+
+      // Save draft checkpoint, unpublish and come back by switching.
+      const saved = await store.saveDraftCheckpoint("qs", { note: "before review", actor: "web:a@x.io" });
+      assert.equal(saved.draftNote, "before review");
+      assert.equal(saved.draftSavedRevision, restored.revision);
+      const off = await store.unpublish("qs", "web:a@x.io");
+      assert.equal(off.status, "draft");
+      await assert.rejects(store.submitResponse("qs", { answers: { role: "user" } }), /is draft/);
+      await assert.rejects(store.unpublish("qs"), /already unpublished/);
+      assert.equal((await store.listVersions("qs")).some((v) => v.live), false);
+      const back = await store.setLiveVersion("qs", 2, "web:a@x.io");
+      assert.deepEqual([back.status, back.publishedVersion], ["open", 2]);
+
+      const events = await store.surveyEvents("qs");
+      assert.deepEqual(
+        events.map((e) => e.action),
+        ["switch", "unpublish", "save_draft", "restore", "publish", "publish", "switch", "publish", "publish"],
+      );
+      assert.deepEqual([events[6]!.version, events[6]!.fromVersion, events[6]!.note], [1, 2, "rollback"]);
+      await store.deleteSurvey("qs");
+      await store.close();
+    });
+
+    test("settings: defaults, stored values, environment overrides, masked secrets, checks and password rules", async () => {
+      const store = await fresh();
+      store.env = { WEXMIRA_BASE_URL: "https://surveys.example.com", WEXMIRA_SETTING_SECURITY_SESSION_HOURS: "12" };
+      assert.equal(await store.setting("general.name"), "Wexmira");
+      assert.equal(await store.setting("general.baseUrl"), "https://surveys.example.com");
+      assert.equal(await store.setting("security.sessionHours"), 12);
+      await store.updateSettings({ "general.name": "  CX Lab  ", "email.maxAttempts": 3, "storage.allowedTypes": "pdf, png,pdf", "email.bounceWebhookSecret": "hook-secret-1" }, "web:a@x.io");
+      assert.equal(await store.setting("general.name"), "CX Lab");
+      assert.equal(await store.setting("email.maxAttempts"), 3);
+      assert.deepEqual(await store.setting("storage.allowedTypes"), ["pdf", "png"]);
+      assert.equal(await store.setting("email.bounceWebhookSecret"), "hook-secret-1");
+      const views = new Map((await store.listSettings()).map((v) => [v.key, v]));
+      assert.deepEqual([views.get("email.bounceWebhookSecret")!.value, views.get("email.bounceWebhookSecret")!.isSet], ["••••••••", true]);
+      assert.equal(views.get("general.baseUrl")!.source, "env");
+      assert.equal(views.get("general.name")!.source, "database");
+      assert.equal(views.get("general.name")!.updatedBy, "web:a@x.io");
+      assert.equal(views.get("security.passwordMinLength")!.source, "default");
+      assert.ok((await store.listSettings({ publicOnly: true })).every((v) => !v.secret && v.key !== "general.baseUrl"));
+      const raw = JSON.stringify(await store.db.selectFrom("settings").selectAll().execute());
+      assert.ok(!raw.includes("hook-secret-1"), "secrets are stored encrypted");
+      const audit = await store.listAudit({ action: "update_settings" });
+      assert.equal(audit.total, 1);
+      assert.equal((audit.entries[0]!.detail as Record<string, unknown>)["email.bounceWebhookSecret"], "(changed)");
+
+      await assert.rejects(store.updateSettings({ "general.baseUrl": "https://x.io" }), /environment variable WEXMIRA_BASE_URL/);
+      await assert.rejects(store.updateSettings({ "email.maxAttempts": 0 }), /at least 1/);
+      await assert.rejects(store.updateSettings({ "general.brandColor": "red" }), /colour/);
+      await assert.rejects(store.updateSettings({ "nope.x": 1 }), /Unknown setting/);
+      await assert.rejects(store.updateSettings({ "general.timezone": "Mars/Base" }), /must be one of/);
+      await store.updateSettings({ "general.name": null, "email.bounceWebhookSecret": "" });
+      assert.equal(await store.setting("general.name"), "Wexmira");
+      assert.equal(await store.setting("email.bounceWebhookSecret"), "");
+
+      await store.updateSettings({ "security.passwordMinLength": 12, "security.passwordRequireMixed": true });
+      await assert.rejects(store.createUser({ email: "p@x.io", role: "viewer", password: "short-pass1" }), /at least 12/);
+      await assert.rejects(store.createUser({ email: "p@x.io", role: "viewer", password: "onlyletterslong" }), /letters and digits/);
+      const u = await store.createUser({ email: "p@x.io", role: "viewer", password: "letters-and-42" });
+      const s = await store.createSession(u.id);
+      assert.ok(Math.abs(Date.parse(s.expiresAt) - Date.now() - 12 * 3_600_000) < 60_000, "session hours from the setting");
+      await store.updateSettings({ "security.passwordMinLength": null, "security.passwordRequireMixed": null });
+      await store.deleteUser(u.id);
+      await store.close();
+    });
+
+    test("API keys and MCP tokens: created once, checked by hash, kind, expiry and revocation", async () => {
+      const store = await fresh();
+      const a = await store.createApiToken({ name: "CI export", kind: "api", role: "viewer", createdBy: "web:a@x.io" });
+      const m = await store.createApiToken({ name: "Claude Code", kind: "mcp", role: "editor" });
+      assert.match(a.token, /^wxk_/);
+      assert.match(m.token, /^wxm_/);
+      assert.equal(a.row.prefix, a.token.slice(0, 10));
+      assert.equal((await store.tokenCaller(a.token))!.role, "viewer");
+      assert.equal(await store.tokenCaller(a.token, "mcp"), null, "an API key is not an MCP token");
+      assert.equal((await store.tokenCaller(m.token, "mcp"))!.name, "Claude Code");
+      assert.equal(await store.tokenCaller("wxk_" + "A".repeat(32)), null);
+      assert.ok(!JSON.stringify(await store.db.selectFrom("api_keys").selectAll().execute()).includes(a.token.slice(4)), "only the hash is stored");
+      assert.deepEqual((await store.listApiTokens({ kind: "mcp" })).map((t) => t.name), ["Claude Code"]);
+      assert.ok((await store.listApiTokens({ kind: "api" }))[0]!.lastUsedAt);
+      await store.revokeApiToken(a.row.id);
+      assert.equal(await store.tokenCaller(a.token), null);
+      await assert.rejects(store.revokeApiToken(a.row.id), /No active token/);
+      assert.equal((await store.listApiTokens()).length, 1);
+      assert.equal((await store.listApiTokens({ includeRevoked: true })).length, 2);
+      await assert.rejects(store.createApiToken({ name: "x", kind: "api", role: "viewer", expiresAt: "2001-01-01" }), /future/);
+      await assert.rejects(store.createApiToken({ name: " ", kind: "api", role: "viewer" }), /name/);
+      // An expired token stops working.
+      await store.db.updateTable("api_keys").set({ expires_at: new Date(Date.now() - 1000).toISOString() }).where("id", "=", m.row.id).execute();
+      assert.equal(await store.tokenCaller(m.token, "mcp"), null);
+      await store.close();
+    });
+
+    test("backup, restore and copy to another database keep every row", async () => {
+      const store = await fresh();
+      await store.createSurvey(feedback);
+      await store.publish("fb", "v1", "mcp");
+      await store.submitResponse("fb", { answers: { score: 4 }, comments: { score: "நன்றி ✓" } });
+      const list = await store.createList("Team");
+      await store.addToList(list, [await store.upsertContact({ email: "amal@example.com", name: "අමල්" })]);
+      await store.addMailAccount({ name: "SMTP", provider: "smtp", fromEmail: "s@example.com", config: { host: "localhost", port: 2525, user: "u", pass: "p" } });
+      await store.createUser({ email: "admin@x.io", role: "admin", password: "long-enough-1" });
+      await store.createApiToken({ name: "t", kind: "mcp", role: "editor" });
+      await store.updateSettings({ "general.name": "Backup test" });
+      await store.audit("test", "backup_test", "fb");
+      const backup = await backupDatabase(store);
+      assert.equal(backup.format, "wexmira-backup");
+      assert.equal(backup.tables.responses!.length, 1);
+      assert.equal(backup.tables.users!.length, 1);
+      assert.ok(!JSON.stringify(backup).includes('"pass":"p"'), "mail credentials stay encrypted");
+
+      // Restore into the same database after changes: the changes are gone, the backup's rows are back.
+      await store.createSurvey({ ...feedback, id: "later" } as Survey);
+      const r = await restoreDatabase(store, JSON.parse(JSON.stringify(backup)));
+      assert.equal(r.tables.surveys, 1);
+      assert.deepEqual((await store.listSurveys()).map((s) => s.id), ["fb"]);
+      assert.equal((await store.listResponses("fb"))[0]!.comments.score, "நன்றி ✓");
+      assert.equal((await store.getMailAccountSecret((await store.listMailAccounts())[0]!.id)).config.pass, "p");
+      assert.equal(await store.setting("general.name"), "Backup test");
+      assert.ok((await store.listAudit({ action: "backup_test" })).total === 1);
+      const again = await backupDatabase(store);
+      for (const t of Object.keys(backup.tables)) if (t !== "audit_log") assert.deepEqual(again.tables[t], backup.tables[t], t);
+
+      await assert.rejects(restoreDatabase(store, { format: "other" }), /not a Wexmira backup/);
+      await assert.rejects(restoreDatabase(store, { ...backup, migrations: [1, 2, 99] }), /newer Wexmira/);
+      await assert.rejects(restoreDatabase(store, { ...backup, tables: { ghosts: [] } }), /Unknown table/);
+
+      // Copy into an empty SQLite database (needs node:sqlite, which the engine runs leave out).
+      if (await import("node:sqlite").then(() => true, () => false)) {
+        const copy = await copyDatabase(store, ":memory:", { secrets });
+        assert.equal(copy.tables.responses, 1);
+        assert.equal(copy.tables.users, 1);
+      }
       await store.close();
     });
   });

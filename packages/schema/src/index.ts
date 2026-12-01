@@ -10,3 +10,4 @@ export * as ops from "./ops.js";
 export { OpError } from "./ops.js";
 export { surveyJsonSchema } from "./json-schema.js";
 export * from "./dashboard.js";
+export { compareSurveys, fieldChanges, sameSurvey, type ChangeArea, type FieldChange, type SurveyChange, type SurveyDiff } from "./diff.js";

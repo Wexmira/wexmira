@@ -411,7 +411,57 @@ ALTER TABLE responses ADD COLUMN meta_json TEXT;
       await db.schema.createIndex("survey_links_survey").on("survey_links").columns(["survey_id", "contact_id"]).execute();
     },
   },
+  {
+    id: 5,
+    // Admin dashboard and survey versioning: instance settings, who published each version and how the live
+    // version changed (publish, switch, restore, unpublish), explicit "Save draft" checkpoints, and API keys /
+    // MCP access tokens with a role, a kind, an expiry and revocation.
+    up: async (db, d) => {
+      const T = columnTypes(d);
+      await table(db, d, "settings")
+        .addColumn("setting_key", T.id, (c) => c.primaryKey())
+        .addColumn("value_json", T.long)
+        .addColumn("updated_at", T.short, nn)
+        .addColumn("updated_by", T.short)
+        .execute();
+      await table(db, d, "survey_events")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("survey_id", T.id, (c) => c.notNull().references("surveys.id").onDelete("cascade"))
+        .addColumn("at", T.short, nn)
+        .addColumn("actor", T.short, nn)
+        .addColumn("action", T.short, nn)
+        .addColumn("version", T.int)
+        .addColumn("from_version", T.int)
+        .addColumn("note", T.long)
+        .execute();
+      await db.schema.createIndex("survey_events_survey").on("survey_events").columns(["survey_id", "at"]).execute();
+      await addColumns(db, d, "survey_versions", [
+        ["published_by", T.short],
+        ["source", T.short],
+      ]);
+      await addColumns(db, d, "surveys", [
+        ["draft_saved_at", T.short],
+        ["draft_saved_revision", T.int],
+        ["draft_note", T.long],
+      ]);
+      await addColumns(db, d, "api_keys", [
+        ["role", T.short],
+        ["kind", T.short],
+        ["prefix", T.short],
+        ["created_by", T.short],
+        ["expires_at", T.short],
+        ["revoked_at", T.short],
+      ]);
+      await db.schema.createIndex("responses_version").on("responses").columns(["survey_id", "version"]).execute();
+    },
+  },
 ];
+
+/** Add nullable columns (SQL Server writes "ADD col" in one statement; the others one ALTER per column). */
+async function addColumns(db: Kysely<any>, d: DialectName, name: string, cols: [string, ReturnType<typeof columnTypes>["long"]][]): Promise<void> {
+  if (d === "mssql") return void (await sql`alter table ${sql.table(name)} add ${sql.join(cols.map(([c, t]) => sql`${sql.ref(c)} ${t}`))}`.execute(db));
+  for (const [c, t] of cols) await db.schema.alterTable(name).addColumn(c, t).execute();
+}
 
 /** Split a multi-statement SQLite script (no semicolons inside strings or comments here). */
 export function splitSql(script: string): string[] {

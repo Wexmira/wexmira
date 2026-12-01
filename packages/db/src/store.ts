@@ -10,11 +10,12 @@
  */
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { sql, type Kysely, type SelectQueryBuilder, type Transaction } from "kysely";
-import { run as runSurvey, validateSurvey, type ResponseInput, type Survey } from "@wexmira/schema";
+import { compareSurveys, run as runSurvey, sameSurvey, validateSurvey, type ResponseInput, type Survey, type SurveyDiff } from "@wexmira/schema";
 import { parseDbUrl, type DbConfig, type DialectName, type EngineName } from "./config.js";
 import { openKysely } from "./dialects.js";
 import { columnTypes, MIGRATIONS, splitSql } from "./migrations.js";
 import type { Secrets } from "./secrets.js";
+import { checkSetting, envName, fromEnv, SETTING_BY_KEY, SETTINGS, type SettingGroup, type SettingView } from "./settings.js";
 
 export type SurveyStatus = "draft" | "open" | "closed" | "archived";
 export type ResponseStatus = "partial" | "complete" | "screenout" | "quota_full";
@@ -24,9 +25,34 @@ export interface SurveyRow {
   title: string;
   status: SurveyStatus;
   revision: number;
+  /** The live version respondents get (null = never published). With status "draft" the survey is unpublished. */
   publishedVersion: number | null;
   createdAt: string;
   updatedAt: string;
+  /** Last explicit "Save draft" (every edit is saved anyway; this marks a checkpoint with an optional note). */
+  draftSavedAt: string | null;
+  draftSavedRevision: number | null;
+  draftNote: string | null;
+}
+
+export interface VersionRow {
+  version: number;
+  publishedAt: string;
+  note: string | null;
+  publishedBy: string | null;
+  /** "draft" (published from the draft) or "v2" (re-published copy of version 2). */
+  source: string | null;
+  live: boolean;
+  responses: number;
+}
+
+export interface SurveyEvent {
+  at: string;
+  actor: string;
+  action: "publish" | "switch" | "restore" | "unpublish" | "save_draft";
+  version: number | null;
+  fromVersion: number | null;
+  note: string | null;
 }
 
 export interface StoredResponse {
@@ -132,6 +158,34 @@ export interface UserRow {
   lastLoginAt: string | null;
 }
 
+export interface ApiTokenRow {
+  id: string;
+  name: string;
+  /** api = HTTP API (Authorization: Bearer), mcp = the /mcp endpoint for coding agents. */
+  kind: "api" | "mcp";
+  role: UserRole;
+  /** First characters of the token, to recognise it. */
+  prefix: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface AdminOverview {
+  surveys: { total: number; draft: number; open: number; closed: number; archived: number };
+  versions: number;
+  responses: { total: number; partial: number; complete: number; screenout: number; quota_full: number; last7Days: number; last30Days: number; perDay: { day: string; n: number }[] };
+  emails: Record<string, number>;
+  contacts: number;
+  suppressions: number;
+  users: number;
+  mailAccounts: number;
+  tokens: number;
+  topSurveys: { id: string; title: string; status: string; completes: number }[];
+}
+
 type Row = Record<string, unknown>;
 /** The database or an open transaction. */
 type Q = Kysely<any> | Transaction<any>;
@@ -176,10 +230,6 @@ const normEmail = (e: string, strict = true) => {
   if (strict && (email.length > USER_LIMITS.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new StoreError(`Invalid email '${e.slice(0, 80)}'`);
   return email;
 };
-const checkPassword = (p: string) => {
-  if (p.length < 8) throw new StoreError("Passwords need at least 8 characters");
-  if (p.length > USER_LIMITS.password) throw new StoreError(`Passwords can have at most ${USER_LIMITS.password} characters`);
-};
 const normName = (n: string | null | undefined) => {
   const name = n?.trim() || null;
   if (name && name.length > USER_LIMITS.name) throw new StoreError(`Names can have at most ${USER_LIMITS.name} characters`);
@@ -202,6 +252,8 @@ async function verifyPassword(pw: string, stored: string): Promise<boolean> {
 }
 const DUMMY_HASH = "scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
+
+const SURVEY_COLS = ["id", "title", "status", "revision", "published_version", "created_at", "updated_at", "draft_saved_at", "draft_saved_revision", "draft_note"] as const;
 
 export class Store {
   private constructor(
@@ -301,6 +353,9 @@ export class Store {
       publishedVersion: r.published_version === null ? null : Number(r.published_version),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
+      draftSavedAt: str(r.draft_saved_at),
+      draftSavedRevision: r.draft_saved_revision === null || r.draft_saved_revision === undefined ? null : Number(r.draft_saved_revision),
+      draftNote: str(r.draft_note),
     };
   }
 
@@ -324,7 +379,7 @@ export class Store {
   }
 
   async getSurveyRow(id: string, q: Q = this.db): Promise<SurveyRow> {
-    const r = await q.selectFrom("surveys").select(["id", "title", "status", "revision", "published_version", "created_at", "updated_at"]).where("id", "=", id).executeTakeFirst();
+    const r = await q.selectFrom("surveys").select(SURVEY_COLS).where("id", "=", id).executeTakeFirst();
     if (!r) throw new StoreError(`No survey '${id}'`, "not_found");
     return this.surveyRow(r);
   }
@@ -339,7 +394,7 @@ export class Store {
   async listSurveys(opts: { status?: SurveyStatus; includeArchived?: boolean } = {}): Promise<SurveyRow[]> {
     const rows = await this.db
       .selectFrom("surveys")
-      .select(["id", "title", "status", "revision", "published_version", "created_at", "updated_at"])
+      .select(SURVEY_COLS)
       .$call((b) => (opts.status ? b.where("status", "=", opts.status) : opts.includeArchived ? b : b.where("status", "!=", "archived")))
       .orderBy("updated_at", "desc")
       .execute();
@@ -366,17 +421,131 @@ export class Store {
     return this.getSurveyRow(id);
   }
 
-  /** Freeze the draft as a new version and open the survey for responses. */
-  async publish(id: string, note?: string): Promise<{ version: number; warnings: { path: string; message: string }[] }> {
+  /**
+   * Freeze the draft as a new immutable version (always the highest number + 1, also after switching back to
+   * an older one), make it live and open the survey for responses. The draft stays as it is for further edits.
+   */
+  async publish(id: string, note?: string, actor = "system"): Promise<{ version: number; previous: number | null; unchanged: boolean; warnings: { path: string; message: string }[] }> {
     return this.tx(async (q) => {
       const { row, survey } = await this.getDraft(id, q);
       const check = validateSurvey(survey);
       if (!check.ok) throw new StoreError("The draft has errors; fix them before publishing", "invalid", check.errors);
-      const version = (row.publishedVersion ?? 0) + 1;
-      await q.insertInto("survey_versions").values({ survey_id: id, version, survey_json: JSON.stringify(survey), published_at: now(), note: note ?? null }).execute();
-      await q.updateTable("surveys").set({ published_version: version, status: "open", updated_at: now() }).where("id", "=", id).execute();
-      return { version, warnings: check.warnings };
+      const version = (await this.latestVersion(id, q)) + 1;
+      const live = row.publishedVersion !== null ? await this.getPublished(id, row.publishedVersion, q).catch(() => null) : null;
+      const t = now();
+      await q.insertInto("survey_versions").values({ survey_id: id, version, survey_json: JSON.stringify(survey), published_at: t, note: note ?? null, published_by: actor, source: "draft" }).execute();
+      await q.updateTable("surveys").set({ published_version: version, status: "open", updated_at: t }).where("id", "=", id).execute();
+      await this.event(q, id, actor, "publish", version, row.publishedVersion, note);
+      return { version, previous: row.publishedVersion, unchanged: !!live && sameSurvey(live.survey, survey), warnings: check.warnings };
     });
+  }
+
+  /** The highest version number (0 when never published). */
+  async latestVersion(id: string, q: Q = this.db): Promise<number> {
+    const r = await q.selectFrom("survey_versions").select((eb) => eb.fn.max("version").as("v")).where("survey_id", "=", id).executeTakeFirst();
+    return r?.v === null || r?.v === undefined ? 0 : Number(r.v);
+  }
+
+  private async event(q: Q, surveyId: string, actor: string, action: SurveyEvent["action"], version: number | null, fromVersion: number | null, note?: string | null): Promise<void> {
+    await q
+      .insertInto("survey_events")
+      .values({ id: randomUUID(), survey_id: surveyId, at: now(), actor, action, version, from_version: fromVersion, note: note ?? null })
+      .execute();
+  }
+
+  /** What happened to the survey's versions, newest first: publishes, live switches, restores into the draft, unpublishes, draft saves. */
+  async surveyEvents(id: string, limit = 200): Promise<SurveyEvent[]> {
+    await this.getSurveyRow(id);
+    const rows = await this.page(this.db.selectFrom("survey_events").selectAll().where("survey_id", "=", id).orderBy("at", "desc").orderBy("id"), limit).execute();
+    return rows.map((r) => ({
+      at: String(r.at),
+      actor: String(r.actor),
+      action: r.action as SurveyEvent["action"],
+      version: r.version === null ? null : Number(r.version),
+      fromVersion: r.from_version === null ? null : Number(r.from_version),
+      note: str(r.note),
+    }));
+  }
+
+  /**
+   * Make an older (or newer) published version live again. Respondents get it from now on; responses already
+   * given keep pointing at the version they answered, and partial responses continue on their own version.
+   * An unpublished survey is opened again.
+   */
+  async setLiveVersion(id: string, version: number, actor = "system", note?: string): Promise<SurveyRow> {
+    return this.tx(async (q) => {
+      const row = await this.getSurveyRow(id, q);
+      await this.getPublished(id, version, q); // must exist
+      if (row.publishedVersion === version && row.status !== "draft") throw new StoreError(`Version ${version} is already live`, "conflict");
+      const status = row.status === "draft" ? "open" : row.status;
+      await q.updateTable("surveys").set({ published_version: version, status, updated_at: now() }).where("id", "=", id).execute();
+      await this.event(q, id, actor, "switch", version, row.publishedVersion, note);
+      return this.getSurveyRow(id, q);
+    });
+  }
+
+  /** Copy a published version into the draft (the draft's current content is replaced; publish it to make it a new version). */
+  async restoreToDraft(id: string, version: number, actor = "system", expectedRevision?: number): Promise<SurveyRow> {
+    return this.tx(async (q) => {
+      const row = await this.getSurveyRow(id, q);
+      if (expectedRevision !== undefined && expectedRevision !== row.revision) throw new StoreError(`Survey '${id}' changed (revision ${row.revision}, you had ${expectedRevision}). Reload and retry.`, "conflict");
+      const { survey } = await this.getPublished(id, version, q);
+      const doc = { ...survey, id };
+      await q
+        .updateTable("surveys")
+        .set({ draft_json: JSON.stringify(doc), title: this.titleOf(doc), revision: sql`revision + 1`, updated_at: now() })
+        .where("id", "=", id)
+        .where("revision", "=", row.revision)
+        .execute();
+      await this.event(q, id, actor, "restore", version, null, `draft revision ${row.revision} replaced by version ${version}`);
+      return this.getSurveyRow(id, q);
+    });
+  }
+
+  /** Take the survey offline: respondents can't open it, versions and responses stay; publish or switch a version to bring it back. */
+  async unpublish(id: string, actor = "system", note?: string): Promise<SurveyRow> {
+    return this.tx(async (q) => {
+      const row = await this.getSurveyRow(id, q);
+      if (row.publishedVersion === null) throw new StoreError(`Survey '${id}' is not published`, "conflict");
+      if (row.status === "draft") throw new StoreError(`Survey '${id}' is already unpublished`, "conflict");
+      await q.updateTable("surveys").set({ status: "draft", updated_at: now() }).where("id", "=", id).execute();
+      await this.event(q, id, actor, "unpublish", row.publishedVersion, null, note);
+      return this.getSurveyRow(id, q);
+    });
+  }
+
+  /**
+   * "Save draft": every edit is already stored, so this records a checkpoint (time, revision, note). With a
+   * survey it first replaces the draft, like replace_survey.
+   */
+  async saveDraftCheckpoint(id: string, opts: { survey?: Survey; note?: string; expectedRevision?: number; actor?: string } = {}): Promise<SurveyRow> {
+    if (opts.survey) await this.saveDraft(id, opts.survey, opts.expectedRevision);
+    return this.tx(async (q) => {
+      const row = await this.getSurveyRow(id, q);
+      if (!opts.survey && opts.expectedRevision !== undefined && opts.expectedRevision !== row.revision) throw new StoreError(`Survey '${id}' changed (revision ${row.revision}, you had ${opts.expectedRevision}). Reload and retry.`, "conflict");
+      await q.updateTable("surveys").set({ draft_saved_at: now(), draft_saved_revision: row.revision, draft_note: opts.note ?? null }).where("id", "=", id).execute();
+      await this.event(q, id, opts.actor ?? "system", "save_draft", null, null, opts.note ? `revision ${row.revision}: ${opts.note}` : `revision ${row.revision}`);
+      return this.getSurveyRow(id, q);
+    });
+  }
+
+  /** Whether the draft differs from the live version, and how (null when never published). */
+  async draftChanges(id: string): Promise<SurveyDiff | null> {
+    const { row, survey } = await this.getDraft(id);
+    if (row.publishedVersion === null) return null;
+    const live = await this.getPublished(id, row.publishedVersion);
+    return compareSurveys(live.survey, survey);
+  }
+
+  /** Compare two versions; a or b may be "draft" or "live". */
+  async compareVersions(id: string, a: number | "draft" | "live", b: number | "draft" | "live"): Promise<SurveyDiff & { from: number | "draft"; to: number | "draft" }> {
+    const load = async (v: number | "draft" | "live") => {
+      if (v === "draft") return { label: "draft" as const, survey: (await this.getDraft(id)).survey };
+      const p = await this.getPublished(id, v === "live" ? undefined : v);
+      return { label: p.version, survey: p.survey };
+    };
+    const [A, B] = [await load(a), await load(b)];
+    return { from: A.label, to: B.label, ...compareSurveys(A.survey, B.survey) };
   }
 
   async getPublished(id: string, version?: number, q: Q = this.db): Promise<{ version: number; survey: Survey }> {
@@ -388,9 +557,27 @@ export class Store {
     return { version: v, survey: JSON.parse(String(r.survey_json)) as Survey };
   }
 
-  async listVersions(id: string): Promise<{ version: number; publishedAt: string; note: string | null }[]> {
-    const rows = await this.db.selectFrom("survey_versions").select(["version", "published_at", "note"]).where("survey_id", "=", id).orderBy("version").execute();
-    return rows.map((r) => ({ version: Number(r.version), publishedAt: String(r.published_at), note: str(r.note) }));
+  /** Published versions, oldest first, with who published them, which one is live and how many responses each has. */
+  async listVersions(id: string): Promise<VersionRow[]> {
+    const row = await this.getSurveyRow(id).catch(() => null);
+    if (!row) return [];
+    const rows = await this.db.selectFrom("survey_versions").select(["version", "published_at", "note", "published_by", "source"]).where("survey_id", "=", id).orderBy("version").execute();
+    const counts = await this.responseCountsByVersion(id);
+    return rows.map((r) => ({
+      version: Number(r.version),
+      publishedAt: String(r.published_at),
+      note: str(r.note),
+      publishedBy: str(r.published_by),
+      source: str(r.source),
+      live: row.publishedVersion === Number(r.version) && row.status !== "draft",
+      responses: counts[Number(r.version)] ?? 0,
+    }));
+  }
+
+  /** Responses (any status) per version. */
+  async responseCountsByVersion(id: string): Promise<Record<number, number>> {
+    const rows = await this.db.selectFrom("responses").select((eb) => ["version", eb.fn.countAll().as("n")]).where("survey_id", "=", id).groupBy("version").execute();
+    return Object.fromEntries(rows.map((r) => [Number(r.version), Number(r.n)]));
   }
 
   async setStatus(id: string, status: SurveyStatus): Promise<SurveyRow> {
@@ -419,6 +606,7 @@ export class Store {
       await q.deleteFrom("survey_links").where("survey_id", "=", id).execute();
       await q.deleteFrom("responses").where("survey_id", "=", id).execute();
       await q.deleteFrom("survey_versions").where("survey_id", "=", id).execute();
+      await q.deleteFrom("survey_events").where("survey_id", "=", id).execute();
       await q.deleteFrom("surveys").where("id", "=", id).execute();
       return { responses: Number(n?.n ?? 0) };
     });
@@ -564,9 +752,10 @@ export class Store {
   }
 
   /** Responses in start order. since/until filter on the last change (updated_at), until is exclusive. */
-  async listResponses(surveyId: string, opts: { status?: ResponseStatus[]; since?: string; until?: string; limit?: number; offset?: number } = {}): Promise<StoredResponse[]> {
+  async listResponses(surveyId: string, opts: { status?: ResponseStatus[]; since?: string; until?: string; limit?: number; offset?: number; versions?: number[] } = {}): Promise<StoredResponse[]> {
     let qb = this.db.selectFrom("responses").selectAll().where("survey_id", "=", surveyId);
     if (opts.status?.length) qb = qb.where("status", "in", opts.status);
+    if (opts.versions?.length) qb = qb.where("version", "in", opts.versions);
     if (opts.since) qb = qb.where("updated_at", ">=", opts.since);
     if (opts.until) qb = qb.where("updated_at", "<", opts.until);
     const rows = await this.page(qb.orderBy("started_at").orderBy("id"), opts.limit ?? 1_000_000, opts.offset ?? 0).execute();
@@ -691,6 +880,12 @@ export class Store {
   async addMailAccount(a: { name: string; provider: string; fromEmail: string; fromName?: string; replyTo?: string; config: unknown; ratePerMinute?: number; dailyLimit?: number; isDefault?: boolean }): Promise<string> {
     const id = randomUUID();
     const enc = this.requireSecrets().encrypt(a.config);
+    // Defaults from Admin > Email for what the caller leaves out.
+    const dailyDefault = await this.setting<number>("email.defaultDailyLimit");
+    const fromName = a.fromName ?? ((await this.setting<string>("email.defaultFromName")) || undefined);
+    const replyTo = a.replyTo ?? ((await this.setting<string>("email.defaultReplyTo")) || undefined);
+    const ratePerMinute = a.ratePerMinute ?? (await this.setting<number>("email.defaultRatePerMinute"));
+    const dailyLimit = a.dailyLimit ?? (dailyDefault > 0 ? dailyDefault : undefined);
     await this.tx(async (q) => {
       if (a.isDefault) await q.updateTable("mail_accounts").set({ is_default: 0 }).execute();
       await q
@@ -700,11 +895,11 @@ export class Store {
           name: a.name,
           provider: a.provider,
           from_email: a.fromEmail,
-          from_name: a.fromName ?? null,
-          reply_to: a.replyTo ?? null,
+          from_name: fromName ?? null,
+          reply_to: replyTo ?? null,
           config_enc: enc,
-          rate_per_minute: a.ratePerMinute ?? 20,
-          daily_limit: a.dailyLimit ?? null,
+          rate_per_minute: ratePerMinute,
+          daily_limit: dailyLimit ?? null,
           is_default: a.isDefault ? 1 : 0,
           created_at: now(),
         })
@@ -1398,7 +1593,7 @@ export class Store {
 
   async createUser(u: { email: string; name?: string; role: UserRole; password: string }): Promise<UserRow> {
     const email = normEmail(u.email);
-    checkPassword(u.password);
+    await this.checkPassword(u.password);
     const name = normName(u.name);
     if (!USER_ROLES.includes(u.role)) throw new StoreError(`Role must be one of ${USER_ROLES.join(", ")}`);
     if (await this.db.selectFrom("users").select("id").where("email", "=", email).executeTakeFirst()) throw new StoreError(`A user with email ${email} already exists`, "conflict");
@@ -1412,6 +1607,7 @@ export class Store {
 
   /** Change name, role, disabled or password. The last active admin can't be demoted or disabled. */
   async updateUser(id: string, patch: { name?: string | null; role?: UserRole; disabled?: boolean; password?: string; email?: string }): Promise<UserRow> {
+    if (patch.password !== undefined) await this.checkPassword(patch.password); // reads settings: outside the transaction
     return this.tx(async (q) => {
       const cur = await this.getUser(id, q);
       if (patch.role && !USER_ROLES.includes(patch.role)) throw new StoreError(`Role must be one of ${USER_ROLES.join(", ")}`);
@@ -1428,7 +1624,6 @@ export class Store {
         set.email = email;
       }
       if (patch.password !== undefined) {
-        checkPassword(patch.password);
         set.password_hash = await hashPassword(patch.password);
       }
       if (Object.keys(set).length) await q.updateTable("users").set(set).where("id", "=", id).execute();
@@ -1464,9 +1659,10 @@ export class Store {
   }
 
   /** A new session; returns the token for the cookie (the database keeps only its hash). */
-  async createSession(userId: string, ttlHours = 24 * 7): Promise<{ token: string; expiresAt: string }> {
+  async createSession(userId: string, ttlHours?: number): Promise<{ token: string; expiresAt: string }> {
     const token = randomBytes(32).toString("base64url");
-    const expiresAt = new Date(Date.now() + ttlHours * 3_600_000).toISOString();
+    const hours = ttlHours ?? (await this.setting<number>("security.sessionHours"));
+    const expiresAt = new Date(Date.now() + hours * 3_600_000).toISOString();
     await this.db.insertInto("sessions").values({ id: tokenHash(token), user_id: userId, created_at: now(), expires_at: expiresAt }).execute();
     // Housekeeping: drop expired sessions.
     await this.db.deleteFrom("sessions").where("expires_at", "<", new Date().toISOString()).execute();
@@ -1484,5 +1680,276 @@ export class Store {
 
   async deleteSession(token: string): Promise<void> {
     await this.db.deleteFrom("sessions").where("id", "=", tokenHash(token)).execute();
+  }
+
+  // -------------------------------------------------------------------------
+  // Instance settings (admin dashboard). Effective value: env > database > default.
+  // -------------------------------------------------------------------------
+
+  /** Environment used for setting overrides (process.env; tests replace it). */
+  env: Record<string, string | undefined> = process.env;
+  private settingsCache: { at: number; rows: Map<string, { value: unknown; updatedAt: string; updatedBy: string | null }> } | null = null;
+
+  private async settingRows(): Promise<Map<string, { value: unknown; updatedAt: string; updatedBy: string | null }>> {
+    // Two processes (API and MCP) can share a database, so the cache is short.
+    if (this.settingsCache && Date.now() - this.settingsCache.at < 2000) return this.settingsCache.rows;
+    const rows = await this.db.selectFrom("settings").selectAll().execute();
+    const map = new Map(rows.map((r) => [String(r.setting_key), { value: parse<unknown>(r.value_json, null), updatedAt: String(r.updated_at), updatedBy: str(r.updated_by) }]));
+    this.settingsCache = { at: Date.now(), rows: map };
+    return map;
+  }
+
+  /** The value in use for a setting. Secrets come back decrypted (server-side use only). */
+  async setting<T = unknown>(key: string): Promise<T> {
+    const def = SETTING_BY_KEY.get(key);
+    if (!def) throw new StoreError(`Unknown setting '${key}'`, "not_found");
+    const env = this.env[envName(def)];
+    if (env !== undefined && env !== "") return fromEnv(def, env) as T;
+    const row = (await this.settingRows()).get(key);
+    if (row === undefined) return def.default as T;
+    if (def.secret) {
+      const enc = (row.value as { enc?: string } | null)?.enc;
+      return (enc && this.secrets ? this.secrets.decrypt<string>(enc) : "") as T;
+    }
+    return row.value as T;
+  }
+
+  /** Settings for the admin pages and tools: secrets masked, with where each value comes from. */
+  async listSettings(opts: { group?: SettingGroup; publicOnly?: boolean } = {}): Promise<SettingView[]> {
+    const rows = await this.settingRows();
+    return SETTINGS.filter((d) => (!opts.group || d.group === opts.group) && (!opts.publicOnly || d.public)).map((d) => {
+      const env = this.env[envName(d)];
+      const row = rows.get(d.key);
+      const source: SettingView["source"] = env !== undefined && env !== "" ? "env" : row ? "database" : "default";
+      const raw = source === "env" ? fromEnv(d, env!) : source === "database" ? row!.value : d.default;
+      const isSet = d.secret ? source !== "default" : undefined;
+      return {
+        key: d.key,
+        group: d.group,
+        label: d.label,
+        type: d.type,
+        ...(d.help ? { help: d.help } : {}),
+        ...(d.options ? { options: d.options } : {}),
+        ...(d.min !== undefined ? { min: d.min } : {}),
+        ...(d.max !== undefined ? { max: d.max } : {}),
+        secret: !!d.secret,
+        value: d.secret ? (isSet ? "••••••••" : "") : raw,
+        default: d.secret ? "" : d.default,
+        source,
+        env: envName(d),
+        ...(d.secret ? { isSet } : {}),
+        updatedAt: row?.updatedAt ?? null,
+        updatedBy: row?.updatedBy ?? null,
+      };
+    });
+  }
+
+  /**
+   * Change settings: { key: value }. null puts a setting back to its default. Settings set by an environment
+   * variable can't be changed here. Secret values are encrypted (needs WEXMIRA_SECRET); "" clears them.
+   */
+  async updateSettings(patch: Record<string, unknown>, actor = "system"): Promise<{ changed: string[] }> {
+    const writes: { key: string; value: unknown; delete: boolean }[] = [];
+    const problems: string[] = [];
+    for (const [key, v] of Object.entries(patch)) {
+      const def = SETTING_BY_KEY.get(key);
+      if (!def) {
+        problems.push(`Unknown setting '${key}'`);
+        continue;
+      }
+      const env = this.env[envName(def)];
+      if (env !== undefined && env !== "") {
+        problems.push(`${key} is set by the environment variable ${envName(def)}; change it there`);
+        continue;
+      }
+      if (v === null || (def.secret && v === "")) {
+        writes.push({ key, value: null, delete: true });
+        continue;
+      }
+      const c = checkSetting(def, v);
+      if ("error" in c) {
+        problems.push(c.error);
+        continue;
+      }
+      writes.push({ key, value: def.secret ? { enc: this.requireSecrets().encrypt(c.value) } : c.value, delete: false });
+    }
+    if (problems.length) throw new StoreError(problems.join("; "), "invalid", problems);
+    const t = now();
+    await this.tx(async (q) => {
+      for (const w of writes) {
+        await q.deleteFrom("settings").where("setting_key", "=", w.key).execute();
+        if (!w.delete) await q.insertInto("settings").values({ setting_key: w.key, value_json: JSON.stringify(w.value), updated_at: t, updated_by: actor }).execute();
+      }
+      const shown = Object.fromEntries(writes.map((w) => [w.key, SETTING_BY_KEY.get(w.key)!.secret ? (w.delete ? "(cleared)" : "(changed)") : w.delete ? "(default)" : w.value]));
+      if (writes.length) await this.audit(actor, "update_settings", writes.map((w) => w.key).join(", ").slice(0, 900), shown, q);
+    });
+    this.settingsCache = null;
+    return { changed: writes.map((w) => w.key) };
+  }
+
+  /** Password rules from the security settings. */
+  async checkPassword(p: string): Promise<void> {
+    const min = await this.setting<number>("security.passwordMinLength");
+    if (p.length < min) throw new StoreError(`Passwords need at least ${min} characters`);
+    if (p.length > USER_LIMITS.password) throw new StoreError(`Passwords can have at most ${USER_LIMITS.password} characters`);
+    if ((await this.setting<boolean>("security.passwordRequireMixed")) && !(/\p{L}/u.test(p) && /\p{N}/u.test(p))) throw new StoreError("Passwords need both letters and digits");
+  }
+
+  // -------------------------------------------------------------------------
+  // API keys (HTTP API) and MCP access tokens (the /mcp endpoint). Only a hash is stored.
+  // -------------------------------------------------------------------------
+
+  private tokenRow(r: Row): ApiTokenRow {
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      kind: (str(r.kind) ?? "api") as ApiTokenRow["kind"],
+      role: (str(r.role) ?? "admin") as UserRole,
+      prefix: str(r.prefix),
+      createdAt: String(r.created_at),
+      createdBy: str(r.created_by),
+      lastUsedAt: str(r.last_used_at),
+      expiresAt: str(r.expires_at),
+      revokedAt: str(r.revoked_at),
+    };
+  }
+
+  /** A new token; the plain token is returned once and never stored. */
+  async createApiToken(t: { name: string; kind: "api" | "mcp"; role: UserRole; expiresAt?: string | null; createdBy?: string }): Promise<{ token: string; row: ApiTokenRow }> {
+    const name = t.name.trim();
+    if (!name || name.length > 120) throw new StoreError("Give the token a name (up to 120 characters)");
+    if (!USER_ROLES.includes(t.role)) throw new StoreError(`Role must be one of ${USER_ROLES.join(", ")}`);
+    if (t.kind !== "api" && t.kind !== "mcp") throw new StoreError("kind must be api or mcp");
+    if (t.expiresAt && (Number.isNaN(Date.parse(t.expiresAt)) || Date.parse(t.expiresAt) <= Date.now())) throw new StoreError("expiresAt must be a future date");
+    const token = `wx${t.kind === "mcp" ? "m" : "k"}_${randomBytes(24).toString("base64url")}`;
+    const id = randomUUID();
+    await this.db
+      .insertInto("api_keys")
+      .values({
+        id,
+        name,
+        key_hash: tokenHash(token),
+        scopes: "all",
+        kind: t.kind,
+        role: t.role,
+        prefix: token.slice(0, 10),
+        created_at: now(),
+        created_by: t.createdBy ?? null,
+        expires_at: t.expiresAt ? new Date(t.expiresAt).toISOString() : null,
+      })
+      .execute();
+    const row = await this.db.selectFrom("api_keys").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+    return { token, row: this.tokenRow(row) };
+  }
+
+  async listApiTokens(opts: { kind?: "api" | "mcp"; includeRevoked?: boolean } = {}): Promise<ApiTokenRow[]> {
+    let qb = this.db.selectFrom("api_keys").selectAll();
+    if (opts.kind === "mcp") qb = qb.where("kind", "=", "mcp");
+    if (opts.kind === "api") qb = qb.where((eb) => eb.or([eb("kind", "=", "api"), eb("kind", "is", null)]));
+    if (!opts.includeRevoked) qb = qb.where("revoked_at", "is", null);
+    return (await qb.orderBy("created_at", "desc").execute()).map((r) => this.tokenRow(r));
+  }
+
+  async revokeApiToken(id: string): Promise<ApiTokenRow> {
+    const r = await this.db.updateTable("api_keys").set({ revoked_at: now() }).where("id", "=", id).where("revoked_at", "is", null).executeTakeFirst();
+    if (Number(r.numUpdatedRows) === 0) throw new StoreError(`No active token '${id}'`, "not_found");
+    return this.tokenRow(await this.db.selectFrom("api_keys").selectAll().where("id", "=", id).executeTakeFirstOrThrow());
+  }
+
+  /** The token's row when it is valid (known, not revoked, not expired); records when it was last used. */
+  async tokenCaller(token: string, kind?: "api" | "mcp"): Promise<ApiTokenRow | null> {
+    if (!/^wx[km]_[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
+    const r = await this.db.selectFrom("api_keys").selectAll().where("key_hash", "=", tokenHash(token)).executeTakeFirst();
+    if (!r) return null;
+    const row = this.tokenRow(r);
+    if (row.revokedAt || (row.expiresAt && row.expiresAt <= new Date().toISOString()) || (kind && row.kind !== kind)) return null;
+    // Write "last used" at most once a minute per token.
+    if (!row.lastUsedAt || Date.now() - Date.parse(row.lastUsedAt) > 60_000) await this.db.updateTable("api_keys").set({ last_used_at: new Date().toISOString() }).where("id", "=", row.id).execute();
+    return row;
+  }
+
+  // -------------------------------------------------------------------------
+  // Admin overview, health numbers and the audit log
+  // -------------------------------------------------------------------------
+
+  private async count(table: string, where?: (qb: any) => any): Promise<number> {
+    let qb: any = this.db.selectFrom(table).select((eb: any) => eb.fn.countAll().as("n"));
+    if (where) qb = where(qb);
+    return Number((await qb.executeTakeFirst())?.n ?? 0);
+  }
+
+  /** Key numbers for the admin home page. */
+  async overview(): Promise<AdminOverview> {
+    const byStatus: Record<string, number> = { draft: 0, open: 0, closed: 0, archived: 0 };
+    for (const r of await this.db.selectFrom("surveys").select((eb) => ["status", eb.fn.countAll().as("n")]).groupBy("status").execute()) byStatus[String(r.status)] = Number(r.n);
+    const respByStatus: Record<string, number> = { partial: 0, complete: 0, screenout: 0, quota_full: 0 };
+    for (const r of await this.db.selectFrom("responses").select((eb) => ["status", eb.fn.countAll().as("n")]).groupBy("status").execute()) respByStatus[String(r.status)] = Number(r.n);
+    const since = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const top = await this.page(
+      this.db
+        .selectFrom("responses as r")
+        .innerJoin("surveys as s", "s.id", "r.survey_id")
+        .select((eb) => ["s.id", "s.title", "s.status", eb.fn.countAll().as("n")])
+        .where("r.status", "=", "complete")
+        .groupBy(["s.id", "s.title", "s.status"])
+        .orderBy(sql`count(*)`, "desc")
+        .orderBy("s.id"),
+      5,
+    ).execute();
+    // Completes per day for the last 14 days (times are ISO text on every engine: the first 10 characters are the day).
+    const recent = await this.db.selectFrom("responses").select("completed_at").where("status", "=", "complete").where("completed_at", ">=", since(14)).execute();
+    const perDay: Record<string, number> = {};
+    for (let i = 13; i >= 0; i--) perDay[since(i).slice(0, 10)] = 0;
+    for (const r of recent) {
+      const d = String(r.completed_at).slice(0, 10);
+      if (d in perDay) perDay[d]!++;
+    }
+    return {
+      surveys: { total: Object.values(byStatus).reduce((a, b) => a + b, 0), ...byStatus } as AdminOverview["surveys"],
+      versions: await this.count("survey_versions"),
+      responses: {
+        total: Object.values(respByStatus).reduce((a, b) => a + b, 0),
+        ...(respByStatus as Record<ResponseStatus, number>),
+        last7Days: await this.count("responses", (qb) => qb.where("status", "=", "complete").where("completed_at", ">=", since(7))),
+        last30Days: await this.count("responses", (qb) => qb.where("status", "=", "complete").where("completed_at", ">=", since(30))),
+        perDay: Object.entries(perDay).map(([day, n]) => ({ day, n })),
+      },
+      emails: await this.queueStats(),
+      contacts: await this.count("contacts"),
+      suppressions: await this.count("suppressions"),
+      users: await this.count("users"),
+      mailAccounts: await this.count("mail_accounts"),
+      tokens: await this.count("api_keys", (qb) => qb.where("revoked_at", "is", null)),
+      topSurveys: top.map((r) => ({ id: String(r.id), title: String(r.title), status: String(r.status), completes: Number(r.n) })),
+    };
+  }
+
+  /** Rows per table (system health). */
+  async tableCounts(): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const t of ["surveys", "survey_versions", "responses", "contacts", "lists", "campaigns", "email_queue", "suppressions", "users", "sessions", "api_keys", "audit_log", "settings", "survey_events"]) out[t] = await this.count(t);
+    return out;
+  }
+
+  /** The audit log, newest first. search matches actor, action or target (case-insensitive). */
+  async listAudit(opts: { actor?: string; action?: string; search?: string; since?: string; until?: string; limit?: number; offset?: number } = {}): Promise<{ total: number; entries: { id: number; at: string; actor: string; action: string; target: string | null; detail: unknown }[] }> {
+    const base = () => {
+      let qb = this.db.selectFrom("audit_log");
+      if (opts.actor) qb = qb.where("actor", "=", opts.actor);
+      if (opts.action) qb = qb.where("action", "=", opts.action);
+      if (opts.since) qb = qb.where("at", ">=", opts.since);
+      if (opts.until) qb = qb.where("at", "<", opts.until);
+      const s = opts.search?.trim().toLowerCase().replace(/[%_]/g, "");
+      if (s) qb = qb.where((eb) => eb.or(["actor", "action", "target"].map((c) => eb(sql`lower(${sql.ref(c)})`, "like", `%${s}%`))));
+      return qb;
+    };
+    const total = Number((await base().select((eb) => eb.fn.countAll().as("n")).executeTakeFirstOrThrow()).n);
+    const rows = await this.page(base().selectAll().orderBy("at", "desc").orderBy("id", "desc"), Math.min(opts.limit ?? 50, 500), opts.offset ?? 0).execute();
+    return { total, entries: rows.map((r) => ({ id: Number(r.id), at: String(r.at), actor: String(r.actor), action: String(r.action), target: str(r.target), detail: parse(r.detail_json, null) })) };
+  }
+
+  /** Distinct actions in the audit log (for the filter list). */
+  async auditActions(): Promise<string[]> {
+    return (await this.db.selectFrom("audit_log").select("action").distinct().orderBy("action").execute()).map((r) => String(r.action));
   }
 }

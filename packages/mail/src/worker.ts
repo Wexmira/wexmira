@@ -58,6 +58,11 @@ export class MailWorker {
   /** One pass over the queue. Returns counts for logging and tests. */
   async tick(): Promise<{ sent: number; failed: number; deferred: number; suppressed: number }> {
     const out = { sent: 0, failed: 0, deferred: 0, suppressed: 0 };
+    // Admin > Email: "Pause all sending" keeps everything in the queue.
+    if (await this.store.setting<boolean>("email.queuePaused")) return out;
+    const maxAttempts = await this.store.setting<number>("email.maxAttempts");
+    const suppressBounces = await this.store.setting<boolean>("email.suppressHardBounces");
+    const unsubscribeHeaders = await this.store.setting<boolean>("email.listUnsubscribe");
     const rows = await this.store.claimDue(this.opts.batchSize ?? 50);
     const budget = new Map<string, number>();
     for (const row of rows) {
@@ -93,8 +98,7 @@ export class MailWorker {
           html: msg.html,
           text: msg.text,
           headers: {
-            "List-Unsubscribe": `<${l.unsubscribeLink}>`,
-            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+            ...(unsubscribeHeaders ? { "List-Unsubscribe": `<${l.unsubscribeLink}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : {}),
             "X-Wexmira-Token": row.token,
           },
         });
@@ -102,8 +106,8 @@ export class MailWorker {
         out.sent++;
       } catch (err) {
         const permanent = isPermanentError(err);
-        await this.store.markFailed(row.id, err instanceof Error ? err.message : String(err), { permanent });
-        if (permanent && Number((err as { responseCode?: number }).responseCode) === 550) {
+        await this.store.markFailed(row.id, err instanceof Error ? err.message : String(err), { permanent, maxAttempts });
+        if (suppressBounces && permanent && Number((err as { responseCode?: number }).responseCode) === 550) {
           await this.store.suppress(row.toEmail, "bounce", err instanceof Error ? err.message : undefined);
         }
         out.failed++;
