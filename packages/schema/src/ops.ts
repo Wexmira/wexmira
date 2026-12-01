@@ -225,6 +225,10 @@ function renameInDashboards(s: Survey, from: string, to: string): Survey {
     if (out.charts && typeof out.charts === "object") out.charts = Object.fromEntries(Object.entries(out.charts).map(([k, v]) => [id(k), v]));
     if (Array.isArray(out.crosstabs)) out.crosstabs = out.crosstabs.map((c: Record<string, unknown>) => ({ ...c, row: id(c.row), column: id(c.column) }));
     if (Array.isArray(out.npsSegments)) out.npsSegments = out.npsSegments.map((n: Record<string, unknown>) => ({ ...n, nps: id(n.nps), segment: id(n.segment) }));
+    // Layout widgets: question and row are renamed with the other references; column and segment here.
+    const items = (list: unknown): unknown =>
+      Array.isArray(list) ? list.map((i: Record<string, unknown>) => (i && typeof i === "object" ? { ...i, ...("column" in i ? { column: id(i.column) } : {}), ...("segment" in i ? { segment: id(i.segment) } : {}), ...(Array.isArray(i.items) ? { items: items(i.items) } : {}) } : i)) : list;
+    if (out.layout && typeof out.layout === "object") out.layout = { ...(out.layout as Record<string, unknown>), items: items((out.layout as { items?: unknown }).items) };
     return out;
   });
   return { ...s, metadata: { ...s.metadata, dashboards } };
