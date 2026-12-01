@@ -1,6 +1,6 @@
 /**
- * The web app's light/dark mode: "light", "dark" or "system" (follow the
- * device), kept in localStorage and applied as <html data-theme>. Only the
+ * The web app's light/dark mode: "light" (the default), "dark" or "system"
+ * (follow the device), kept in localStorage and applied as <html data-theme>. Only the
  * signed-in app and the sign-in page use it; respondent pages (/s/:id) and
  * the screenshot renderer keep each survey's own theme.
  */
@@ -13,9 +13,9 @@ const media = () => (typeof matchMedia === "function" ? matchMedia("(prefers-col
 export function themePref(): ThemePref {
   try {
     const v = localStorage.getItem(KEY);
-    return v === "light" || v === "dark" ? v : "system";
+    return v === "dark" || v === "system" ? v : "light";
   } catch {
-    return "system";
+    return "light";
   }
 }
 
@@ -35,7 +35,7 @@ const listeners = new Set<(p: ThemePref) => void>();
 
 export function setThemePref(p: ThemePref) {
   try {
-    if (p === "system") localStorage.removeItem(KEY);
+    if (p === "light") localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, p);
   } catch {
     /* private mode: the choice lasts for this page only */
