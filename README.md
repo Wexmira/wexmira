@@ -109,6 +109,17 @@ Editing always changes the survey's **draft** (every edit is saved at once; **Sa
 
 **Admin** (admin role) has: an **overview** (surveys, responses per day, emails, contacts, users, most answered surveys, recent activity, system state); **General** (name, base URL, default language and time zone, brand colour, logo, support email); **Database** (engine, migrations, rows per table, test a connection to SQLite, PostgreSQL, MySQL, MariaDB, SQL Server or CockroachDB, copy all data to it to switch engines, JSON backup download and restore, see [docs/DATABASES.md](docs/DATABASES.md)); **Email** (the queue with filters, retry, cancel, failed list and "pause all sending", mail accounts with SMTP/Gmail settings and a test email, retries, default limits and sender, hard-bounce handling, one-click unsubscribe headers, a bounce webhook); **Users & roles**; **API keys & MCP tokens** (create with a role and expiry, shown once, last used, revoke); **Security** (password length and letters+digits, session lifetime, sign-in lock); **Storage & uploads**; **Exports**; **Themes** (look of new surveys); **Localisation** (languages, date format); the **audit log** (filters, details); **system health** (versions, uptime, database and migrations, queue sizes, memory, disk). The same is available to agents as `get_settings` / `update_settings` (no secrets), `admin_overview`, `system_health`, `list_audit_log`, `test_database_connection`, and as `/api/admin/*`.
 
+### Look and design (pictures, backgrounds, themes, pages)
+
+Agents and people design how a survey looks with the same tools:
+
+- **Media library** (**Media** in the top bar, `upload_image`, `list_media`, `get_media`, `update_media`, `delete_media`, `/api/media`): pictures from a local file (local MCP only), a URL (private and local network addresses refused unless an admin allows them) or base64. PNG, JPEG, GIF, WebP, AVIF and SVG; the type is checked from the bytes, SVGs with scripts, event handlers or outside links are refused, the size limit is **Admin › Settings › Storage** (default 5 MB). Pictures live in the database (backups and database copies include them) and are served publicly at `/media/<id>/<name>` with a sandboxing Content-Security-Policy. Deleting a picture that a draft or a published version still shows is refused unless forced.
+- **Theme** tab (`update_survey_theme`, `apply_theme`, `create_theme`, `list_themes`, `update_theme`, `delete_theme`): colours (primary, page, text, card, muted, border, field, button text, error), **mode** light, dark or **auto** (follows the respondent's device) with separate dark-mode colours, fonts (plus Google/Bunny web fonts), font size, corner radius, spacing, card width and shadow, buttons (filled, outline, soft, pill, upper case, full width), progress bar (bar, steps, text; top or bottom), **background** (colour, gradient, picture with position, fit, blur, opacity, overlay), logo, header band, footer with links, and **custom CSS** in a sandbox (every rule scoped to the survey; `@import`, outside `url()`, `expression()`, `javascript:`, `position: fixed` and CSS escapes refused). 7 built-in themes; save your own and reuse them. **Design templates** (`save_design_template`, `apply_design_template`) carry the theme with the welcome, end and closed pages to other surveys.
+- **Screens** tab (`design_welcome_page`, `design_end_page`, `design_closed_page`, `set_background`, `set_question_image`, `set_option_image`): welcome page (standard, centred or split layout), thank-you, screenout and **quota-full** end pages, and a **closed page** (shown when the survey is closed, past its close date or at its limit), each with a hero picture, rich **content blocks** (heading, text, image, button, divider, spacer, countdown to a date), link buttons, its own background, and for end pages a redirect with a "Taking you on in N s" countdown. Pages get their own backgrounds, questions a header picture (above, below, left, right), image-picker answers their pictures.
+- **Check the result**: `preview_survey_screenshot` returns a PNG (an MCP image the agent can look at) of any screen: welcome, a page, an end page or the closed page, draft, live or any version, desktop or phone, light or dark, in any of the survey's languages; with `format: "html"` also the rendered page as one stand-alone HTML file. It renders the real respondent page in headless Chrome. REST: `/api/surveys/:id/preview.png` and `/preview.html`. `npm run look:demo` renders a designed sample survey this way.
+
+Every look change is a **draft edit** like any other: respondents see it after **Publish**, `compare_versions` lists theme and page changes, and `restore_version` rolls them back.
+
 ### Roles
 
 | Role | Can |
@@ -133,6 +144,18 @@ The UI has no survey logic of its own: every action is a call to `/api/tools/<na
 Tables are created and migrated automatically. `npm run db:check` tests a connection; **Admin › Database** (or `npm run db:copy -- <url>`) copies everything to another engine and makes JSON backups; `npm run test:engines` runs the storage and MCP tests on every engine in throwaway Docker containers. Not supported: Oracle, MongoDB, D1/libSQL (yet). Details: [docs/DATABASES.md](docs/DATABASES.md).
 
 ## Screenshots
+
+### Survey look (1 Dec 2026)
+
+The respondent screens are real `preview_survey_screenshot` renders of a designed sample survey (`npm run look:demo`); the designer pages come from the browser test (`apps/web/tests/look.test.mjs`).
+
+| | |
+|---|---|
+| ![Welcome](docs/screenshots/look-welcome.png) Welcome page: split layout with a hero picture, logo and header, gradient background, footer links. | ![Page](docs/screenshots/look-page.png) A page: step progress bar, question picture on the right, image-picker answers. |
+| ![Thank-you](docs/screenshots/look-thanks.png) Thank-you page with a code, a link button and the redirect countdown. | ![Quota full](docs/screenshots/look-quota-full.png) Quota-full end page with the picture as its background. |
+| ![Closed](docs/screenshots/look-closed.png) Closed page with a countdown to the next wave. | ![Phone](docs/screenshots/look-page-mobile.png) The same page on a phone. |
+| ![Theme designer](docs/screenshots/web-theme-designer.png) Theme designer: built-in and saved themes, sections for colours, fonts, layout, background, logo, header and footer, sandboxed custom CSS, live preview. | ![Screens designer](docs/screenshots/web-screens-designer.png) Screens: welcome, end, quota-full and closed pages with content blocks. |
+| ![Media library](docs/screenshots/web-media-library.png) Media library: upload, alt text, size, where each picture is used. | ![Dark](docs/screenshots/look-welcome-dark.png) Mode "auto" on a device set to dark. |
 
 ### Admin dashboard and versions (1 Dec 2026)
 
@@ -162,7 +185,7 @@ Real captures, made by the browser test (`npm run screenshots`) on a fresh SQLit
 | | |
 |---|---|
 | ![MCP session](docs/screenshots/mcp-session.png) An MCP client designs a survey, adds a branching rule, simulates a path and publishes it; the server stores it in PostgreSQL. | ![Tests on every engine](docs/screenshots/tests-engines.png) Storage suite and end-to-end MCP test on PostgreSQL, MySQL, MariaDB, SQL Server and CockroachDB. |
-| ![Connection check](docs/screenshots/db-check.png) `db-check` on all six engines. | ![npm test](docs/screenshots/tests-sqlite.png) `npm test` on SQLite (30 Nov capture, 58 tests then; 131 now), 1 skipped: the server-engine suite, which needs Docker. |
+| ![Connection check](docs/screenshots/db-check.png) `db-check` on all six engines. | ![npm test](docs/screenshots/tests-sqlite.png) `npm test` on SQLite (30 Nov capture, 58 tests then; 169 now), 1 skipped: the server-engine suite, which needs Docker. |
 | ![Survey definition](docs/screenshots/survey-definition.png) A survey definition: welcome page, screener with screen-out, NPS branching, quota and endings. | ![Unsubscribe page](docs/screenshots/api-unsubscribe.png) The API's one-click unsubscribe page (from an invitation token). ![Public survey JSON](docs/screenshots/api-public-survey.png) The public survey endpoint the runner will use. |
 
 The terminal pictures are the commands' real output, rendered unchanged into a terminal frame (long runs are cut where marked).
@@ -183,7 +206,7 @@ The terminal pictures are the commands' real output, rendered unchanged into a t
 
 ## Scripts
 
-`npm start` · `npm run build` · `npm run build:web` · `npm test` · `npm run test:ui` · `npm run screenshots` · `npm run dev:web` · `npm run test:engines` · `npm run db:check` · `npm run db:copy` · `npm run validate -- file.json` · `npm run schema:json` · `npm run docs:tools` · `npm run sample:exports`
+`npm start` · `npm run build` · `npm run build:web` · `npm test` · `npm run test:ui` · `npm run screenshots` · `npm run look:demo` · `npm run dev:web` · `npm run test:engines` · `npm run db:check` · `npm run db:copy` · `npm run validate -- file.json` · `npm run schema:json` · `npm run docs:tools` · `npm run sample:exports`
 
 ## Licence
 

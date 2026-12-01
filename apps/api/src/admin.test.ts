@@ -180,7 +180,7 @@ test("database page: engine, migrations, connection test from fields, backup, co
   assert.ok(!JSON.stringify(r.body).includes("topsecretpw"), "no password in the reply");
   assert.equal(r.body.envLine, "WEXMIRA_DB_URL=postgres://u:***@127.0.0.1:1/wx");
   r = await admin("POST", "/api/admin/database/test", { engine: "sqlite", path: join(dir, "main.db") });
-  assert.deepEqual([r.body.ok, r.body.contents, r.body.migrations.at(-1)], [true, "wexmira", 5]);
+  assert.deepEqual([r.body.ok, r.body.contents, r.body.migrations.at(-1)], [true, "wexmira", 6]);
 
   const backup = await admin("GET", "/api/admin/database/backup");
   assert.match(backup.headers.get("content-disposition")!, /wexmira-backup-.*\.json/);
