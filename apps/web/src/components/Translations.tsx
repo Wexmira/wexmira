@@ -117,11 +117,12 @@ export function Translations() {
               className="row"
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!adding || langs.includes(adding)) return;
-                if (await setLanguages([...langs, adding])) {
-                  setTarget(adding);
-                  setAdding("");
-                }
+                const code = adding;
+                if (!code || langs.includes(code)) return;
+                // Clear the box now (not after the save), so typing the next language isn't wiped by a late reset.
+                setAdding("");
+                if (await setLanguages([...langs, code])) setTarget(code);
+                else setAdding(code);
               }}
             >
               <input list="lang-codes" aria-label="Add language" placeholder="si, ta, fr…" className="w-num" value={adding} onChange={(e) => setAdding(e.target.value.trim())} />

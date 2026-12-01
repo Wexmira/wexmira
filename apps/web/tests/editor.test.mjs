@@ -93,6 +93,7 @@ test("translations: add Sinhala, translate a text, import a CSV; the respondent 
     await page.getByLabel("Add language").fill(l);
     await page.getByRole("button", { name: "Add language" }).click();
     assert.ok(await until(async () => (await get()).survey.languages?.includes(l)));
+    assert.ok(await until(async () => (await page.getByRole("button", { name: `Translate to ${l}` }).count()) === 1));
   }
   assert.deepEqual((await get()).survey.languages, ["en", "ta", "si"]);
   await page.getByRole("button", { name: "Translate to si" }).click();
