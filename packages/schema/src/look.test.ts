@@ -74,6 +74,11 @@ test("theme CSS: colours per mode, auto follows the device, backgrounds layer", 
   assert.equal(themeColors(t, "dark").surfaceColor, "#10171a");
   assert.equal(themeColors({ preset: "dark" }, "dark").backgroundColor, "#0e1016");
   assert.equal(themeVars({ spacing: "compact" }, "light")["--gap"], "12px");
+  // Button text follows the button colour unless the theme sets it (AA contrast on light and dark primaries).
+  assert.equal(themeColors({ primaryColor: "#ffd43b" }, "light").buttonTextColor, "#0e0f1d");
+  assert.equal(themeColors({ primaryColor: "#1f6feb", mode: "auto" }, "dark").buttonTextColor, "#ffffff");
+  assert.equal(themeColors({}, "dark").buttonTextColor, "#0e0f1d");
+  assert.equal(themeColors({ primaryColor: "#ffd43b", buttonTextColor: "#ffffff" }, "light").buttonTextColor, "#ffffff");
   const css = themeCss(t, ".wx-survey");
   assert.match(css, /@media \(prefers-color-scheme: dark\) \{ \.wx-survey \{ [^}]*--card: #10171a/);
   assert.match(css, /\.wx-survey::before \{ [^}]*background-image: url\("\/media\/bg1"\); [^}]*filter: blur\(4px\)/);

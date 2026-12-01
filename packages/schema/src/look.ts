@@ -47,12 +47,35 @@ export function rgba(hex: string, alpha: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${Math.round(alpha * 1000) / 1000})`;
 }
 
+/** Relative luminance of a #rgb / #rrggbb colour (WCAG 2). */
+function luminance(hex: string): number {
+  let h = hex.replace("#", "");
+  if (h.length === 3) h = [...h].map((c) => c + c).join("");
+  const n = parseInt(h.slice(0, 6), 16);
+  const lin = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+}
+
+/** WCAG contrast ratio of two colours. */
+export function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p) as [number, number];
+  return (x + 0.05) / (y + 0.05);
+}
+
+/** White or near-black, whichever reads better on the button colour. */
+export function textOn(background: string): string {
+  return contrast(background, "#ffffff") >= contrast(background, "#0e0f1d") ? "#ffffff" : "#0e0f1d";
+}
+
 /** The colours a theme ends up with in one mode (theme colours over the preset over Wexmira's). */
 export function themeColors(theme: Theme | undefined, mode: "light" | "dark"): Required<Colors> {
   const t = theme ?? {};
   const own: Colors = mode === "dark" && themeMode(t) !== "dark" ? { ...(t.primaryColor ? { primaryColor: t.primaryColor } : {}), ...(t.dark ?? {}) } : { ...pickColors(t), ...(mode === "dark" ? (t.dark ?? {}) : {}) };
   const minimal: Colors = t.preset === "minimal" && mode === "light" ? { backgroundColor: "#ffffff", borderColor: "#e9ecef" } : {};
-  return { ...BASE_COLORS[mode], ...minimal, ...own };
+  const colors = { ...BASE_COLORS[mode], ...minimal, ...own };
+  // Button text the theme doesn't set follows the button colour, so it keeps AA contrast on any primary colour.
+  if (!own.buttonTextColor && /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(colors.primaryColor)) colors.buttonTextColor = textOn(colors.primaryColor);
+  return colors;
 }
 
 function pickColors(t: Theme): Colors {

@@ -7,8 +7,8 @@ import { App } from "./App";
 import { applyThemePref } from "./prefs";
 import "./styles.css";
 
-// The app's light/dark mode before the first paint (respondent pages keep their survey's look).
-if (!/^\/(s\/|__preview)/.test(location.pathname)) applyThemePref();
+// The app's light/dark mode before the first paint (respondent pages and the renderers keep their own look).
+if (!/^\/(s\/|__preview|__dashboard)/.test(location.pathname)) applyThemePref();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

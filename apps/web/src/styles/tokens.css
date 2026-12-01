@@ -16,7 +16,7 @@
   --brand-soft: color-mix(in srgb, var(--brand) 9%, transparent);
   --brand-line: color-mix(in srgb, var(--brand) 32%, transparent);
   --brand-ink: color-mix(in oklab, var(--brand) 88%, black);
-  --on-brand: #fff;
+  --on-brand: var(--on-brand-base, #fff);
 
   /* Neutrals: calm, slightly cool. */
   --bg: #f5f6f9;
