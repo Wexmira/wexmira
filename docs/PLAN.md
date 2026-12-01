@@ -1,6 +1,6 @@
 # Wexmira: plan (v1, 30 Nov 2026)
 
-**For:** Dinuka · **By:** Coder · **Status:** M0 scaffold and M1 format/engine done (30 Nov 2026); first web UI (users and roles, surveys, design editing, preview, responses, results) done 1 Dec 2026, pulled forward from M3/M5/M7 at Dinuka's request (see docs/PROGRESS.md); next is M2
+**For:** Dinuka · **By:** Coder · **Status:** M0 scaffold and M1 format/engine done (30 Nov 2026); first web UI (users and roles, surveys, design editing, preview, responses, results) done 1 Dec 2026, pulled forward from M3/M5/M7 at Dinuka's request; email management, answer collection (respondent page, collection rules, personal links) and export options with web pages done 1 Dec 2026 (see docs/PROGRESS.md); next is the rest of M2
 **Name:** Wexmira (chosen by Dinuka, 30 Nov 2026; npm/GitHub names to be claimed by Dinuka (placeholders/npm-wexmira, see placeholders/CLAIM-NAMES.md); wexmira.com to be registered by Dinuka)
 **Earlier research:** Scout, "Open-source survey platform: build, layer, or skip?" (29 Nov 2026, agent-os documents). Scout advised building only an agent layer on top of Formbricks. Dinuka decided to build our own survey builder anyway, narrowed to a *builder* (not a platform). This plan follows that decision and keeps the scope tight so it stays maintainable.
 
@@ -53,7 +53,7 @@ Panels and panel management, CRM, incentives and payouts, ticketing, in-app/webs
                                ▼
  ┌──────────────┐     ┌──────────────────────┐      ┌───────────────────────┐
  │ apps/web     │     │ packages/mcp         │      │ apps/api              │
- │ Creator      │     │ 81 tools, one per    │      │ public: survey JSON,  │
+ │ Creator      │     │ 83 tools, one per    │      │ public: survey JSON,  │
  │ Runner       │◄───►│ edit operation       │      │ responses, /u/ unsub  │
  │ Dashboard    │ HTTP└──────────┬───────────┘      │ admin: exports, CRUD  │
  └──────┬───────┘                │                  │ + mail worker         │
@@ -114,7 +114,7 @@ Legend: ✅ done (M0 scaffold or M1) · M2–M7 = milestone
 | Preview answers before completing, read-only/display mode | M2 |
 | Multi-language surveys, translated UI strings | ✅ format · M2 runner UI strings (en, si, ta first) |
 | Themes | ✅ format (preset, colours, font, radius, logo) · M2 runner |
-| Partial results, resume later | ✅ API · M2 runner |
+| Partial results, resume later | ✅ API and respondent page (page-by-page saves, resume on the device) |
 | Progress bar, question numbers, back button | ✅ settings · M2 runner |
 | Accessibility (WCAG 2.2 AA), mobile | M2 |
 | Quotas (not in SurveyJS) | ✅ ours |
@@ -130,8 +130,8 @@ Legend: ✅ done (M0 scaffold or M1) · M2–M7 = milestone
 | Theme editor | M3 |
 | Preview / test survey | M3 (+ `simulate_response` paths view) |
 | Undo/redo | M3 (ops are pure, so undo = keep previous docs) |
-| Embed code | M2 |
-| Everything above through MCP | ✅ 81 tools today, grows with each milestone |
+| Embed code | ✅ `get_share_links` / Collect tab (iframe) |
+| Everything above through MCP | ✅ 83 tools today, grows with each milestone |
 
 ### Dashboard (their paid analytics)
 | Feature | Ours |
@@ -157,14 +157,18 @@ Legend: ✅ done (M0 scaffold or M1) · M2–M7 = milestone
 
 ## 5. MCP tools
 
-The current list (81 tools) is generated from code in **docs/MCP-TOOLS.md** (`npm run docs:tools`). Summary:
+The current list (83 tools) is generated from code in **docs/MCP-TOOLS.md** (`npm run docs:tools`). Summary:
 
 - **Survey design (27):** import_surveyjs_json, duplicate_page, duplicate_question, set_randomization, get_translations, set_translation, plus list_surveys, get_survey, get_survey_format, create_survey (title or full JSON), replace_survey, validate_survey, update_survey_settings, set_welcome_page, add_page, update_page, remove_page, move_page, add_question, update_question, remove_question, move_question, rename_id (updates every reference), set_ending (complete / screenout / quota-full pages), remove_ending, set_variable, set_hidden_field.
 - **Routing and quotas (10):** list_logic, add_logic_rule, update_logic_rule, move_logic_rule, remove_logic_rule, set_display_condition, list_quotas (with live progress), set_quota, remove_quota, simulate_response.
 - **Publish, responses, exports (7):** publish_survey, set_survey_status, list_versions, response_summary, list_responses, delete_response, export_responses (csv / xlsx / sav).
 - **Email (14):** list_mail_providers, add_mail_account, list_mail_accounts, test_mail_account, import_contacts, create_campaign, preview_campaign_email, send_campaign (needs `confirm: true`), process_email_queue, email_queue_status, control_campaign (pause/resume/cancel), send_reminders, list_suppressions, suppress_email.
 
-**Planned:** M2 `get_share_links`, `get_embed_code`, `upload_file`; M4 `check_sending_domain` (SPF/DKIM/DMARC), `schedule_campaign`, `connect_gmail_oauth`; M5 `analyze_question`, `crosstab`, `nps_by_segment`, `open_text_table`, `create_dashboard`; M6 `export_pdf`.
+- **Collection (5, 1 Dec 2026):** get_share_links (link, hidden fields, language, embed code, status), set_collection_settings, create_personal_links, list_personal_links, delete_personal_links.
+- **Email management (15, 1 Dec 2026):** update_mail_account, remove_mail_account, list_contact_lists, list_contacts, rename_contact_list, remove_from_list, delete_contact_list, delete_contact, list_campaigns, get_campaign, update_campaign, delete_campaign, retry_failed_emails, cancel_email, unsuppress_email.
+- **Exports (2 more, 1 Dec 2026):** get_codebook, preview_export; export_responses filters by status, dates, questions, language and metadata.
+
+**Planned:** M2 `upload_file`; M4 `check_sending_domain` (SPF/DKIM/DMARC), `schedule_campaign`, `connect_gmail_oauth`; M5 `analyze_question`, `crosstab`, `nps_by_segment`, `open_text_table`, `create_dashboard`; M6 `export_pdf`.
 
 **Safety rules for agents:** tools carry `readOnlyHint` / `destructiveHint`; sending needs `confirm: true` after showing the preview; credentials are write-only; every write goes to the audit log.
 
@@ -230,7 +234,7 @@ Wexmira/
   packages/db       SQLite store: surveys/versions, responses, quotas, contacts, lists, suppressions, mail accounts, campaigns, queue, audit
   packages/exports  codebook → CSV, XLSX, SAV
   packages/mail     provider presets, templates (merge tags), queue worker, RFC 8058 headers
-  packages/mcp      MCP server (stdio), 81 tools
+  packages/mcp      MCP server (stdio), 83 tools
   apps/api          HTTP API (public responses, unsubscribe, exports, sign-in, users, /api/tools = MCP tool handlers) + mail worker
   apps/web          web UI: surveys, design editing, logic/quotas, engine preview, responses, results, users
   scripts/          tool-docs.mjs, sample-exports.mjs

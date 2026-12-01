@@ -70,7 +70,7 @@ The terminal pictures are the commands' real output, rendered unchanged into a t
 | `packages/db` | Store on Kysely for SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, CockroachDB (drafts + versions, responses, quotas, contacts, suppressions, mail accounts, campaigns, email queue, audit log) |
 | `packages/mail` | Provider presets, invitation templates, queue worker with rate limits, retries and RFC 8058 one-click unsubscribe |
 | `packages/exports` | One codebook → CSV, XLSX, SPSS .sav |
-| `packages/mcp` | MCP server, 81 tools ([docs/MCP-TOOLS.md](docs/MCP-TOOLS.md)) |
+| `packages/mcp` | MCP server, 83 tools ([docs/MCP-TOOLS.md](docs/MCP-TOOLS.md)) |
 | `apps/api` | HTTP API: public survey + responses, unsubscribe pages, exports, sign-in and users, `/api/tools/<name>` (the MCP tool handlers), serves the web app |
 | `apps/web` | Web UI (React 19 + Vite): surveys, design, logic and quotas, preview, responses, results, users; browser tests in `apps/web/tests` |
 | `docker/test-dbs.compose.yml` | Throwaway database servers for `npm run test:engines` |

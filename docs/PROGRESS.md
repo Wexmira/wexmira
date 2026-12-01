@@ -139,9 +139,21 @@ Tests: `npm test` 98 (97 pass, 1 skipped: server engines need Docker); `npm run 
 
 **QA chunk 13 (collection):** respondent page on a phone width and desktop: every question type, required/validation messages, back button, reload mid-way (resume), languages (`?lang=si`), hidden fields from the link and from invitations (invitation wins), endings with redirect, closed/limit/close-date/invitation-only/already-answered pages; Collect tab settings against `get_share_links`; personal links (create twice, CSV, withdraw with `delete_personal_links`, a token from another survey); anonymous vs optional vs required (check `contactId` in `list_responses`); embed the iframe code in a local HTML file.
 
-## Next: exports milestone, then M2 (rest of the respondent runner)
+## 1 Dec 2026: exports (CSV, Excel, SPSS) with options, MCP tools and an Export page
 
-Exports (Dinuka's order): CSV, XLSX and SPSS .sav options (status, date range, labels, language, metadata columns) with an Export page and MCP tools. Then the rest of M2: accessibility pass, en/si/ta UI strings, file uploads, Hono, Streamable HTTP MCP at `/mcp` with API keys, choices from REST URLs, input masks, early quota exit in the runner.
+- One set of options everywhere (MCP `export_responses`, the new `preview_export` and `get_codebook`, and the web download `GET /api/surveys/:id/export`): `status`, `since` / `until` (last change; the web page's "To" date includes the whole day), `version`, `language` (variable and value labels in another language), `questions` (a panel id brings its questions; hidden fields and calculated variables always stay), `meta` (response id, status, times, language), `labels` (CSV/XLSX: answer labels instead of codes), CSV `header: labels` (question text as the header row). Bad options are 400 on the web route (unknown status, bad date, unknown question, missing translation, bad format).
+- `get_codebook`: the variables of the file (name, label, type, measure, value labels), identical in all three formats. `preview_export`: count, columns and the first rows.
+- Web: **Export** tab per survey: format cards (CSV, Excel, SPSS), status chips, date range, question picker, metadata, codes/labels, header text, label language, live preview (count, columns, first 5 rows) and the codebook; downloads with the session cookie (viewers too).
+- Checked: the browser test downloads all three; the CSV text, the workbook's three sheets (read with exceljs) and the .sav (read with pyreadstat: column names, row count, value labels) match the options.
+- Databases: storage suite 11/11 and MCP end-to-end 9/9 on PostgreSQL 16 (`npm run test:engines -- --only postgres`; container and volume removed afterwards, the pre-existing postgres:16 image kept). MySQL, MariaDB, SQL Server and CockroachDB were not re-run, to avoid pulling about 4.5 GB of images again (Docker's disk image doesn't shrink without a Docker Desktop stop); migration 4 and the new queries use the same Kysely builders as the earlier migrations.
+
+Tests: `npm test` 101 (100 pass, 1 skipped); `npm run test:ui` 18/18 (`ui.test.mjs` 10, `collect.test.mjs` 8). QA's hand-run suites: `qa-api.test.mjs` 18/18, `qa-ui.test.mjs` 14/14. MCP: 83 tools. Screenshot: `docs/screenshots/web-export.png`.
+
+**QA chunk 14 (exports):** for every question type and status, compare the Export tab's preview, `preview_export`, `get_codebook` and the three downloaded files (open the .sav in PSPP or with pyreadstat; the .xlsx in Excel/LibreOffice); date range edges (time zones, the "To" day), question picks including panels and dynamic panels, labels in si/ta, formula-looking answers (must stay text), empty results, very long texts, the API route's error messages, and the same options through MCP.
+
+## Next: M2 (rest of the respondent runner)
+
+Accessibility pass, en/si/ta UI strings, file uploads, Hono, Streamable HTTP MCP at `/mcp` with API keys, choices from REST URLs, input masks, early quota exit in the runner; then M4's SPSS syntax file and missing values.
 
 ## Work split for the QA agent (Sonnet 5.5)
 
@@ -160,3 +172,4 @@ Each chunk can be tested on its own through the MCP server (`npm run mcp`, tools
 11. **Web UI**: see QA chunk 11 in the 1 Dec entry above.
 12. **Email**: see QA chunk 12 in the 1 Dec email and collection entry above.
 13. **Answer collection**: see QA chunk 13 in the same entry.
+14. **Exports**: see QA chunk 14 in the 1 Dec exports entry above.
