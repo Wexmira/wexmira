@@ -5,7 +5,7 @@
  * engine (runnerState), the same one the server replays every response with.
  */
 import { useMemo, useState, type ReactNode } from "react";
-import { isVisible, newSeed, questionOrder, render, runnerState, type AnswerValue, type Question, type Survey } from "@wexmira/schema";
+import { isVisible, localizeMessage, newSeed, questionOrder, render, runnerState, uiText, type AnswerValue, type Question, type Survey, type UiKey } from "@wexmira/schema";
 import { QuestionInput } from "./QuestionInput";
 
 export interface RunnerInit {
@@ -52,6 +52,8 @@ export function useRunner(survey: Survey, init: RunnerInit = {}, extra: { hidden
     page,
     ending: !page ? survey.endings?.find((e) => e.id === state.ending) : undefined,
     T: (v: Parameters<typeof render>[1]) => render(survey, v, state.ctx),
+    /** A respondent UI string (buttons, messages) in the current language: en, si or ta, else English. */
+    ui: (key: UiKey, vars?: Record<string, string | number>) => uiText(language, key, vars),
     /** Check the current page; returns false (and shows the problems) when something needs attention. */
     check(): boolean {
       const after = runnerState(survey, input, submitted + 1);
@@ -87,7 +89,7 @@ export function RunnerScreen({ r, onNext, busy, endScreen, nextLabel }: { r: Run
   return (
     <>
       {survey.settings?.progressBar !== false && started && (
-        <div className="progress" aria-hidden>
+        <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={page ? progress : 100} aria-label={r.ui("pageOf", { n: state.path.length, total: survey.pages.length })}>
           <div style={{ width: `${page ? progress : 100}%` }} />
         </div>
       )}
@@ -95,9 +97,9 @@ export function RunnerScreen({ r, onNext, busy, endScreen, nextLabel }: { r: Run
         <div className="screen">
           <h2>{T(survey.welcome.title)}</h2>
           {survey.welcome.message && <p>{T(survey.welcome.message)}</p>}
-          {survey.welcome.estimatedMinutes && <p className="muted small">About {survey.welcome.estimatedMinutes} minutes</p>}
+          {survey.welcome.estimatedMinutes && <p className="muted small">{r.ui("aboutMinutes", { n: survey.welcome.estimatedMinutes })}</p>}
           <button className="primary" onClick={() => r.setStarted(true)}>
-            {T(survey.welcome.buttonLabel) || "Start"}
+            {T(survey.welcome.buttonLabel) || r.ui("start")}
           </button>
         </div>
       ) : page ? (
@@ -123,11 +125,11 @@ export function RunnerScreen({ r, onNext, busy, endScreen, nextLabel }: { r: Run
                   r.setSubmitted(submitted - 1);
                 }}
               >
-                Back
+                {r.ui("back")}
               </button>
             )}
             <button className="primary" disabled={busy} onClick={onNext}>
-              {nextLabel ?? "Next"}
+              {nextLabel ?? r.ui("next")}
             </button>
           </div>
         </div>
@@ -164,7 +166,7 @@ function block(r: Runner, q: Question) {
       />
       {issue && (
         <p className="error small" role="alert">
-          {issue.message}
+          {localizeMessage(issue.message, r.language)}
         </p>
       )}
     </div>

@@ -4,7 +4,7 @@
  * engine can check them.
  */
 import type { AnswerValue, Option, Question, RunContext, Survey } from "@wexmira/schema";
-import { choiceOptions, optionOrder, render, type ChoiceQuestion } from "@wexmira/schema";
+import { choiceOptions, optionOrder, render, uiText, type ChoiceQuestion, type UiKey } from "@wexmira/schema";
 
 interface Props {
   survey: Survey;
@@ -22,6 +22,7 @@ const arr = (v: AnswerValue | undefined): string[] => (Array.isArray(v) ? v.map(
 
 export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, onChange, onOther }: Props) {
   const T = (v: Parameters<typeof render>[1]) => render(survey, v, ctx);
+  const ui = (key: UiKey, vars?: Record<string, string | number>) => uiText(ctx.language, key, vars);
   const name = `q-${q.id}`;
 
   const scale = (from: number, to: number, minLabel?: string, maxLabel?: string) => (
@@ -67,8 +68,8 @@ export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, on
         ))}
         {withOther && (
           <label className={picked.includes("other") ? "choice on" : "choice"}>
-            <input type={multiple ? "checkbox" : "radio"} name={name} disabled={disabled} checked={picked.includes("other")} onChange={() => toggle({ id: "other", label: "Other" })} />
-            {T("otherLabel" in cq ? (cq.otherLabel as string | undefined) : undefined) || "Other"}
+            <input type={multiple ? "checkbox" : "radio"} name={name} disabled={disabled} checked={picked.includes("other")} onChange={() => toggle({ id: "other", label: ui("other") })} />
+            {T("otherLabel" in cq ? (cq.otherLabel as string | undefined) : undefined) || ui("other")}
             {picked.includes("other") && <input className="other" aria-label={`Other answer for ${q.id}`} value={other} onChange={(e) => onOther(e.target.value)} />}
           </label>
         )}
@@ -88,7 +89,7 @@ export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, on
     case "rating":
       return scale(q.min ?? 1, q.max ?? 5, T(q.minLabel), T(q.maxLabel));
     case "nps":
-      return scale(0, 10, T(q.minLabel) || "Not at all likely", T(q.maxLabel) || "Extremely likely");
+      return scale(0, 10, T(q.minLabel) || ui("npsMin"), T(q.maxLabel) || ui("npsMax"));
     case "csat":
       return scale(1, q.scale ?? 5, T(q.minLabel), T(q.maxLabel));
     case "ces":
@@ -99,7 +100,7 @@ export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, on
           {[true, false].map((b) => (
             <label key={String(b)} className={value === b ? "choice on" : "choice"}>
               <input type="radio" name={name} disabled={disabled} checked={value === b} onChange={() => onChange(b)} />
-              {b ? T(q.trueLabel) || "Yes" : T(q.falseLabel) || "No"}
+              {b ? T(q.trueLabel) || ui("yes") : T(q.falseLabel) || ui("no")}
             </label>
           ))}
         </div>

@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { runnerState, type Survey } from "@wexmira/schema";
+import { runnerState, uiText, type Survey } from "@wexmira/schema";
 import { RunnerScreen, useRunner, type RunnerInit } from "../components/Runner";
 import { newId } from "../util";
 
@@ -43,26 +43,28 @@ export function Respond() {
       .catch(() => setFail({ status: 0, message: "Could not reach the server. Check your connection and reload." }));
   }, [id, token]);
 
-  if (fail) return <Shell title="Survey">{failText(fail)}</Shell>;
-  if (!data) return <Shell title="Survey"><p className="muted">Loading…</p></Shell>;
+  // Before the survey loads, the page speaks the ?lang= language or the browser's (en, si, ta; else English).
+  const lang = params.get("lang") ?? navigator.language.split("-")[0] ?? "en";
+  if (fail) return <Shell title="Survey">{failText(fail, lang)}</Shell>;
+  if (!data) return <Shell title="Survey"><p className="muted">{uiText(lang, "loading")}</p></Shell>;
   return <Run data={data} id={id} token={token} storageKey={key} params={params} />;
 }
 
-function failText(f: { status: number; message: string }) {
-  if (f.status === 404) return <h2>This survey does not exist</h2>;
+function failText(f: { status: number; message: string }, lang: string) {
+  if (f.status === 404) return <h2>{uiText(lang, "notFound")}</h2>;
   if (f.status === 409) return <h2>{f.message}</h2>;
   if (f.status === 403)
     return (
       <>
-        <h2>This survey is by invitation</h2>
-        <p>Please open it with the personal link you received.</p>
+        <h2>{uiText(lang, "byInvitation")}</h2>
+        <p>{uiText(lang, "byInvitationText")}</p>
       </>
     );
   if (f.status === 410)
     return (
       <>
-        <h2>This survey is closed</h2>
-        <p className="muted">It no longer takes responses. Thank you for your interest.</p>
+        <h2>{uiText(lang, "surveyClosed")}</h2>
+        <p className="muted">{uiText(lang, "surveyClosedText")}</p>
       </>
     );
   return <p className="error">{f.message}</p>;
@@ -115,7 +117,7 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
     const body = await res.json().catch(() => ({}));
     if (res.status === 422) {
       r.setIssues(body.details ?? []);
-      throw new Error("Some answers need attention.");
+      throw new Error(r.ui("needsAttention"));
     }
     if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
     return body as { responseId: string; status: string; ending: string | null };
@@ -159,7 +161,7 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
   return (
     <Shell title={r.T(survey.title)} style={style} logo={theme.logoUrl ? { url: theme.logoUrl, alt: theme.logoAlt ?? "" } : undefined} branding={!theme.hideBranding}>
       {langs.length > 1 && !done && !already && (
-        <select className="lang" value={r.language} onChange={(e) => r.setLanguage(e.target.value)} aria-label="Language">
+        <select className="lang" value={r.language} onChange={(e) => r.setLanguage(e.target.value)} aria-label={r.ui("language")}>
           {langs.map((l) => (
             <option key={l} value={l}>
               {LANG_NAMES[l] ?? l}
@@ -174,20 +176,20 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
       )}
       {already ? (
         <div className="screen end-screen">
-          <h2>You have already answered this survey</h2>
-          <p>Thank you!</p>
+          <h2>{r.ui("alreadyAnswered")}</h2>
+          <p>{r.ui("thankYou")}</p>
         </div>
       ) : (
         <RunnerScreen
           r={r}
           busy={busy}
           onNext={() => void next()}
-          nextLabel={runnerState(survey, r.input, r.submitted + 1).pageId === null ? "Submit" : "Next"}
+          nextLabel={runnerState(survey, r.input, r.submitted + 1).pageId === null ? r.ui("submit") : r.ui("next")}
           endScreen={
             <div className="screen end-screen" role="status">
-              <h2>{end ? r.T(end.title) : "Thank you!"}</h2>
+              <h2>{end ? r.T(end.title) : r.ui("thankYou")}</h2>
               {end?.message && <p>{r.T(end.message)}</p>}
-              {end?.redirectUrl && <p className="muted small">Taking you on…</p>}
+              {end?.redirectUrl && <p className="muted small">{r.ui("redirecting")}</p>}
             </div>
           }
         />
