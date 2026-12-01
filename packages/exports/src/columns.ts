@@ -6,7 +6,7 @@
  * Coding rules (SPSS-friendly, the usual market-research layout):
  * single_choice / dropdown: one numeric column, option value (or 1..n), value labels
  * multiple_choice: one 0/1 column per option (name_optionId), plus _other text
- * ranking: one column per option holding its rank (1 = top)
+ * ranking: one column per option holding its rank (1 = top); top-N: items left out of the top are empty
  * matrix: one column per row (name_rowId), column value (or 1..n); multiple = 0/1 per row x column
  * rating / nps / csat / ces / number: numeric; boolean: 1/0 labelled Yes/No
  * open_text / file_upload: string; date: a date (SPSS DATE11, XLSX date cell)
@@ -17,7 +17,7 @@
  * matrix_dynamic: the same per row slot 1..maxRows (name_1_colId)
  * dynamic_panel: name_count, then every template question per entry slot 1..maxPanels (name_1_questionId...)
  */
-import { allQuestions, choiceOptions, defaultLanguage, isAnswerable, text, type AnswerableQuestion, type Question, type Survey } from "@wexmira/schema";
+import { allQuestions, choiceOptions, defaultLanguage, isAnswerable, rankingLimits, text, type AnswerableQuestion, type Question, type Survey } from "@wexmira/schema";
 
 export type Measure = "nominal" | "ordinal" | "scale";
 
@@ -192,22 +192,25 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
         if (allowOther) cols.push({ name: `${base}_other_text`, label: `${title} - Other (text)`, type: "string", measure: "nominal", get: (r) => r.otherText?.[q.id] ?? null });
         break;
       }
-      case "ranking":
+      case "ranking": {
+        const lim = rankingLimits(q, options.length);
+        const note = lim.mode === "top" ? ` (top ${lim.max}, empty = not ranked)` : "";
         for (const o of options) {
           cols.push({
             name: `${base}_${o.id}`,
-            label: `${title} - rank of ${t(o.label)}`,
+            label: `${title} - rank of ${t(o.label)}${note}`,
             type: "number",
             measure: "ordinal",
             get: (r) => {
               const v = a(r);
               if (!Array.isArray(v)) return null;
               const i = v.indexOf(o.id);
-              return i < 0 ? null : i + 1;
+              return i < 0 || i >= lim.max ? null : i + 1;
             },
           });
         }
         break;
+      }
       case "matrix": {
         const vl = q.columns.map((c, i) => ({ value: code(c.value, i), label: t(c.label) }));
         for (const row of q.rows) {

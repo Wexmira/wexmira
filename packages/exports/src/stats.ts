@@ -3,7 +3,7 @@
  * mean (plus NPS / CSAT / CES scores), matrix row-by-column counts and text
  * samples. Used by the MCP tool response_stats and the web UI's results page.
  */
-import { allQuestions, choiceOptions, defaultLanguage, isAnswerable, staticText, text, type ChoiceQuestion, type Question, type Survey } from "@wexmira/schema";
+import { allQuestions, choiceOptions, defaultLanguage, isAnswerable, rankingLimits, staticText, text, type ChoiceQuestion, type Question, type Survey } from "@wexmira/schema";
 import type { ExportResponse } from "./columns.js";
 
 export interface CountRow {
@@ -27,6 +27,27 @@ export interface QuestionStats {
   matrix?: { columns: { id: string; label: string }[]; rows: { id: string; label: string; counts: Record<string, number> }[] };
   /** text: up to `samples` latest answers. */
   samples?: string[];
+  /** ranking: per item, how many ranked it, its mean rank and how many put it at each position. */
+  ranking?: RankingStats;
+}
+
+export interface RankingStats {
+  /** all: every item ranked; top: only the top `positions` items. */
+  mode: "all" | "top";
+  /** Rank positions counted (the top N, or every item). */
+  positions: number;
+  items: {
+    id: string;
+    label: string;
+    /** Respondents who ranked this item (in top-N, who put it in their top). */
+    ranked: number;
+    /** Mean rank among those who ranked it (1 = top); null when nobody did. */
+    meanRank: number | null;
+    /** byPosition[i] = respondents who put it at rank i + 1. */
+    byPosition: number[];
+    /** Average points per answering respondent: rank 1 earns `positions` points, the last counted rank 1, unranked 0. Higher = preferred. */
+    score: number;
+  }[];
 }
 
 const CHOICE = new Set(["single_choice", "multiple_choice", "dropdown", "tagbox", "image_picker", "ranking"]);
@@ -65,7 +86,9 @@ export function summarize(survey: Survey, responses: ExportResponse[], opts: { l
         const picked = q.type === "ranking" ? [String((v as unknown[])[0])] : Array.isArray(v) ? v.map(String) : [String(v)];
         for (const id of picked) counts.set(id, (counts.get(id) ?? 0) + 1);
       }
-      out.push({ ...base, kind: "choice", counts: [...counts].map(([id, count]) => ({ id, label: options.find((o) => o.id === id)?.label ?? id, count })) });
+      const row: QuestionStats = { ...base, kind: "choice", counts: [...counts].map(([id, count]) => ({ id, label: options.find((o) => o.id === id)?.label ?? id, count })) };
+      if (q.type === "ranking") row.ranking = rankingStats(q, options, values);
+      out.push(row);
       continue;
     }
 
@@ -112,4 +135,26 @@ export function summarize(survey: Survey, responses: ExportResponse[], opts: { l
     out.push({ ...base, kind: "other" });
   }
   return out;
+}
+
+function rankingStats(q: Extract<Question, { type: "ranking" }>, options: { id: string; label: string }[], values: unknown[]): RankingStats {
+  const lim = rankingLimits(q, options.length);
+  const positions = lim.max;
+  const lists = values.filter(Array.isArray).map((v) => (v as unknown[]).map(String));
+  const items = options.map((o) => {
+    const byPosition = Array.from({ length: positions }, () => 0);
+    let sum = 0;
+    let ranked = 0;
+    let points = 0;
+    for (const list of lists) {
+      const i = list.indexOf(o.id);
+      if (i < 0 || i >= positions) continue;
+      byPosition[i]!++;
+      ranked++;
+      sum += i + 1;
+      points += positions - i;
+    }
+    return { id: o.id, label: o.label, ranked, meanRank: ranked ? round(sum / ranked) : null, byPosition, score: lists.length ? round(points / lists.length) : 0 };
+  });
+  return { mode: lim.mode, positions, items };
 }

@@ -4,7 +4,7 @@
  * (no browser); pdf.ts prints the HTML with headless Chrome/Edge, which shapes
  * Sinhala and Tamil correctly.
  */
-import { allQuestions, choiceOptions, defaultLanguage, newContext, pageItems, pipe, text, type AnswerValue, type ChoiceQuestion, type Condition, type Question, type Survey } from "@wexmira/schema";
+import { allQuestions, choiceInstruction, choiceOptions, defaultLanguage, newContext, pageItems, pipe, rankingInstruction, rankingLimits, text, type AnswerValue, type ChoiceQuestion, type Condition, type Question, type Survey } from "@wexmira/schema";
 import type { QuestionAnalysis } from "@wexmira/exports";
 
 export interface PrintOptions {
@@ -101,7 +101,13 @@ function questionHtml(s: Survey, q: Question, lang: string, n: number | null, ro
   const desc = "description" in q && q.description ? `<div class="desc">${T(q.description)}</div>` : "";
   const notes: string[] = [];
   if (routing && "showIf" in q && q.showIf) notes.push(`Ask only if ${esc(conditionWords(q.showIf, s, lang))}`);
-  if (routing && "options" in q && q.type === "multiple_choice") notes.push("Tick all that apply");
+  // Multi-select limits follow minSelect/maxSelect (e.g. "Choose up to 3"), not a fixed text.
+  if ((q.type === "multiple_choice" || q.type === "tagbox" || (q.type === "image_picker" && q.multiple)) && !filled) {
+    const of = choiceOptions(s, q as ChoiceQuestion).length + ("allowOther" in q && q.allowOther ? 1 : 0);
+    const limit = choiceInstruction(lang, q.minSelect, q.maxSelect, of);
+    if (limit) notes.push(esc(limit));
+    else if (routing && q.type === "multiple_choice") notes.push("Tick all that apply");
+  }
   const head = `<div class="q-title">${n !== null ? `<span class="q-no">${n}.</span>` : ""}${title}${req}</div>${desc}${notes.map((x) => `<div class="note">${x}</div>`).join("")}`;
   let body = "";
   const box = (on: boolean, round: boolean) => `<span class="box${round ? " round" : ""}${on ? " on" : ""}"></span>`;
@@ -141,7 +147,12 @@ function questionHtml(s: Survey, q: Question, lang: string, n: number | null, ro
     }
     case "ranking": {
       const order = Array.isArray(value) ? value.map(String) : [];
-      body = `<ul class="opts">${choiceOptions(s, q as ChoiceQuestion).map((o) => `<li class="opt"><span class="pt" style="width:18pt;height:14pt;border:0.8pt solid #333;display:inline-grid;place-items:center;font-size:8pt">${order.includes(o.id) ? order.indexOf(o.id) + 1 : ""}</span><span>${T(o.label)}</span></li>`).join("")}</ul>${!filled ? '<div class="small">Number them 1 (first), 2, 3…</div>' : ""}`;
+      const opts = choiceOptions(s, q as ChoiceQuestion);
+      // The instruction follows the question's "rank how many" setting (all items, or top N).
+      const hint = esc(rankingInstruction(lang, rankingLimits(q, opts.length)));
+      // Filled: ranked items first in rank order, then the unranked ones (top-N) without a number.
+      const shown = filled ? [...order.map((id) => opts.find((o) => o.id === id)).filter((o) => !!o), ...opts.filter((o) => !order.includes(o.id))] : opts;
+      body = `${!filled ? `<div class="small">${hint}</div>` : ""}<ul class="opts">${shown.map((o) => `<li class="opt"><span class="pt" style="width:18pt;height:14pt;border:0.8pt solid #333;display:inline-grid;place-items:center;font-size:8pt">${order.includes(o.id) ? order.indexOf(o.id) + 1 : ""}</span><span>${T(o.label)}</span></li>`).join("")}</ul>`;
       break;
     }
     case "open_text":
@@ -296,7 +307,8 @@ export function resultsHtml(s: Survey, a: { base: number; total: number; questio
       if (q.nps) body += `<div class="kpis"><div class="kpi">NPS<b>${q.nps.value ?? "–"}</b><span class="small">${q.nps.ci ? `95% CI ${q.nps.ci[0]} to ${q.nps.ci[1]}` : ""}</span></div><div class="kpi">Promoters<b>${q.nps.promoters}%</b></div><div class="kpi">Passives<b>${q.nps.passives}%</b></div><div class="kpi">Detractors<b>${q.nps.detractors}%</b></div></div>`;
       if (q.csat) body += `<div class="kpis"><div class="kpi">CSAT<b>${q.csat.value ?? "–"}%</b><span class="small">${q.csat.ci ? `95% CI ${q.csat.ci[0]}–${q.csat.ci[1]}` : ""}</span></div></div>`;
       if (q.numeric?.mean != null && !q.nps) body += `<p class="small">Mean ${q.numeric.mean}${q.numeric.ci ? ` (95% CI ${q.numeric.ci[0]}–${q.numeric.ci[1]})` : ""} · median ${q.numeric.median} · n ${q.numeric.n}</p>`;
-      if (q.counts) body += q.counts.map((c) => bar(c.label, c.percent, `${c.percent}% (${c.count})`)).join("");
+      if (q.ranking) body += rankingTable(q.ranking);
+      else if (q.counts) body += q.counts.map((c) => bar(c.label, c.percent, `${c.percent}% (${c.count})`)).join("");
       if (q.matrix)
         body += `<table class="grid"><thead><tr><th></th>${q.matrix.columns.map((c) => `<th>${esc(c.label)}</th>`).join("")}</tr></thead><tbody>${q.matrix.rows
           .map((r) => {
@@ -312,4 +324,16 @@ export function resultsHtml(s: Survey, a: { base: number; total: number; questio
   const filters = opts.filters?.length ? `<p class="small">Filtered: ${opts.filters.map((f) => esc(conditionWords(f, s, lang))).join("; ")}</p>` : "";
   const kpis = opts.counts ? `<div class="kpis">${Object.entries(opts.counts).map(([k, v]) => `<div class="kpi">${esc(k.replace("_", " "))}<b>${v}</b></div>`).join("")}</div>` : "";
   return doc(`${text(s.title, lang)} – results`, `<h1>${T(s.title)}</h1><p class="meta">Results report · base ${a.base} of ${a.total} responses · ${new Date().toISOString().slice(0, 10)}</p>${filters}${kpis}${qs}`, lang, s.theme?.primaryColor ?? "#3b5bdb");
+}
+
+/** Ranking results: items by score with mean rank and how many put them at each position (top N, or every rank up to 10). */
+function rankingTable(r: NonNullable<QuestionAnalysis["ranking"]>): string {
+  const cols = Math.min(r.positions, 10);
+  const head = Array.from({ length: cols }, (_, i) => `<th>#${i + 1}</th>`).join("");
+  const rows = [...r.items]
+    .sort((a, b) => b.score - a.score)
+    .map((it) => `<tr><td>${esc(it.label)}</td><td>${it.score}</td><td>${it.meanRank ?? "–"}</td><td>${it.ranked}</td>${it.byPosition.slice(0, cols).map((n) => `<td>${n}</td>`).join("")}</tr>`)
+    .join("");
+  const what = r.mode === "top" ? `Top ${r.positions} ranking` : `Full ranking of ${r.positions} items`;
+  return `<p class="small">${what}. Score: rank 1 earns ${r.positions} points, unranked 0, averaged over respondents.</p><table class="grid"><thead><tr><th>Item</th><th>Score</th><th>Mean rank</th><th>Ranked by</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
 }
