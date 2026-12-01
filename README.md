@@ -113,12 +113,21 @@ Editing always changes the survey's **draft** (every edit is saved at once; **Sa
 
 Agents and people design how a survey looks with the same tools:
 
-- **Media library** (**Media** in the top bar, `upload_image`, `list_media`, `get_media`, `update_media`, `delete_media`, `/api/media`): pictures from a local file (local MCP only), a URL (private and local network addresses refused unless an admin allows them) or base64. PNG, JPEG, GIF, WebP, AVIF and SVG; the type is checked from the bytes, SVGs with scripts, event handlers or outside links are refused, the size limit is **Admin › Settings › Storage** (default 5 MB). Pictures live in the database (backups and database copies include them) and are served publicly at `/media/<id>/<name>` with a sandboxing Content-Security-Policy. Deleting a picture that a draft or a published version still shows is refused unless forced.
+- **Media library** (**Media** in the sidebar, `upload_image`, `list_media`, `get_media`, `update_media`, `delete_media`, `/api/media`): pictures from a local file (local MCP only), a URL (private and local network addresses refused unless an admin allows them) or base64. PNG, JPEG, GIF, WebP, AVIF and SVG; the type is checked from the bytes, SVGs with scripts, event handlers or outside links are refused, the size limit is **Admin › Settings › Storage** (default 5 MB). Pictures live in the database (backups and database copies include them) and are served publicly at `/media/<id>/<name>` with a sandboxing Content-Security-Policy. Deleting a picture that a draft or a published version still shows is refused unless forced.
 - **Theme** tab (`update_survey_theme`, `apply_theme`, `create_theme`, `list_themes`, `update_theme`, `delete_theme`): colours (primary, page, text, card, muted, border, field, button text, error), **mode** light, dark or **auto** (follows the respondent's device) with separate dark-mode colours, fonts (plus Google/Bunny web fonts), font size, corner radius, spacing, card width and shadow, buttons (filled, outline, soft, pill, upper case, full width), progress bar (bar, steps, text; top or bottom), **background** (colour, gradient, picture with position, fit, blur, opacity, overlay), logo, header band, footer with links, and **custom CSS** in a sandbox (every rule scoped to the survey; `@import`, outside `url()`, `expression()`, `javascript:`, `position: fixed` and CSS escapes refused). 7 built-in themes; save your own and reuse them. **Design templates** (`save_design_template`, `apply_design_template`) carry the theme with the welcome, end and closed pages to other surveys.
 - **Screens** tab (`design_welcome_page`, `design_end_page`, `design_closed_page`, `set_background`, `set_question_image`, `set_option_image`): welcome page (standard, centred or split layout), thank-you, screenout and **quota-full** end pages, and a **closed page** (shown when the survey is closed, past its close date or at its limit), each with a hero picture, rich **content blocks** (heading, text, image, button, divider, spacer, countdown to a date), link buttons, its own background, and for end pages a redirect with a "Taking you on in N s" countdown. Pages get their own backgrounds, questions a header picture (above, below, left, right), image-picker answers their pictures.
 - **Check the result**: `preview_survey_screenshot` returns a PNG (an MCP image the agent can look at) of any screen: welcome, a page, an end page or the closed page, draft, live or any version, desktop or phone, light or dark, in any of the survey's languages; with `format: "html"` also the rendered page as one stand-alone HTML file. It renders the real respondent page in headless Chrome. REST: `/api/surveys/:id/preview.png` and `/preview.html`. `npm run look:demo` renders a designed sample survey this way.
 
 Every look change is a **draft edit** like any other: respondents see it after **Publish**, `compare_versions` lists theme and page changes, and `restore_version` rolls them back.
+
+### Web app design
+
+The web app has its own design system (`apps/web/src/styles/`: `tokens.css` first, then base, shell, components, charts, survey look and responsive rules). One calm palette with a single indigo accent (the **Brand colour** in Admin › General replaces it; hover, soft and dark-mode shades are derived from it), **Inter** for the interface and **Fraunces** for display headings (both open-licence fonts bundled with the app, nothing loaded from outside), a type scale of 12 / 13 / 14 / 16 / 20 / 26 / 32 px, spacing on an 8 px grid, three radii and soft layered shadows. Icons are [Lucide](https://lucide.dev) (ISC licence).
+
+- **App shell**: a sidebar with icons (an icon rail on tablets, a slide-in menu on phones), a top bar with breadcrumbs, **quick search** (surveys and pages; `Ctrl K` or `/`), the light/dark switch and the signed-in user.
+- **Light and dark mode**: the sun/moon button steps through light, dark and "same as device"; the choice is kept in the browser. Respondent pages are not affected: they always use the survey's own theme.
+- Cards, tables, forms, status pills, tabs, **empty states**, **loading skeletons**, **toasts** (publish, save draft, copied link), drawers and dialogs share the same tokens; charts use a matching palette; transitions are short and switch off with the system's "reduce motion"; every control shows a visible keyboard focus ring and text keeps WCAG AA contrast in both modes.
+- **Default survey look** for respondents: soft serif headings, roomy answer tiles with a clear selected state, 44 px touch targets, a faint glow of the survey colour behind the card, and a matching dark palette for `mode: "auto"` / `"dark"`. Any theme (Theme tab or `update_survey_theme`) overrides it.
 
 ### Dashboards and layouts
 
@@ -157,6 +166,20 @@ Tables are created and migrated automatically. `npm run db:check` tests a connec
 
 ## Screenshots
 
+### Redesigned web app, light and dark (1 Dec 2026)
+
+Made with `npm run screenshots:themes` (a throwaway server with the example survey and 40 sample responses).
+
+| Light | Dark |
+|---|---|
+| ![Surveys, light](docs/screenshots/ui-surveys-light.png) Surveys: create bar, status tabs, search. | ![Surveys, dark](docs/screenshots/ui-surveys-dark.png) The same page in dark mode. |
+| ![Design, light](docs/screenshots/ui-design-light.png) Design: toolbox, canvas, properties; breadcrumbs and survey header with undo, save draft, publish. | ![Design, dark](docs/screenshots/ui-design-dark.png) Design in dark mode. |
+| ![Results, light](docs/screenshots/ui-results-light.png) Results: KPI cards, quotas, a chart per question. | ![Dashboard, dark](docs/screenshots/ui-dashboard-dark.png) Dashboard charts in dark mode. |
+| ![Admin overview, light](docs/screenshots/ui-admin-overview-light.png) Admin overview with the section menu. | ![Admin overview, dark](docs/screenshots/ui-admin-overview-dark.png) Admin overview in dark mode. |
+| ![Theme, light](docs/screenshots/ui-theme-light.png) Theme designer with the live preview. | ![Responses, dark](docs/screenshots/ui-responses-dark.png) Responses in dark mode. |
+| ![Sign in, light](docs/screenshots/ui-sign-in-light.png) Sign-in page. | ![Sign in, dark](docs/screenshots/ui-sign-in-dark.png) Sign-in page in dark mode. |
+| ![Respondent welcome](docs/screenshots/ui-respond-welcome-phone.png) The default survey look on a phone. ![Respondent page](docs/screenshots/ui-respond-page-phone.png) A page with a chosen answer. | ![Respondent dark](docs/screenshots/ui-respond-welcome-dark.png) A survey with `mode: "auto"` on a device set to dark. ![Phone menu](docs/screenshots/ui-menu-phone.png) The app's menu on a phone. |
+
 ### Dashboard layouts (1 Dec 2026)
 
 A dashboard laid out by an agent with the MCP layout tools (`npm run dashboard:demo`), rendered at desktop, tablet and phone width, and the layout editor in the web app:
@@ -180,7 +203,7 @@ The respondent screens are real `preview_survey_screenshot` renders of a designe
 | ![Theme designer](docs/screenshots/web-theme-designer.png) Theme designer: built-in and saved themes, sections for colours, fonts, layout, background, logo, header and footer, sandboxed custom CSS, live preview. | ![Screens designer](docs/screenshots/web-screens-designer.png) Screens: welcome, end, quota-full and closed pages with content blocks. |
 | ![Media library](docs/screenshots/web-media-library.png) Media library: upload, alt text, size, where each picture is used. | ![Dark](docs/screenshots/look-welcome-dark.png) Mode "auto" on a device set to dark. |
 
-### Admin dashboard and versions (1 Dec 2026)
+### Admin dashboard and versions (1 Dec 2026, before the redesign)
 
 Real captures from the browser tests (`apps/web/tests/admin.test.mjs`, `versions.test.mjs`) and from the local instance with the Brightcart sample survey.
 
@@ -192,7 +215,7 @@ Real captures from the browser tests (`apps/web/tests/admin.test.mjs`, `versions
 | ![Versions](docs/screenshots/web-versions.png) Versions: the draft, every published version with responses, make live, preview, restore, history. | ![Compare](docs/screenshots/web-versions-compare.png) Compare live vs draft, field by field. |
 | ![Health](docs/screenshots/web-admin-health.png) System health. | ![Brightcart versions](docs/screenshots/sample-brightcart-versions.png) The Brightcart sample survey's version history on the local instance. |
 
-### Web UI (1 Dec 2026)
+### Web UI (1 Dec 2026, before the redesign)
 
 Real captures, made by the browser test (`npm run screenshots`) on a fresh SQLite database with the example CX survey and 40 test respondents.
 
@@ -229,7 +252,7 @@ The terminal pictures are the commands' real output, rendered unchanged into a t
 
 ## Scripts
 
-`npm start` · `npm run build` · `npm run build:web` · `npm test` · `npm run test:ui` · `npm run screenshots` · `npm run look:demo` · `npm run dashboard:demo` · `npm run dev:web` · `npm run test:engines` · `npm run db:check` · `npm run db:copy` · `npm run validate -- file.json` · `npm run schema:json` · `npm run docs:tools` · `npm run sample:exports`
+`npm start` · `npm run build` · `npm run build:web` · `npm test` · `npm run test:ui` · `npm run screenshots` · `npm run screenshots:themes` · `npm run look:demo` · `npm run dashboard:demo` · `npm run dev:web` · `npm run test:engines` · `npm run db:check` · `npm run db:copy` · `npm run validate -- file.json` · `npm run schema:json` · `npm run docs:tools` · `npm run sample:exports`
 
 ## Licence
 
