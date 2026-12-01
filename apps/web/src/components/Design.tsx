@@ -3,41 +3,31 @@
  * options, and end pages. Editors can change titles, texts, options and
  * required flags, add, move, duplicate and remove questions and pages.
  * Every change is one Wexmira tool call (the same as over MCP).
+ * Creator layout: toolbox (every type, click or drag), the canvas (select a
+ * question or page, drag to move) and a property panel with every field.
  */
-import { useState } from "react";
-import type { Option, Page, Question, Survey } from "@wexmira/schema";
+import { createContext, useContext, useState } from "react";
+import { QUESTION_TYPES, ops, type Option, type Page, type Question, type QuestionType, type Survey } from "@wexmira/schema";
 import { useSurvey } from "../pages/SurveyDetail";
 import { conditionText, freeId, lt, setLt } from "../util";
 import { InlineText } from "./InlineText";
+import { Properties, type Selection } from "./creator/Properties";
+import { DRAG_QUESTION, DRAG_TYPE, TYPE_LABELS, Toolbox } from "./creator/Toolbox";
 
-const NEW_TYPES: { type: string; label: string }[] = [
-  { type: "single_choice", label: "Single choice" },
-  { type: "multiple_choice", label: "Multiple choice" },
-  { type: "dropdown", label: "Dropdown" },
-  { type: "open_text", label: "Text" },
-  { type: "rating", label: "Rating" },
-  { type: "nps", label: "NPS (0-10)" },
-  { type: "csat", label: "CSAT" },
-  { type: "boolean", label: "Yes / no" },
-  { type: "date", label: "Date" },
-  { type: "matrix", label: "Matrix" },
-  { type: "ranking", label: "Ranking" },
-  { type: "statement", label: "Statement (text only)" },
-];
+const NEW_TYPES = QUESTION_TYPES.map((type) => ({ type, label: TYPE_LABELS[type] }));
 
-function newQuestion(survey: Survey, type: string, title: string): Record<string, unknown> {
-  const q: Record<string, unknown> = { id: freeId(survey, "q"), type, title };
-  if (["single_choice", "multiple_choice", "dropdown", "ranking"].includes(type))
-    q.options = [
-      { id: "opt1", label: "Option 1" },
-      { id: "opt2", label: "Option 2" },
-    ];
-  if (type === "matrix") {
-    q.rows = [{ id: "row1", label: "Row 1" }];
-    q.columns = [1, 2, 3, 4, 5].map((n) => ({ id: `c${n}`, label: String(n), value: n }));
-  }
-  return q;
+function newQuestion(survey: Survey, type: string, title: string): Question {
+  return ops.questionTemplate(survey, type as QuestionType, { title });
 }
+
+/** Selection and drag-and-drop shared by the canvas, toolbox and property panel. */
+interface CreatorCtx {
+  selected: Selection;
+  select: (s: Selection) => void;
+  /** Drop a toolbox type or a dragged question into a container at an index. */
+  drop: (e: React.DragEvent, containerId: string, index?: number) => void;
+}
+const CreatorContext = createContext<CreatorCtx>({ selected: null, select: () => {}, drop: () => {} });
 
 const NOT_ANSWERABLE = new Set(["statement", "image", "panel", "expression"]);
 
@@ -46,8 +36,40 @@ export function Design() {
   const s = detail.survey;
   const T = (v: Parameters<typeof lt>[0]) => lt(v, lang);
   const S = (old: Parameters<typeof lt>[0], v: string) => setLt(old, lang, v, s.defaultLanguage ?? "en");
+  const [selected, setSelected] = useState<Selection>(null);
+
+  // Where a clicked toolbox type goes: the selected panel, after the selected question, the selected page, else the last page.
+  const target = (): { container: string; index?: number } => {
+    if (selected?.kind === "page" && s.pages.some((p) => p.id === selected.id)) return { container: selected.id };
+    if (selected?.kind === "question") {
+      for (const p of s.pages)
+        for (const [i, q] of p.questions.entries()) {
+          if (q.id === selected.id) return q.type === "panel" || q.type === "dynamic_panel" ? { container: q.id } : { container: p.id, index: i + 1 };
+          const kids = q.type === "panel" ? q.questions : q.type === "dynamic_panel" ? q.template : [];
+          const k = kids.findIndex((c) => c.id === selected.id);
+          if (k >= 0) return { container: q.id, index: k + 1 };
+        }
+    }
+    return { container: s.pages[s.pages.length - 1]!.id };
+  };
+  const add = async (type: QuestionType, container: string, index?: number) => {
+    const q = newQuestion(s, type, TYPE_LABELS[type]);
+    if (await edit("add_question", { pageId: container, question: q, ...(index !== undefined ? { index } : {}) })) setSelected({ kind: "question", id: q.id });
+  };
+  const drop = (e: React.DragEvent, containerId: string, index?: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const type = e.dataTransfer.getData(DRAG_TYPE);
+    const moving = e.dataTransfer.getData(DRAG_QUESTION);
+    if (type) void add(type as QuestionType, containerId, index);
+    else if (moving && moving !== containerId) void edit("move_question", { questionId: moving, toPageId: containerId, ...(index !== undefined ? { index } : {}) });
+  };
+  const t = target();
 
   return (
+    <CreatorContext.Provider value={{ selected, select: setSelected, drop }}>
+      <div className={`creator ${canEdit ? "" : "creator-view"}`}>
+        {canEdit && <Toolbox target={t.container} onAdd={(type) => void add(type, t.container, t.index)} />}
     <div className="design">
       <section className="card welcome-card" aria-label="Welcome page">
         <div className="card-head">
@@ -111,6 +133,9 @@ export function Design() {
         {canEdit && <NewEnding />}
       </div>
     </div>
+        <Properties selected={selected} onSelect={setSelected} />
+      </div>
+    </CreatorContext.Provider>
   );
 }
 
@@ -143,9 +168,18 @@ function PageCard({ page, index }: { page: Page; index: number }) {
   const s = detail.survey;
   const [type, setType] = useState("single_choice");
   const [title, setTitle] = useState("");
+  const { selected, select, drop } = useContext(CreatorContext);
   return (
-    <section className="card page-card" aria-label={`Page ${page.id}`}>
+    <section
+      className={`card page-card ${selected?.kind === "page" && selected.id === page.id ? "selected" : ""}`}
+      aria-label={`Page ${page.id}`}
+      onDragOver={(e) => canEdit && e.preventDefault()}
+      onDrop={(e) => canEdit && drop(e, page.id)}
+    >
       <div className="card-head">
+        <button type="button" className="ghost small" aria-label={`Properties of page ${page.id}`} title="Page properties" onClick={() => select({ kind: "page", id: page.id })}>
+          ⚙
+        </button>
         <span className="kind kind-page">Page {index + 1}</span>
         <span className="mono small">{page.id}</span>
         {page.showIf && <span className="badge badge-cond" title="Display condition">shown if {conditionText(page.showIf)}</span>}
@@ -178,6 +212,7 @@ function PageCard({ page, index }: { page: Page; index: number }) {
         {page.questions.map((q, qi) => (
           <QuestionRow key={q.id} q={q} index={qi} count={page.questions.length} parent={page.id} />
         ))}
+        {canEdit && <DropSlot container={page.id} index={page.questions.length} />}
       </ol>
       {canEdit && (
         <form
@@ -208,10 +243,36 @@ function QuestionRow({ q, index, count, parent }: { q: Question; index: number; 
   const patch = (p: Record<string, unknown>) => edit("update_question", { questionId: q.id, patch: p });
   const title = "title" in q ? q.title : undefined;
   const options = "options" in q ? (q.options as Option[]) : null;
+  const { selected, select, drop } = useContext(CreatorContext);
+  const isSel = selected?.kind === "question" && selected.id === q.id;
+  const container = q.type === "panel" || q.type === "dynamic_panel";
 
   return (
-    <li className="question" aria-label={`Question ${q.id}`}>
+    <li
+      className={`question ${isSel ? "selected" : ""}`}
+      aria-label={`Question ${q.id}`}
+      draggable={canEdit}
+      onDragStart={(e) => {
+        e.stopPropagation();
+        e.dataTransfer.setData(DRAG_QUESTION, q.id);
+        e.dataTransfer.effectAllowed = "move";
+      }}
+      onDragOver={(e) => canEdit && e.preventDefault()}
+      onDrop={(e) => canEdit && drop(e, parent, index)}
+      onClick={(e) => {
+        const el = e.target as HTMLElement;
+        if (!el.closest("button, input, select, textarea, a, label")) {
+          e.stopPropagation();
+          select({ kind: "question", id: q.id });
+        }
+      }}
+    >
       <div className="q-head">
+        {canEdit && (
+          <span className="grip" aria-hidden title="Drag to move">
+            ⋮⋮
+          </span>
+        )}
         <span className="mono q-id">{q.id}</span>
         <span className={`type type-${q.type}`}>{q.type.replace(/_/g, " ")}</span>
         {"required" in q && q.required && <span className="badge badge-req">required</span>}
@@ -234,6 +295,9 @@ function QuestionRow({ q, index, count, parent }: { q: Question; index: number; 
             </button>
             <button className="ghost small" disabled={index === count - 1} onClick={() => edit("move_question", { questionId: q.id, toPageId: parent, index: index + 1 })} aria-label={`Move ${q.id} down`}>
               ↓
+            </button>
+            <button className="ghost small" aria-label={`Properties of ${q.id}`} title="All properties" onClick={() => select({ kind: "question", id: q.id })}>
+              ⚙
             </button>
             <button className="ghost small" onClick={() => edit("duplicate_question", { questionId: q.id })}>
               Duplicate
@@ -295,20 +359,49 @@ function QuestionRow({ q, index, count, parent }: { q: Question; index: number; 
           <span className="muted">Columns:</span> {q.columns.map((c) => lt(c.label, lang)).join(" · ")}
         </div>
       )}
-      {q.type === "panel" && (
-        <ol className="questions nested">
-          {q.questions.map((c, ci) => (
-            <QuestionRow key={c.id} q={c as Question} index={ci} count={q.questions.length} parent={q.id} />
+      {container && (
+        <ol className="questions nested" onDragOver={(e) => canEdit && e.preventDefault()} onDrop={(e) => canEdit && drop(e, q.id)}>
+          {(q.type === "panel" ? q.questions : q.type === "dynamic_panel" ? q.template : []).map((c, ci, all) => (
+            <QuestionRow key={c.id} q={c as Question} index={ci} count={all.length} parent={q.id} />
           ))}
+          {canEdit && <DropSlot container={q.id} index={(q.type === "panel" ? q.questions : q.type === "dynamic_panel" ? q.template : []).length} />}
         </ol>
       )}
-      {q.type === "dynamic_panel" && (
-        <ol className="questions nested">
-          {q.template.map((c, ci) => (
-            <QuestionRow key={c.id} q={c as Question} index={ci} count={q.template.length} parent={q.id} />
-          ))}
-        </ol>
+      {(q.type === "matrix_dropdown" || q.type === "matrix_dynamic") && (
+        <div className="matrix-view small">
+          {q.type === "matrix_dropdown" && (
+            <>
+              <span className="muted">Rows:</span> {q.rows.map((r) => lt(r.label, lang)).join(" · ")}
+              <br />
+            </>
+          )}
+          <span className="muted">Columns:</span> {q.columns.map((c) => `${lt(c.label, lang)} (${c.cellType.replace("_", " ")})`).join(" · ")}
+        </div>
       )}
+      {q.type === "multiple_text" && <div className="matrix-view small">{q.items.map((i) => lt(i.label, lang)).join(" · ")}</div>}
+    </li>
+  );
+}
+
+/** An empty strip at the end of a page or panel that takes dropped questions. */
+function DropSlot({ container, index }: { container: string; index: number }) {
+  const { drop } = useContext(CreatorContext);
+  const [over, setOver] = useState(false);
+  return (
+    <li
+      className={`drop-slot ${over ? "over" : ""}`}
+      aria-hidden
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        setOver(false);
+        drop(e, container, index);
+      }}
+    >
+      Drop here
     </li>
   );
 }
