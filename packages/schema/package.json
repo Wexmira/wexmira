@@ -1,6 +1,6 @@
 {
   "name": "@wexmira/schema",
-  "version": "0.1.0-rc.1",
+  "version": "0.2.0",
   "description": "Survey JSON format (v1): Zod schema, JSON Schema, validator and the shared logic engine (branching, piping, quotas, answer checks, summaries).",
   "license": "Apache-2.0",
   "type": "module",

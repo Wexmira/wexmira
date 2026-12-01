@@ -1,6 +1,6 @@
 {
   "name": "@wexmira/exports",
-  "version": "0.1.0-rc.1",
+  "version": "0.2.0",
   "description": "Response exports with one shared codebook: CSV (UTF-8), Excel .xlsx and SPSS .sav (own writer).",
   "license": "Apache-2.0",
   "type": "module",
@@ -14,7 +14,7 @@
   },
   "files": ["dist"],
   "dependencies": {
-    "@wexmira/schema": "0.1.0-rc.1",
+    "@wexmira/schema": "0.2.0",
     "exceljs": "^4.4.0"
   }
 }

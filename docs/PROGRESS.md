@@ -319,9 +319,26 @@ Nothing in the behaviour changed: every label, role, heading and button name the
 7. Respondent pages: the default look on phone and desktop, a survey with `mode: auto` on a dark device, a survey with its own fonts (headings must use them), built-in themes; the app's dark mode must never change a respondent page or a PDF/screenshot render.
 8. Sinhala and Tamil names and texts in the shell (avatar initials, breadcrumbs, quick search) and on respondent pages with the serif headings.
 
+## 1 Dec 2026: v0.2.0 (QA final pass fixed, released)
+
+QA's final pass on `358dd24` said GO with 1 major and 7 minor bugs (report `wexmira-final-qa-pass-before-v0-2-0`). All fixed, each with a regression test:
+
+1. **Major: stale layout editor overwrote an agent's change.** `SavedDashboard` keeps the survey revision the editor was opened on and `set_dashboard_layout` gets it as `expectedRevision`; a 409 becomes `LayoutConflict` and the editor shows the message with **Load the latest layout (drop my edits)** and **Overwrite with my layout**. Test: QA's BUG-QA-F2.
+2. **Contrast (AA)**: `--faint` #646b7a light / #8a92a5 dark (4.7:1 or more on every surface), `--ok` #0c7a54 light. New `apps/web/tests/a11y.test.mjs` measures every visible text element on 10 pages in both modes over its real (composited) background; it reproduced all of QA's findings on the old colours.
+3. **Survey tab bar clipped at 1366 px**: `.tabs.wrap` (wraps instead of hidden scrolling); `.table.scroll-sm` scrolls inside its card from 1080 px down (Users at 820 px). Tests in a11y.test.mjs at 1366, 1280, 820 and 390 px.
+4. **Height over 200 rows**: `LAYOUT_MAX_SPAN` in the schema, `resizeLayoutItem` clamps, the editor's NumFields clamp (X/Y 1000) and show the clamped value. Tests: BUG-QA-F1 + layout.test.ts.
+5. **Leaving with unsaved edits**: `useBlocker` in the editor; the app now uses `createBrowserRouter` with one catch-all route (App keeps its `<Routes>`). Test: BUG-QA-F3.
+6. **Tabs container keyboard**: arrows/Home/End, roving tabindex, `aria-controls` + `tabpanel`. Test: BUG-QA-F4.
+7. **Skip link**: "Skip to content" first Tab stop, focuses `main#main`.
+8. **Raw piping in result titles**: schema `staticText` turns `{{kind.id}}` into `[id]` in summarize/analytics titles and option labels. Tests: stats.test.ts + a11y.test.mjs.
+
+QA's `qa-layout-ui.test.mjs`, `qa-admin-versions.test.mjs` and `qa-admin-versions-ui.test.mjs` are committed, no todos left. All workspace versions 0.2.0; `CHANGELOG.md` added.
+
+**Checked:** `npm test` 194 (193 pass, 1 skipped: engines need Docker); `npm run test:ui` 58/58; QA suites 141/141 (12 files); fresh-install check from a clean clone (see the release notes). Tag `v0.2.0`.
+
 ## Next: M2 (rest of the respondent runner)
 
-Accessibility pass (WCAG 2.2 AA audit), file uploads (`upload_file`, using the Storage settings), Hono, choices from REST URLs, input masks, early quota exit in the runner; fillable AcroForm PDFs; then M4's SPSS syntax file and missing values.
+Full WCAG 2.2 AA audit (contrast, skip link and dashboard tabs done in 0.2.0), file uploads (`upload_file`, using the Storage settings), Hono, choices from REST URLs, input masks, early quota exit in the runner; fillable AcroForm PDFs; then M4's SPSS syntax file and missing values.
 
 ## Work split for the QA agent (Sonnet 5.5)
 
