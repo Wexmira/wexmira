@@ -292,4 +292,7 @@ The terminal pictures are the commands' real output, rendered unchanged into a t
 
 ## Licence
 
-Apache-2.0. Our own implementation; see [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md).
+Apache-2.0, Copyright 2026 Inceptcia. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Our own implementation; see [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md).
+
+- **Third-party software:** the run-time npm dependencies and their licences are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) (regenerate with `npm run licenses`). The bundled **Inter** and **Fraunces** fonts are under the SIL Open Font License 1.1 ([licenses/fonts/](licenses/fonts/)); icons are Lucide (ISC).
+- **Images:** the showcase surveys, their illustrations and backgrounds, and all screenshots in `docs/screenshots/` are original, generated for this project; the brands shown in them are made up. They are covered by the same Apache-2.0 licence.
