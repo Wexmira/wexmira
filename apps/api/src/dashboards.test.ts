@@ -82,7 +82,7 @@ test("layout over REST: read (viewer), replace (editor only), numbers per widget
   const add = await admin("POST", "/api/tools/add_widget", { surveyId: S, dashboardId: "exec", widget: { type: "text", text: "Hello" }, parent: "sec" });
   assert.equal(add.status, 200);
   assert.equal((await viewer("POST", "/api/tools/move_widget", { surveyId: S, dashboardId: "exec", itemId: "k", x: 4, y: 0 })).status, 403);
-  assert.equal((await viewer("POST", "/api/tools/export_dashboard_pdf", { surveyId: S, dashboardId: "exec" })).status, 404, "file-writing tool is MCP only");
+  assert.equal((await admin("POST", "/api/tools/export_dashboard_pdf", { surveyId: S, dashboardId: "exec" })).status, 403, "file-writing tool is MCP only");
 });
 
 let link = "";
