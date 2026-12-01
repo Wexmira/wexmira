@@ -285,3 +285,41 @@ test("email management: accounts over real SMTP, contacts and lists, campaigns, 
     await sink.close();
   }
 });
+
+test("collection tools: share links, embed code, collection settings, personal links", async () => {
+  await call("create_survey", { survey: { ...JSON.parse(example), id: "collect" } });
+  const draft = await call<{ link: string; collection: { accepting: boolean; reason: string } }>("get_share_links", { surveyId: "collect" });
+  assert.equal(draft.link, "https://surveys.test/s/collect");
+  assert.deepEqual([draft.collection.accepting, draft.collection.reason], [false, "not published yet"]);
+  await call("publish_survey", { surveyId: "collect" });
+  const share = await call<{ linkWithParams: string; embedHtml: string; hiddenFields: string[]; collection: { accepting: boolean } }>("get_share_links", { surveyId: "collect", hidden: { segment: "smb" } });
+  assert.equal(share.linkWithParams, "https://surveys.test/s/collect?segment=smb");
+  assert.match(share.embedHtml, /^<iframe src="https:\/\/surveys\.test\/s\/collect\?segment=smb"/);
+  assert.deepEqual(share.hiddenFields, ["customer_id", "segment"]);
+  assert.equal(share.collection.accepting, true);
+  await assert.rejects(call("get_share_links", { surveyId: "collect", hidden: { nope: "1" } }), /Not hidden fields of this survey: nope/);
+  await assert.rejects(call("get_share_links", { surveyId: "collect", language: "fr" }), /no 'fr' translation/);
+
+  const set = await call<{ collection: { closeAt: string; responseLimit: number; identification: string; accepting: boolean } }>("set_collection_settings", {
+    surveyId: "collect",
+    closeAt: "2030-01-31T18:00:00+05:30",
+    responseLimit: 200,
+    identification: "required",
+  });
+  assert.deepEqual([set.collection.responseLimit, set.collection.identification, set.collection.accepting], [200, "required", true]);
+  const cleared = await call<{ collection: { closeAt: string | null; responseLimit: number | null } }>("set_collection_settings", { surveyId: "collect", closeAt: null, responseLimit: null });
+  assert.deepEqual([cleared.collection.closeAt, cleared.collection.responseLimit], [null, null]);
+  const s = await call<{ survey: { settings: Record<string, unknown> } }>("get_survey", { surveyId: "collect" });
+  assert.equal(s.survey.settings.identification, "required", "other settings are kept");
+
+  const imp = await call<{ listId: string }>("import_contacts", { listName: "SMS wave", consentSource: "test", contacts: [{ email: "s1@example.com", name: "Sam", attributes: { segment: "smb" } }, { email: "s2@example.com" }] });
+  const made = await call<{ created: number; links: { email: string; link: string }[] }>("create_personal_links", { surveyId: "collect", listId: imp.listId, label: "SMS" });
+  assert.equal(made.created, 2);
+  assert.ok(made.links.every((l) => /^https:\/\/surveys\.test\/s\/collect\?t=[\w-]{24}$/.test(l.link)));
+  const again = await call<{ created: number; existing: number }>("create_personal_links", { surveyId: "collect", listId: imp.listId });
+  assert.deepEqual([again.created, again.existing], [0, 2]);
+  const listed = await call<{ total: number; responded: number; links: { token: string }[] }>("list_personal_links", { surveyId: "collect" });
+  assert.deepEqual([listed.total, listed.responded], [2, 0]);
+  const del = await call<{ deleted: number }>("delete_personal_links", { surveyId: "collect", tokens: [listed.links[0]!.token], confirm: true });
+  assert.equal(del.deleted, 1);
+});

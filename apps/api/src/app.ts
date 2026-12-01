@@ -7,7 +7,7 @@
  *   POST /api/public/surveys/:id/responses  submit or continue ({ responseId?, token?, ...ResponseInput })
  *   GET  /u/:token                          unsubscribe confirmation page
  *   POST /u/:token                          RFC 8058 one-click unsubscribe (and the page's button)
- *   GET  /s/:id                             respondent page (placeholder until the web runner, M3)
+ *   GET  /s/:id                             respondent page (the web app's runner; ?t= invitation, ?<hidden field>=value, ?lang=)
  * Admin (Authorization: Bearer $WEXMIRA_API_KEY, or a signed-in web user):
  *   GET  /api/surveys                       list
  *   GET  /api/surveys/:id                   draft + meta
@@ -115,19 +115,23 @@ export function createApp(opts: AppOptions) {
     return got.length === want.length && timingSafeEqual(got, want);
   };
 
-  /** Hidden-field values from an invitation token: the contact's attributes that the survey declares. */
+  /**
+   * An invitation token (email or personal link) for this survey, with the
+   * hidden-field values it fills: the contact's attributes the survey declares.
+   * A token for another survey counts as no token.
+   */
   const inviteContext = async (surveyId: string, token: string | null) => {
     if (!token) return null;
-    const row = await store.findByToken(token);
-    if (!row) return null;
-    const contact = row.contactId ? await store.getContact(row.contactId) : null;
+    const invite = await store.findInvite(token);
+    if (!invite || invite.surveyId !== surveyId) return null;
+    const contact = invite.contactId ? await store.getContact(invite.contactId) : null;
     const { survey } = await store.getPublished(surveyId);
     const hidden: Record<string, string> = {};
     for (const h of survey.hiddenFields ?? []) {
       const v = contact?.attributes[h.id] ?? (h.id === "email" ? contact?.email : undefined);
       if (v !== undefined) hidden[h.id] = v;
     }
-    return { row, contact, hidden };
+    return { invite, contact, hidden };
   };
 
   route("GET", "/health", async (_q, res) => send(res, 200, { ok: true }));
@@ -135,9 +139,13 @@ export function createApp(opts: AppOptions) {
   route("GET", "/api/public/surveys/:id", async (_q, res, [id], url) => {
     const row = await store.getSurveyRow(id!);
     if (row.status !== "open") throw new HttpError(410, `This survey is ${row.status}`);
+    const c = await store.collectionStatus(id!);
+    if (!c.accepting) throw new HttpError(410, `This survey is closed: ${c.reason}`);
     const { version, survey } = await store.getPublished(id!);
     const invite = await inviteContext(id!, url.searchParams.get("t"));
-    send(res, 200, { version, survey, hidden: invite?.hidden ?? {} });
+    if (c.identification === "required" && !invite) throw new HttpError(403, "This survey needs your personal invitation link");
+    if (c.oneResponsePerPerson && invite?.invite.respondedAt) throw new HttpError(409, "You have already answered this survey. Thank you!");
+    send(res, 200, { version, survey, hidden: invite?.hidden ?? {}, invited: !!invite, savePartial: c.savePartial, oneResponsePerPerson: c.oneResponsePerPerson });
   });
 
   route("POST", "/api/public/surveys/:id/responses", async (req, res, [id]) => {
@@ -152,7 +160,7 @@ export function createApp(opts: AppOptions) {
       {
         ...(typeof responseId === "string" ? { responseId } : {}),
         ...(invite?.contact ? { contactId: invite.contact.id } : {}),
-        ...(invite ? { inviteId: invite.row.token } : {}),
+        ...(invite ? { inviteId: invite.invite.token } : {}),
       },
     );
     if (r.issues.length) throw new HttpError(422, "Some answers need attention", r.issues);
@@ -186,10 +194,13 @@ export function createApp(opts: AppOptions) {
     send(res, 200, page("Unsubscribed", `<h1>You're unsubscribed</h1><p>${esc(row.toEmail)} will not get more survey emails from this sender.</p>`), "text/html; charset=utf-8");
   });
 
-  route("GET", "/s/:id", async (_q, res, [id]) => {
-    const row = await store.getSurveyRow(id!);
-    send(res, 200, page(row.title, `<h1>${esc(row.title)}</h1><p>The respondent app (apps/web) is not built yet. Survey JSON: <code>/api/public/surveys/${esc(id!)}</code></p>`), "text/html; charset=utf-8");
-  });
+  // With the web app built, /s/:id is its respondent page (served by serveStatic); without it, a plain fallback.
+  if (!opts.webDir || !existsSync(join(opts.webDir, "index.html"))) {
+    route("GET", "/s/:id", async (_q, res, [id]) => {
+      const row = await store.getSurveyRow(id!);
+      send(res, 200, page(row.title, `<h1>${esc(row.title)}</h1><p>The respondent app (apps/web) is not built: run <code>npm run build:web</code>. Survey JSON: <code>/api/public/surveys/${esc(id!)}</code></p>`), "text/html; charset=utf-8");
+    });
+  }
 
   route("GET", "/api/surveys", async (_q, res) => send(res, 200, await store.listSurveys()), "viewer");
   route("GET", "/api/surveys/:id", async (_q, res, [id]) => send(res, 200, await store.getDraft(id!)), "viewer");
@@ -251,7 +262,7 @@ export function createApp(opts: AppOptions) {
       if (e instanceof HttpError && e.close) res.setHeader("connection", "close");
       if (e instanceof HttpError) return send(res, e.status, { error: e.message, ...(e.details ? { details: e.details } : {}) });
       if (e instanceof StoreError) {
-        const status = { not_found: 404, conflict: 409, invalid: 400, closed: 410 }[e.code];
+        const status = { not_found: 404, conflict: 409, invalid: 400, closed: 410, forbidden: 403 }[e.code];
         return send(res, status, { error: e.message, ...(e.details ? { details: e.details } : {}) });
       }
       console.error(e);
@@ -284,7 +295,8 @@ function serveStatic(dir: string, pathname: string, res: ServerResponse): boolea
     "content-type": MIME[extname(file)] ?? "application/octet-stream",
     "cache-control": hashed ? "public, max-age=31536000, immutable" : "no-cache",
     "x-content-type-options": "nosniff",
-    ...(file.endsWith("index.html") ? { "content-security-policy": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" } : {}),
+    // Respondent pages (/s/...) may be embedded in other sites (get_share_links gives the iframe code); the admin app may not.
+    ...(file.endsWith("index.html") ? { "content-security-policy": `default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors ${pathname.startsWith("/s/") ? "*" : "'none'"}` } : {}),
   });
   res.end(readFileSync(file));
   return true;

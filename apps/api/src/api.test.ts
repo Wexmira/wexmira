@@ -55,3 +55,39 @@ test("admin export needs the API key", async () => {
   assert.equal(r.status, 200);
   assert.equal(Buffer.from(await r.arrayBuffer()).subarray(0, 4).toString(), "$FL2");
 });
+
+test("invitation tokens: personal links fill hidden fields; identification and one response per person are enforced", async () => {
+  const list = await store.createList("Pilot");
+  const contact = await store.upsertContact({ email: "p@example.com", name: "Pia", attributes: { segment: "smb", customer_id: "C9" } });
+  await store.addToList(list, [contact]);
+  await store.createLinks("cx-nps-2027q1", list);
+  const [link] = await store.listLinks("cx-nps-2027q1");
+  const s = await body(await fetch(`${base}/api/public/surveys/cx-nps-2027q1?t=${link!.token}`));
+  assert.deepEqual([s.invited, s.hidden.segment, s.hidden.customer_id, s.savePartial], [true, "smb", "C9", true]);
+  assert.equal((await body(await fetch(`${base}/api/public/surveys/cx-nps-2027q1?t=wrong`))).invited, false, "an unknown token is just no token");
+
+  const { survey } = await store.getDraft("cx-nps-2027q1");
+  await store.saveDraft("cx-nps-2027q1", { ...survey, settings: { ...survey.settings, identification: "required", oneResponsePerPerson: true } });
+  assert.equal((await fetch(`${base}/api/public/surveys/cx-nps-2027q1`)).status, 403);
+  const post = (b: unknown) => fetch(`${base}/api/public/surveys/cx-nps-2027q1/responses`, { method: "POST", body: JSON.stringify(b) });
+  assert.equal((await post({ answers: { role: "user", nps: 8 } })).status, 403);
+  const r = await post({ token: link!.token, answers: { role: "user", nps: 8 } });
+  assert.equal(r.status, 200);
+  const stored = (await store.getResponse((await body(r)).responseId))!;
+  assert.deepEqual([stored.contactId, stored.hidden.customer_id], [contact, "C9"]);
+  assert.equal((await fetch(`${base}/api/public/surveys/cx-nps-2027q1?t=${link!.token}`)).status, 409, "the link was used");
+  assert.equal((await post({ token: link!.token, answers: { role: "user", nps: 9 } })).status, 409);
+  await store.saveDraft("cx-nps-2027q1", survey);
+});
+
+test("collection rules close the public link with a reason", async () => {
+  const { survey } = await store.getDraft("cx-nps-2027q1");
+  await store.saveDraft("cx-nps-2027q1", { ...survey, settings: { ...survey.settings, closeAt: "2020-01-01T00:00:00Z" } });
+  const r = await fetch(`${base}/api/public/surveys/cx-nps-2027q1`);
+  assert.equal(r.status, 410);
+  assert.match((await body(r)).error, /close date/);
+  await store.saveDraft("cx-nps-2027q1", { ...survey, settings: { ...survey.settings, responseLimit: 1 } });
+  assert.match((await body(await fetch(`${base}/api/public/surveys/cx-nps-2027q1`))).error, /response limit \(1\) is reached/);
+  await store.saveDraft("cx-nps-2027q1", survey);
+  assert.equal((await fetch(`${base}/api/public/surveys/cx-nps-2027q1`)).status, 200);
+});

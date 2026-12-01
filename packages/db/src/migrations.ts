@@ -395,6 +395,22 @@ ALTER TABLE responses ADD COLUMN meta_json TEXT;
       await db.schema.createIndex("sessions_user").on("sessions").column("user_id").execute();
     },
   },
+  {
+    id: 4,
+    // Personal survey links handed out without email (SMS, chat, print): one token per contact, like an email invitation.
+    up: async (db, d) => {
+      const T = columnTypes(d);
+      await table(db, d, "survey_links")
+        .addColumn("token", T.id, (c) => c.primaryKey())
+        .addColumn("survey_id", T.id, (c) => c.notNull().references("surveys.id").onDelete("cascade"))
+        .addColumn("contact_id", T.id)
+        .addColumn("label", T.short)
+        .addColumn("created_at", T.short, nn)
+        .addColumn("responded_at", T.short)
+        .execute();
+      await db.schema.createIndex("survey_links_survey").on("survey_links").columns(["survey_id", "contact_id"]).execute();
+    },
+  },
 ];
 
 /** Split a multi-statement SQLite script (no semicolons inside strings or comments here). */

@@ -83,10 +83,36 @@ export interface CampaignRow {
   sendAt: string | null;
 }
 
+/** Collection rules from the survey's settings. Read from the draft, so a change applies at once without re-publishing. */
+export interface CollectionRules {
+  closeAt: string | null;
+  responseLimit: number | null;
+  identification: "anonymous" | "optional" | "required";
+  oneResponsePerPerson: boolean;
+  savePartial: boolean;
+}
+
+export interface CollectionStatus extends CollectionRules {
+  status: SurveyStatus;
+  accepting: boolean;
+  /** Why new responses are refused: not published, closed, archived, past the close date, or the limit reached. */
+  reason: string | null;
+  completes: number;
+}
+
+/** An invitation token: from an email (email_queue) or a personal link handed out another way (survey_links). */
+export interface Invite {
+  token: string;
+  kind: "email" | "link";
+  surveyId: string | null;
+  contactId: string | null;
+  respondedAt: string | null;
+}
+
 export class StoreError extends Error {
   constructor(
     message: string,
-    public code: "not_found" | "conflict" | "invalid" | "closed" = "invalid",
+    public code: "not_found" | "conflict" | "invalid" | "closed" | "forbidden" = "invalid",
     public details?: unknown,
   ) {
     super(message);
@@ -389,6 +415,7 @@ export class Store {
       await q.deleteFrom("email_queue").where("campaign_id", "in", campaigns).execute();
       await q.deleteFrom("campaigns").where("survey_id", "=", id).execute();
       await q.deleteFrom("quota_counts").where("survey_id", "=", id).execute();
+      await q.deleteFrom("survey_links").where("survey_id", "=", id).execute();
       await q.deleteFrom("responses").where("survey_id", "=", id).execute();
       await q.deleteFrom("survey_versions").where("survey_id", "=", id).execute();
       await q.deleteFrom("surveys").where("id", "=", id).execute();
@@ -433,7 +460,18 @@ export class Store {
       const row = await this.getSurveyRow(surveyId, q);
       if (row.status !== "open" && !opts.testMode) throw new StoreError(`Survey '${surveyId}' is ${row.status}`, "closed");
       const existing = opts.responseId ? await this.getResponse(opts.responseId, q) : null;
+      if (existing && existing.surveyId !== surveyId) throw new StoreError("This response belongs to another survey", "conflict");
       if (existing && existing.status !== "partial") throw new StoreError("This response is already complete", "conflict");
+      const rules = await this.collectionRules(surveyId, q);
+      if (!opts.testMode) {
+        // Someone who already started may finish after the limit is reached, but not after the close date.
+        if (rules.closeAt && Date.now() >= Date.parse(rules.closeAt)) throw new StoreError(`This survey closed on ${rules.closeAt}`, "closed");
+        if (!existing && rules.responseLimit !== null && (await this.responseCounts(surveyId, q)).complete >= rules.responseLimit) throw new StoreError("This survey has all the responses it needs", "closed");
+        if (rules.identification === "required" && !opts.inviteId) throw new StoreError("This survey needs your personal invitation link", "forbidden");
+        if (rules.oneResponsePerPerson && opts.inviteId && (await this.findInvite(opts.inviteId, q))?.respondedAt) throw new StoreError("You have already answered this survey", "conflict");
+      }
+      // Anonymous surveys keep no link from a response to the contact or invitation (the invitation is still marked as answered).
+      const identify = rules.identification !== "anonymous";
       const { version, survey } = await this.getPublished(surveyId, existing?.version, q);
       const finished = input.finished !== false;
       const result = runSurvey(survey, { ...input, quotaCounts: await this.quotaCounts(surveyId, q) }, finished);
@@ -475,11 +513,14 @@ export class Store {
       } else {
         await q
           .insertInto("responses")
-          .values({ ...values, id, survey_id: surveyId, version, contact_id: opts.contactId ?? null, invite_id: opts.inviteId ?? null, started_at: t })
+          .values({ ...values, id, survey_id: surveyId, version, contact_id: identify ? (opts.contactId ?? null) : null, invite_id: identify ? (opts.inviteId ?? null) : null, started_at: t })
           .execute();
       }
       if (status === "complete") for (const quota of result.quotas) await this.bumpQuota(q, surveyId, quota);
-      if (opts.inviteId && status !== "partial") await q.updateTable("email_queue").set({ responded_at: t }).where("token", "=", opts.inviteId).execute();
+      if (opts.inviteId && status !== "partial") {
+        await q.updateTable("email_queue").set({ responded_at: t }).where("token", "=", opts.inviteId).where("responded_at", "is", null).execute();
+        await q.updateTable("survey_links").set({ responded_at: t }).where("token", "=", opts.inviteId).where("responded_at", "is", null).execute();
+      }
       return { response: (await this.getResponse(id, q))!, issues: [] };
     });
   }
@@ -520,9 +561,9 @@ export class Store {
     return rows.map((r) => this.responseRow(r));
   }
 
-  async responseCounts(surveyId: string): Promise<Record<ResponseStatus, number>> {
+  async responseCounts(surveyId: string, q: Q = this.db): Promise<Record<ResponseStatus, number>> {
     const out: Record<ResponseStatus, number> = { partial: 0, complete: 0, screenout: 0, quota_full: 0 };
-    const rows = await this.db
+    const rows = await q
       .selectFrom("responses")
       .select((eb) => ["status", eb.fn.countAll().as("n")])
       .where("survey_id", "=", surveyId)
@@ -1220,6 +1261,91 @@ export class Store {
   async cancelQueued(queueId: string): Promise<void> {
     const r = await this.db.updateTable("email_queue").set({ status: "cancelled" }).where("id", "=", queueId).where("status", "=", "queued").executeTakeFirst();
     if (Number(r.numUpdatedRows) === 0) throw new StoreError(`Email '${queueId}' is not waiting in the queue`, "conflict");
+  }
+
+  // -------------------------------------------------------------------------
+  // Collection: rules, invitation tokens and personal links
+  // -------------------------------------------------------------------------
+
+  async collectionRules(surveyId: string, q: Q = this.db): Promise<CollectionRules> {
+    const { survey } = await this.getDraft(surveyId, q);
+    const st = survey.settings ?? {};
+    return {
+      closeAt: st.closeAt ?? null,
+      responseLimit: st.responseLimit ?? null,
+      identification: st.identification ?? "anonymous",
+      oneResponsePerPerson: st.oneResponsePerPerson ?? false,
+      savePartial: st.savePartial ?? true,
+    };
+  }
+
+  /** Whether the survey takes new responses now, and why not. */
+  async collectionStatus(surveyId: string): Promise<CollectionStatus> {
+    const row = await this.getSurveyRow(surveyId);
+    const rules = await this.collectionRules(surveyId);
+    const completes = (await this.responseCounts(surveyId)).complete;
+    const reason =
+      row.publishedVersion === null
+        ? "not published yet"
+        : row.status !== "open"
+          ? `the survey is ${row.status}`
+          : rules.closeAt && Date.now() >= Date.parse(rules.closeAt)
+            ? `the close date (${rules.closeAt}) has passed`
+            : rules.responseLimit !== null && completes >= rules.responseLimit
+              ? `the response limit (${rules.responseLimit}) is reached`
+              : null;
+    return { status: row.status, accepting: reason === null, reason, completes, ...rules };
+  }
+
+  /** Look up an invitation token from an email or a personal link. */
+  async findInvite(token: string, q: Q = this.db): Promise<Invite | null> {
+    const e = await q
+      .selectFrom("email_queue as e")
+      .leftJoin("campaigns as c", "c.id", "e.campaign_id")
+      .select(["e.token", "e.contact_id", "e.responded_at", "c.survey_id"])
+      .where("e.token", "=", token)
+      .executeTakeFirst();
+    if (e) return { token, kind: "email", surveyId: str(e.survey_id), contactId: str(e.contact_id), respondedAt: str(e.responded_at) };
+    const l = await q.selectFrom("survey_links").selectAll().where("token", "=", token).executeTakeFirst();
+    return l ? { token, kind: "link", surveyId: String(l.survey_id), contactId: str(l.contact_id), respondedAt: str(l.responded_at) } : null;
+  }
+
+  /**
+   * One personal link token per member of a list (members who already have
+   * one for this survey keep it). For handing out links by SMS, chat or print.
+   */
+  async createLinks(surveyId: string, listId: string, label?: string): Promise<{ created: number; existing: number }> {
+    await this.getSurveyRow(surveyId);
+    return this.tx(async (q) => {
+      if (!(await q.selectFrom("lists").select("id").where("id", "=", listId).executeTakeFirst())) throw new StoreError(`No list '${listId}'`, "not_found");
+      const members = await q.selectFrom("list_members").select("contact_id").where("list_id", "=", listId).execute();
+      const have = new Set((await q.selectFrom("survey_links").select("contact_id").where("survey_id", "=", surveyId).execute()).map((r) => str(r.contact_id)));
+      let created = 0;
+      for (const m of members) {
+        if (have.has(String(m.contact_id))) continue;
+        await q.insertInto("survey_links").values({ token: randomBytes(18).toString("base64url"), survey_id: surveyId, contact_id: String(m.contact_id), label: label ?? null, created_at: now() }).execute();
+        created++;
+      }
+      return { created, existing: members.length - created };
+    });
+  }
+
+  async listLinks(surveyId: string, opts: { listId?: string } = {}): Promise<{ token: string; contactId: string | null; email: string | null; name: string | null; label: string | null; createdAt: string; respondedAt: string | null }[]> {
+    let qb = this.db
+      .selectFrom("survey_links as l")
+      .leftJoin("contacts as c", "c.id", "l.contact_id")
+      .select(["l.token", "l.contact_id", "l.label", "l.created_at", "l.responded_at", "c.email", "c.name"])
+      .where("l.survey_id", "=", surveyId);
+    if (opts.listId) qb = qb.where("l.contact_id", "in", this.db.selectFrom("list_members").select("contact_id").where("list_id", "=", opts.listId));
+    const rows = await qb.orderBy("l.created_at").orderBy("l.token").execute();
+    return rows.map((r) => ({ token: String(r.token), contactId: str(r.contact_id), email: str(r.email), name: str(r.name), label: str(r.label), createdAt: String(r.created_at), respondedAt: str(r.responded_at) }));
+  }
+
+  /** Withdraw personal links (all of a survey, or the given tokens): they stop working. */
+  async deleteLinks(surveyId: string, tokens?: string[]): Promise<number> {
+    let qb = this.db.deleteFrom("survey_links").where("survey_id", "=", surveyId);
+    if (tokens) qb = qb.where("token", "in", tokens.length ? tokens : [""]);
+    return Number((await qb.executeTakeFirst()).numDeletedRows);
   }
 
   // -------------------------------------------------------------------------

@@ -13,7 +13,7 @@ import { Secrets } from "./secrets.js";
 import { Store } from "./store.js";
 
 /** Child tables first, so deletes and drops never break a foreign key. */
-export const TABLES = ["sessions", "users", "audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "responses", "survey_versions", "surveys"];
+export const TABLES = ["sessions", "users", "audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "survey_links", "responses", "survey_versions", "surveys"];
 
 /** Remove every Wexmira table (test databases only). */
 export async function dropAll(target: string): Promise<void> {
@@ -83,10 +83,10 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       const store = await fresh();
       const info = await store.ping();
       assert.ok(info.version.length > 0);
-      assert.deepEqual(await store.migrations(), [1, 2, 3]);
+      assert.deepEqual(await store.migrations(), [1, 2, 3, 4]);
       if (reopen) {
         const again = await reopen();
-        assert.deepEqual(await again.migrations(), [1, 2, 3]);
+        assert.deepEqual(await again.migrations(), [1, 2, 3, 4]);
         await again.close();
       }
       await store.close();
@@ -346,6 +346,63 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       const audit = await store.db.selectFrom("audit_log").select(["id", "action"]).orderBy("id").execute();
       assert.deepEqual(audit.map((r) => r.action), ["done", "again"]);
       assert.ok(Number(audit[1]!.id) > Number(audit[0]!.id));
+      await store.close();
+    });
+
+    test("collection rules: close date, response limit, identification, one response per person, personal links", async () => {
+      const store = await fresh();
+      await store.createSurvey(feedback);
+      assert.equal((await store.collectionStatus("fb")).reason, "not published yet");
+      await store.publish("fb");
+      const open = await store.collectionStatus("fb");
+      assert.deepEqual([open.accepting, open.identification, open.savePartial, open.completes], [true, "anonymous", true, 0]);
+
+      // Personal links for a list; a second call keeps the existing ones.
+      const list = await store.createList("Branch staff");
+      const ids = [await store.upsertContact({ email: "a@example.com", name: "A" }), await store.upsertContact({ email: "b@example.com", name: "B" })];
+      await store.addToList(list, ids);
+      assert.deepEqual(await store.createLinks("fb", list, "WhatsApp"), { created: 2, existing: 0 });
+      assert.deepEqual(await store.createLinks("fb", list), { created: 0, existing: 2 });
+      const links = (await store.listLinks("fb", { listId: list })).sort((x, y) => x.email!.localeCompare(y.email!));
+      assert.deepEqual(links.map((l) => [l.email, l.label, l.respondedAt]), [["a@example.com", "WhatsApp", null], ["b@example.com", "WhatsApp", null]]);
+      const inv = (await store.findInvite(links[0]!.token))!;
+      assert.deepEqual([inv.kind, inv.surveyId, inv.contactId], ["link", "fb", ids[0]]);
+      await assert.rejects(store.createLinks("fb", "nope"), /No list/);
+
+      // Anonymous (the default): the response keeps no contact link, but the link is marked as answered.
+      const r1 = await store.submitResponse("fb", { answers: { score: 4 } }, { inviteId: links[0]!.token, contactId: ids[0]! });
+      assert.deepEqual([r1.response!.contactId, r1.response!.inviteId], [null, null]);
+      assert.ok((await store.findInvite(links[0]!.token))!.respondedAt);
+
+      // Identified + one response per person: the second answer through the same link is refused.
+      await store.saveDraft("fb", { ...feedback, settings: { identification: "required", oneResponsePerPerson: true } });
+      await assert.rejects(store.submitResponse("fb", { answers: { score: 4 } }), (e: Error & { code?: string }) => e.code === "forbidden");
+      await assert.rejects(store.submitResponse("fb", { answers: { score: 3 } }, { inviteId: links[0]!.token }), /already answered/);
+      const r2 = await store.submitResponse("fb", { answers: { score: 5 } }, { inviteId: links[1]!.token, contactId: ids[1]! });
+      assert.deepEqual([r2.response!.contactId, r2.response!.inviteId], [ids[1], links[1]!.token]);
+      assert.ok(await store.submitResponse("fb", { answers: { score: 5 } }, { testMode: true }), "test mode ignores the rules");
+
+      // Response limit: new responses stop at the limit; a partial started before may still finish.
+      await store.saveDraft("fb", { ...feedback, settings: { responseLimit: 4 } });
+      const partial = await store.submitResponse("fb", { answers: {}, finished: false });
+      assert.equal(partial.response!.status, "partial");
+      await store.submitResponse("fb", { answers: { score: 4 } });
+      const full = await store.collectionStatus("fb");
+      assert.deepEqual([full.accepting, full.reason, full.completes], [false, "the response limit (4) is reached", 4]);
+      await assert.rejects(store.submitResponse("fb", { answers: { score: 4 } }), (e: Error & { code?: string }) => e.code === "closed");
+      assert.equal((await store.submitResponse("fb", { answers: { score: 2 } }, { responseId: partial.response!.id })).response!.status, "complete");
+
+      // Close date in the past: nothing more, not even finishing a partial.
+      const late = await store.submitResponse("fb", { answers: {}, finished: false }, { testMode: true });
+      await store.saveDraft("fb", { ...feedback, settings: { closeAt: new Date(Date.now() - 60_000).toISOString() } });
+      assert.match((await store.collectionStatus("fb")).reason!, /close date/);
+      await assert.rejects(store.submitResponse("fb", { answers: { score: 1 } }, { responseId: late.response!.id }), /closed on/);
+      await assert.rejects(store.submitResponse("other", { answers: {} }, { responseId: late.response!.id }), /No survey/);
+
+      assert.equal(await store.deleteLinks("fb", [links[0]!.token]), 1);
+      assert.equal(await store.findInvite(links[0]!.token), null);
+      await store.deleteSurvey("fb");
+      assert.deepEqual(await store.listLinks("fb"), []);
       await store.close();
     });
 
