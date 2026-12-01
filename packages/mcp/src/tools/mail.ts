@@ -151,14 +151,19 @@ export function mailTools(ctx: Ctx) {
     tool({
       name: "preview_campaign_email",
       title: "Preview invitation",
-      description: "Render the campaign email for one contact (or a sample) exactly as it will be sent, with links.",
+      description:
+        "Render the campaign email exactly as it will be sent, with links. With email, the contact's name and attributes are merged in (contactFound says whether the contact exists); without it, a sample person.",
       input: z.object({ campaignId: z.string(), email: z.string().optional() }),
       readOnly: true,
       handler: async ({ campaignId, email }) => {
         const c = await ctx.store.getCampaign(campaignId);
         if (!c) throw new ToolError(`No campaign '${campaignId}'`);
         const l = links(ctx.baseUrl, { token: "PREVIEW" }, c.surveyId);
-        return renderEmail({ subject: c.subject, html: c.bodyHtml, text: c.bodyText }, { ...l, email: email ?? "sample@example.com", name: "Sample Person" });
+        const contact = email ? await ctx.store.findContactByEmail(email) : null;
+        const person = contact
+          ? { email: contact.email, name: contact.name, attributes: contact.attributes }
+          : { email: email ?? "sample@example.com", name: email ? null : "Sample Person" };
+        return { ...renderEmail({ subject: c.subject, html: c.bodyHtml, text: c.bodyText }, { ...l, ...person }), ...(email ? { contactFound: !!contact } : {}) };
       },
     }),
     tool({

@@ -629,6 +629,11 @@ export class Store {
     return r ? { id: String(r.id), email: String(r.email), name: str(r.name), attributes: parse(r.attributes_json, {}) } : null;
   }
 
+  async findContactByEmail(email: string): Promise<{ id: string; email: string; name: string | null; attributes: Record<string, string> } | null> {
+    const r = await this.db.selectFrom("contacts").select("id").where(this.emailIs("email", email.trim())).executeTakeFirst();
+    return r ? this.getContact(String(r.id)) : null;
+  }
+
   async createList(name: string): Promise<string> {
     const id = randomUUID();
     await this.db.insertInto("lists").values({ id, name, created_at: now() }).execute();

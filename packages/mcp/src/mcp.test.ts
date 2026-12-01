@@ -130,6 +130,14 @@ test("quotas, publish, invitations, unsubscribe and exports", async () => {
   const preview = await call<{ subject: string; html: string }>("preview_campaign_email", { campaignId: camp.campaignId });
   assert.equal(preview.subject, "Sample, 2 minutes for us?");
   assert.match(preview.html, /Unsubscribe/);
+  // QA 1 Dec 2026: the preview for one contact uses that contact's name and attributes.
+  const forAnn = await call<{ subject: string; text: string; contactFound: boolean }>("preview_campaign_email", { campaignId: camp.campaignId, email: "A@example.com" });
+  assert.equal(forAnn.subject, "Ann, 2 minutes for us?");
+  assert.equal(forAnn.contactFound, true);
+  assert.match(forAnn.text, /Hi Ann,/);
+  const unknown = await call<{ subject: string; contactFound: boolean }>("preview_campaign_email", { campaignId: camp.campaignId, email: "zz@example.com" });
+  assert.equal(unknown.contactFound, false);
+  assert.equal(unknown.subject, ", 2 minutes for us?");
   await assert.rejects(call("send_campaign", { campaignId: camp.campaignId }), /Invalid arguments/);
   const sent = await call<{ queued: number; skippedSuppressed: number }>("send_campaign", { campaignId: camp.campaignId, confirm: true });
   assert.deepEqual([sent.queued, sent.skippedSuppressed], [2, 1]);
