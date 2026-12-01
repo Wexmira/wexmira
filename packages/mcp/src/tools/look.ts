@@ -113,6 +113,7 @@ export function lookTools(ctx: Ctx) {
         } else {
           const bytes = decodeBase64(base64!);
           if (!bytes) throw new ToolError("base64 is not valid base64 (or a data: URL).");
+          if (bytes.length > maxMb * 1024 * 1024) throw new ToolError(`The picture is ${(bytes.length / 1024 / 1024).toFixed(1)} MB; the largest allowed is ${maxMb} MB (Admin > Settings > Storage).`);
           data = bytes;
           source = "base64";
         }

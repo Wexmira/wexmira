@@ -21,7 +21,7 @@
 import type { IncomingMessage } from "node:http";
 import { StoreError } from "@wexmira/db";
 import { allTools, ToolError, type Ctx, type ToolDef } from "@wexmira/mcp";
-import { HttpError, readJson, send, type AppOptions, type Caller, type Route } from "./app.js";
+import { HttpError, imageBodyLimit, readJson, send, type AppOptions, type Caller, type Route } from "./app.js";
 
 export function lookRoutes(route: Route, opts: AppOptions) {
   const { store } = opts;
@@ -84,8 +84,7 @@ export function lookRoutes(route: Route, opts: AppOptions) {
     "POST",
     "/api/media",
     async (req, res, _p, _u, caller) => {
-      const maxMb = Number(await store.setting("storage.maxImageMb")) || 5;
-      const b = await body(req, Math.ceil(maxMb * 1024 * 1024 * 1.4) + 100_000);
+      const b = await body(req, await imageBodyLimit(store));
       if (b.path !== undefined) throw new HttpError(400, "path is only for a local MCP server: send base64 or url");
       send(res, 201, await run("upload_image", caller, b));
     },

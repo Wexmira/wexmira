@@ -92,6 +92,27 @@ test("media: upload as base64, served publicly with safe headers, listed, guarde
   assert.equal((await viewer("DELETE", `/api/media/${picture.id}?force=1`)).status, 403);
 });
 
+test("picture size limit is the Storage setting on every route, counted on the decoded bytes (QA21-5)", async () => {
+  await store.updateSettings({ "storage.maxImageMb": 2 }, "test");
+  try {
+    const png = Buffer.from(PNG_1PX, "base64");
+    const pad = (mb: number, fill: number) => Buffer.concat([png, Buffer.alloc(Math.round(mb * 1024 * 1024) - png.length, fill)]).toString("base64");
+    // 1.5 MB is over the old 1 MB JSON cap of /api/tools but under the 2 MB setting.
+    let r = await admin("POST", "/api/tools/upload_image", { base64: pad(1.5, 1), alt: "big" });
+    assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 200));
+    r = await admin("POST", "/api/media", { base64: pad(1.5, 2), alt: "big" });
+    assert.equal(r.status, 201, JSON.stringify(r.body).slice(0, 200));
+    // Just over 2 MB decoded is refused by the tool itself (the body cap leaves room for JSON).
+    for (const path of ["/api/media", "/api/tools/upload_image"]) {
+      r = await admin("POST", path, { base64: pad(2.05, 3), alt: "too big" });
+      assert.equal(r.status, 400, path);
+      assert.match(r.body.error, /largest allowed is 2 MB/);
+    }
+  } finally {
+    await store.updateSettings({ "storage.maxImageMb": null }, "test");
+  }
+});
+
 test("themes and templates over REST", async () => {
   let r = await viewer("GET", "/api/themes");
   assert.ok(r.body.themes.some((t: { id: string }) => t.id === "builtin:night"));

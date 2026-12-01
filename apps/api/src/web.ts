@@ -23,7 +23,7 @@
 import type { IncomingMessage } from "node:http";
 import { USER_ROLES, type UserRole, type UserRow } from "@wexmira/db";
 import { allTools, ToolError, type Ctx, type ToolDef } from "@wexmira/mcp";
-import { HttpError, readJson, ROLE_RANK, send, type AppOptions, type Caller, type Route } from "./app.js";
+import { HttpError, imageBodyLimit, readJson, ROLE_RANK, send, type AppOptions, type Caller, type Route } from "./app.js";
 
 const COOKIE = "wx_session";
 
@@ -261,7 +261,7 @@ export function webRoutes(route: Route, opts: AppOptions) {
       const need = toolRole(t);
       if (need === null) throw new HttpError(403, `${name} is only available over MCP`);
       if (ROLE_RANK[caller!.role] < ROLE_RANK[need]) throw new HttpError(403, `${name} needs the ${need} role`);
-      const args = t.input.safeParse(await readJson(req));
+      const args = t.input.safeParse(await readJson(req, name === "upload_image" ? await imageBodyLimit(store) : undefined));
       if (!args.success) throw new HttpError(400, "Invalid arguments", args.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
       try {
         send(res, 200, (await t.handler(args.data)) ?? null);

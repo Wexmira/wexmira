@@ -115,6 +115,16 @@ export async function readJson(req: IncomingMessage, limit = 1_000_000): Promise
   }
 }
 
+/**
+ * Body cap for requests that may carry a base64 picture (upload_image over /api/media, /api/tools and /mcp):
+ * the Storage picture limit as base64 (4/3) plus room for the rest of the JSON. upload_image checks the
+ * decoded size itself.
+ */
+export async function imageBodyLimit(store: Store): Promise<number> {
+  const maxMb = Number(await store.setting("storage.maxImageMb")) || 5;
+  return Math.ceil((maxMb * 1024 * 1024 * 4) / 3) + 100_000;
+}
+
 /** "1,3" -> [1, 3] (responses given to these survey versions). */
 function versionList(v: string | null): number[] | undefined {
   if (!v) return undefined;
@@ -351,7 +361,7 @@ export function createApp(opts: AppOptions) {
       res.setHeader("www-authenticate", 'Bearer realm="wexmira"');
       throw new HttpError(401, "Send an MCP access token: Authorization: Bearer wxm_...");
     }
-    const body = await readJson(req, 4_000_000);
+    const body = await readJson(req, Math.max(4_000_000, await imageBodyLimit(store)));
     const ctx = { store, baseUrl: opts.baseUrl ?? "http://localhost:8787", exportDir: (await store.setting<string>("exports.dir")) || "exports", actor: `mcp:${token.name}`, remote: true, ...(opts.webDir ? { webDir: opts.webDir } : {}) };
     // Tools that write files on this server (export_responses, export_pdf) need an admin token.
     await handleMcpHttp(ctx, req, res, body, (t) => ROLE_RANK[token.role] >= ROLE_RANK[toolRole(t) ?? "admin"]);
