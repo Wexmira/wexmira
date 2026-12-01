@@ -179,7 +179,7 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
           r={r}
           busy={busy}
           onNext={() => void next()}
-          nextLabel={runnerState(survey, r.input, r.submitted + 1).pageId === null ? r.ui("submit") : r.ui("next")}
+          nextLabel={isLastStep(survey, r) ? r.ui("submit") : r.ui("next")}
           endScreen={
             <div className="screen end-screen" role="status">
               <h2>{end ? r.T(end.title) : r.ui("thankYou")}</h2>
@@ -191,6 +191,12 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
       )}
     </Shell>
   );
+}
+
+/** The page ends the survey: answering it finishes, or it is the last page and only needs fixing first. */
+function isLastStep(survey: Survey, r: ReturnType<typeof useRunner>): boolean {
+  const after = runnerState(survey, r.input, r.submitted + 1);
+  return after.pageId === null || (after.issues.length > 0 && r.page?.id === survey.pages[survey.pages.length - 1]?.id);
 }
 
 const LANG_NAMES: Record<string, string> = { en: "English", si: "සිංහල", ta: "தமிழ்", hi: "हिन्दी", fr: "Français", de: "Deutsch", es: "Español", ar: "العربية", zh: "中文", ja: "日本語" };

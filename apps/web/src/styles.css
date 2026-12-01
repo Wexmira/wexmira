@@ -414,3 +414,15 @@ input.invalid { border-color: var(--red); }
 .code-wrap { display: grid; grid-template-columns: auto 1fr; border: 1px solid var(--line); border-radius: 8px; background: #fbfcfe; height: 70vh; overflow: hidden; }
 .code-wrap .gutter { margin: 0; border: 0; border-right: 1px solid var(--line); border-radius: 0; background: #f3f5fa; color: #9aa3b2; text-align: right; padding: 8px 8px; overflow: hidden; max-height: none; font-size: 13px; line-height: 1.45; user-select: none; }
 .code-wrap .code { border: 0; border-radius: 0; resize: none; padding: 8px 10px; font-family: "Cascadia Code", Consolas, ui-monospace, monospace; font-size: 13px; line-height: 1.45; white-space: pre; overflow: auto; height: 100%; background: transparent; }
+.matrix-scroll { overflow-x: auto; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.matrix-table { border-collapse: collapse; font-size: 14px; }
+.matrix-table th, .matrix-table td { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.matrix-table thead th { font-weight: 600; font-size: 13px; color: var(--muted); }
+.matrix-table td input:not([type="checkbox"]), .matrix-table td select { min-width: 90px; }
+.cell-checks { display: flex; flex-wrap: wrap; gap: 6px; }
+.dyn-panels { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.dyn-panel { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; width: 100%; display: flex; flex-direction: column; gap: 12px; }
+.dyn-panel legend { font-weight: 600; font-size: 14px; padding: 0 4px; }
+.signature { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.signature canvas { border: 1px dashed var(--muted); border-radius: 8px; background: #fff; touch-action: none; max-width: 100%; cursor: crosshair; }
+.signature canvas.disabled { opacity: 0.5; cursor: default; }

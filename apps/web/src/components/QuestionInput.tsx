@@ -5,6 +5,7 @@
  */
 import type { AnswerValue, Option, Question, RunContext, Survey } from "@wexmira/schema";
 import { choiceOptions, optionOrder, render, uiText, type ChoiceQuestion, type UiKey } from "@wexmira/schema";
+import { DynamicPanelInput, MatrixDropdownInput, MatrixDynamicInput, SignatureInput } from "./MoreInputs";
 
 interface Props {
   survey: Survey;
@@ -229,6 +230,34 @@ export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, on
         </div>
       );
     }
+    case "matrix_dropdown":
+      return <MatrixDropdownInput q={q} value={value} onChange={onChange} disabled={disabled} T={T} />;
+    case "matrix_dynamic":
+      return <MatrixDynamicInput q={q} value={value} onChange={onChange} disabled={disabled} T={T} lang={ctx.language} />;
+    case "signature":
+      return <SignatureInput q={q} value={value} onChange={onChange} disabled={disabled} lang={ctx.language} />;
+    case "dynamic_panel":
+      return (
+        <DynamicPanelInput
+          q={q}
+          value={value}
+          onChange={onChange}
+          disabled={disabled}
+          survey={survey}
+          ctx={ctx}
+          renderQuestion={(t, ectx, v, set, key) => (
+            <div key={key} className="q">
+              {"title" in t && t.title && (
+                <div className="q-label">
+                  {render(survey, t.title, ectx)}
+                  {"required" in t && t.required && <span className="req"> *</span>}
+                </div>
+              )}
+              <QuestionInput survey={survey} q={t} ctx={ectx} seed={seed} value={v} other="" disabled={disabled} onChange={set} onOther={() => {}} />
+            </div>
+          )}
+        />
+      );
     case "expression":
       return <output className="expr-value">{ctx.answers[q.id] === undefined ? "–" : String(ctx.answers[q.id])}</output>;
     case "image":
@@ -237,6 +266,7 @@ export function QuestionInput({ survey, q, ctx, seed, value, other, disabled, on
     case "panel":
       return null;
     default:
-      return <p className="muted small">The preview can't show “{q.type.replace(/_/g, " ")}” questions yet (the M2 runner will). Leave it empty here.</p>;
+      // file_upload needs the upload endpoint (M2 upload_file).
+      return <p className="muted small">File uploads arrive with the upload endpoint (M2). Leave this question empty for now.</p>;
   }
 }
