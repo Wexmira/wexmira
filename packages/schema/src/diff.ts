@@ -8,7 +8,7 @@
 import { pageItems } from "./engine.js";
 import type { Survey } from "./survey.js";
 
-export type ChangeArea = "survey" | "settings" | "theme" | "welcome" | "page" | "question" | "ending" | "quota" | "variable" | "hiddenField";
+export type ChangeArea = "survey" | "settings" | "theme" | "welcome" | "closedPage" | "page" | "question" | "ending" | "quota" | "variable" | "hiddenField";
 
 export interface FieldChange {
   path: string;
@@ -111,9 +111,9 @@ export function compareSurveys(a: Survey, b: Survey): SurveyDiff {
   const changes: SurveyChange[] = [];
 
   // Survey-level fields (title, languages, ...), then settings, theme and welcome as their own areas.
-  const top = fieldChanges(a, b, ["pages", "endings", "quotas", "variables", "hiddenFields", "settings", "theme", "welcome", "$schema", "id"]);
+  const top = fieldChanges(a, b, ["pages", "endings", "quotas", "variables", "hiddenFields", "settings", "theme", "welcome", "closedPage", "$schema", "id"]);
   if (top.length) changes.push({ area: "survey", change: "changed", fields: top });
-  for (const area of ["settings", "theme", "welcome"] as const) {
+  for (const area of ["settings", "theme", "welcome", "closedPage"] as const) {
     const A = a[area] as unknown;
     const B = b[area] as unknown;
     if (json(A) === json(B)) continue;

@@ -8,6 +8,7 @@
  * JSON by hand, so every field name should be guessable.
  */
 import { z } from "zod";
+import { checkCustomCss } from "./css.js";
 
 export const SCHEMA_VERSION = 1 as const;
 
@@ -30,6 +31,21 @@ export const LocalizedText = z
   .describe("Plain string, or { \"en\": \"...\", \"si\": \"...\" }. Supports {{q.id}}, {{var.id}}, {{hidden.id}} piping.");
 
 export const HexColor = z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/, "Hex colour like #1F6FEB");
+
+/**
+ * Where a picture comes from: an http(s) URL, a picture in the media library
+ * ("/media/<id>", from upload_image) or a small inline data:image URL.
+ * Other schemes (javascript:, file:, ...) are refused.
+ */
+export const MEDIA_PATH = /^\/media\/[A-Za-z0-9_-]{1,64}(\/[^\s?#]{0,200})?$/;
+export const ImageUrl = z
+  .string()
+  .max(300_000)
+  .refine(
+    (v) => MEDIA_PATH.test(v) || /^data:image\/(png|jpeg|gif|webp|avif|svg\+xml)[;,]/i.test(v) || (/^https?:\/\//i.test(v) && URL.canParse(v)),
+    "Use an http(s) URL, a media library path (/media/<id> from upload_image) or a data:image URL",
+  )
+  .describe("Picture: a media library path from upload_image (/media/<id>), an https URL, or a small data:image URL.");
 
 /** Reserved option id used when a choice question has allowOther. */
 export const OTHER_OPTION_ID = "other";
@@ -169,6 +185,17 @@ export const ExprValidator = z
   })
   .strict();
 
+export const QuestionImage = z
+  .object({
+    url: ImageUrl,
+    alt: LocalizedText.describe("Alternative text for screen readers. Use \"\" only for a purely decorative picture."),
+    position: z.enum(["above", "below", "left", "right"]).optional().describe("Where the picture sits next to the title. Default above."),
+    width: z.number().int().min(16).max(1200).optional().describe("Display width in px (it never grows past the card). Default: up to the card width."),
+    rounded: z.boolean().optional().describe("Round the corners with the theme's radius. Default true."),
+  })
+  .strict();
+export type QuestionImage = z.infer<typeof QuestionImage>;
+
 const base = {
   id: Id,
   title: LocalizedText,
@@ -183,6 +210,7 @@ const base = {
   commentLabel: LocalizedText.optional(),
   correctAnswer: AnswerValue.optional().describe("Quiz: the right answer (same shape as the answer). Lists match in any order, except ranking."),
   points: z.number().min(0).optional().describe("Quiz: points for a correct answer. Default 1."),
+  image: QuestionImage.optional().describe("Picture in the question header (above, below, left or right of the title)."),
 };
 
 export const OptionsFrom = z
@@ -377,7 +405,7 @@ export const TagboxQuestion = z
   .strict()
   .describe("Multi-select dropdown with search (tags). Answer: option ids, coded like multiple_choice.");
 
-export const ImageOption = Option.extend({ imageUrl: z.string().url() }).strict();
+export const ImageOption = Option.extend({ imageUrl: ImageUrl }).strict();
 
 export const ImagePickerQuestion = z
   .object({
@@ -398,7 +426,7 @@ export const ImageBlock = z
   .object({
     id: Id,
     type: z.literal("image"),
-    imageUrl: z.string().url(),
+    imageUrl: ImageUrl,
     alt: LocalizedText.describe("Alternative text for screen readers."),
     title: LocalizedText.optional(),
     description: LocalizedText.optional(),
@@ -584,11 +612,113 @@ export const QUESTION_TYPES = Question.options.map((o) => o.shape.type.value) as
 // Survey
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Look: backgrounds and rich content for welcome, end and closed pages
+// ---------------------------------------------------------------------------
+
+export const GradientStop = z.object({ color: HexColor, at: z.number().min(0).max(100).optional().describe("Position in % (0-100).") }).strict();
+
+export const Background = z
+  .object({
+    color: HexColor.optional().describe("Solid colour (also shown while the picture loads)."),
+    gradient: z
+      .object({
+        type: z.enum(["linear", "radial"]).optional().describe("Default linear."),
+        angle: z.number().min(0).max(360).optional().describe("Linear gradients: direction in degrees (0 = upwards, 90 = to the right). Default 180 (downwards)."),
+        stops: z.array(GradientStop).min(2).max(8),
+      })
+      .strict()
+      .optional()
+      .describe("Drawn over the colour, under the picture."),
+    image: z
+      .object({
+        url: ImageUrl,
+        position: z
+          .enum(["center", "top", "bottom", "left", "right", "top left", "top right", "bottom left", "bottom right"])
+          .optional()
+          .describe("Which part of the picture stays in view. Default center."),
+        fit: z.enum(["cover", "contain", "repeat", "auto"]).optional().describe("cover fills the area (default), contain shows the whole picture, repeat tiles it."),
+        fixed: z.boolean().optional().describe("The picture stays put while the page scrolls."),
+        opacity: z.number().min(0).max(1).optional().describe("Default 1."),
+        blur: z.number().min(0).max(40).optional().describe("Blur in px, e.g. 8 for a soft backdrop."),
+      })
+      .strict()
+      .optional(),
+    overlay: z
+      .object({ color: HexColor, opacity: z.number().min(0).max(1) })
+      .strict()
+      .optional()
+      .describe("A colour laid over the picture so text stays readable, e.g. { color: '#000000', opacity: 0.4 }."),
+  })
+  .strict()
+  .describe("A background: colour, gradient, picture (position, fit, blur) and an overlay. Layers: colour, gradient, picture, overlay.");
+export type Background = z.infer<typeof Background>;
+
+const Align = z.enum(["left", "center", "right"]);
+const LinkUrl = z
+  .string()
+  .max(2000)
+  .refine((v) => /^(https?:\/\/|mailto:|tel:)/i.test(v) && (v.startsWith("mailto:") || v.startsWith("tel:") || URL.canParse(v)), "Use an http(s), mailto: or tel: link")
+  .describe("http(s), mailto: or tel: link.");
+
+export const PageButton = z
+  .object({
+    label: LocalizedText,
+    url: LinkUrl,
+    style: z.enum(["primary", "secondary", "link"]).optional().describe("Default primary."),
+    newTab: z.boolean().optional().describe("Open in a new tab. Default false."),
+  })
+  .strict();
+
+/** Rich content for welcome, end and closed pages. */
+export const ContentBlock = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("heading"), text: LocalizedText, level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional().describe("Default 2."), align: Align.optional() }).strict(),
+  z.object({ type: z.literal("text"), text: LocalizedText.describe("Plain text; blank lines start new paragraphs. Piping tokens work."), align: Align.optional(), muted: z.boolean().optional() }).strict(),
+  z
+    .object({
+      type: z.literal("image"),
+      url: ImageUrl,
+      alt: LocalizedText,
+      width: z.number().int().min(16).max(1200).optional(),
+      align: Align.optional(),
+      rounded: z.boolean().optional().describe("Default true."),
+      caption: LocalizedText.optional(),
+    })
+    .strict(),
+  z.object({ type: z.literal("button"), ...PageButton.shape, align: Align.optional() }).strict(),
+  z.object({ type: z.literal("divider") }).strict(),
+  z.object({ type: z.literal("spacer"), height: z.number().int().min(4).max(200).describe("px") }).strict(),
+  z
+    .object({
+      type: z.literal("countdown"),
+      until: z.string().datetime({ offset: true }).describe("Date and time to count down to, e.g. the close date or the next wave."),
+      label: LocalizedText.optional().describe("Shown before the time left, e.g. 'Survey closes in'."),
+      doneText: LocalizedText.optional().describe("Shown once the time has passed."),
+      align: Align.optional(),
+    })
+    .strict(),
+]);
+export type ContentBlock = z.infer<typeof ContentBlock>;
+export const CONTENT_BLOCK_TYPES = ContentBlock.options.map((o) => o.shape.type.value);
+
+/** Fields every designed screen (welcome, end, closed) shares. */
+const screenDesign = {
+  image: QuestionImage.omit({ position: true })
+    .extend({ position: z.enum(["top", "bottom", "background"]).optional().describe("top (default) or bottom of the text, or as the screen's background.") })
+    .optional()
+    .describe("Hero picture."),
+  blocks: z.array(ContentBlock).max(50).optional().describe("Rich content after the message: headings, text, images, buttons, dividers, spacers, countdowns."),
+  buttons: z.array(PageButton).max(6).optional().describe("Link buttons at the bottom (e.g. 'Visit our site')."),
+  background: Background.optional().describe("Background of the whole screen while it is shown (overrides the theme's)."),
+  align: Align.optional().describe("Text alignment. Default left (center for welcome and end screens with layout 'centered')."),
+};
+
 export const Page = z
   .object({
     id: Id,
     title: LocalizedText.optional(),
     description: LocalizedText.optional(),
+    background: Background.optional().describe("Background while this page is shown (overrides the theme's)."),
     showIf: Condition.optional(),
     questions: z.array(Question).min(1),
     logic: z.array(LogicRule).optional(),
@@ -611,8 +741,12 @@ export const Ending = z
     title: LocalizedText,
     message: LocalizedText.optional(),
     redirectUrl: z.string().url().optional(),
+    redirectDelaySeconds: z.number().int().min(0).max(120).optional().describe("Seconds before the redirect. Default 2; 0 = at once."),
+    showCountdown: z.boolean().optional().describe("Show 'Taking you on in N s' before the redirect. Default true when redirectDelaySeconds is set."),
+    ...screenDesign,
   })
-  .strict();
+  .strict()
+  .describe("End page (thank-you, screenout or quota-full) with optional picture, rich content blocks, buttons, background and a redirect with countdown.");
 export type Ending = z.infer<typeof Ending>;
 
 export const Welcome = z
@@ -621,12 +755,24 @@ export const Welcome = z
     title: LocalizedText,
     message: LocalizedText.optional(),
     buttonLabel: LocalizedText.optional().describe("Default 'Start'."),
-    imageUrl: z.string().url().optional(),
+    imageUrl: ImageUrl.optional().describe("Older single picture field; prefer image (with alt text)."),
     estimatedMinutes: z.number().int().min(1).optional().describe("Shown as 'About N minutes'."),
+    layout: z.enum(["standard", "centered", "split"]).optional().describe("standard (default), centered (all centred), split (picture beside the text on wide screens)."),
+    ...screenDesign,
   })
   .strict()
   .describe("Welcome page shown before the first page. Not a page: it has no questions or logic.");
 export type Welcome = z.infer<typeof Welcome>;
+
+export const ClosedPage = z
+  .object({
+    title: LocalizedText.optional().describe("Default 'This survey is closed'."),
+    message: LocalizedText.optional(),
+    ...screenDesign,
+  })
+  .strict()
+  .describe("Shown instead of the survey when it is closed, past its close date or at its response limit (respondents of a quota that is full get the quota_full end page instead).");
+export type ClosedPage = z.infer<typeof ClosedPage>;
 
 export const Variable = z
   .object({
@@ -664,19 +810,109 @@ export const Quota = z
   .strict();
 export type Quota = z.infer<typeof Quota>;
 
+const ColorSet = {
+  primaryColor: HexColor.optional().describe("Buttons, selected answers, links, progress bar."),
+  backgroundColor: HexColor.optional().describe("Page background (behind the card)."),
+  textColor: HexColor.optional(),
+  surfaceColor: HexColor.optional().describe("The survey card."),
+  mutedColor: HexColor.optional().describe("Secondary text (descriptions, hints)."),
+  borderColor: HexColor.optional().describe("Lines and field borders."),
+  fieldColor: HexColor.optional().describe("Input backgrounds."),
+  buttonTextColor: HexColor.optional().describe("Text on primary buttons. Default white."),
+  errorColor: HexColor.optional(),
+};
+export const ThemeColors = z.object(ColorSet).strict();
+
+const FontFamily = z
+  .string()
+  .max(200)
+  .regex(/^[A-Za-z0-9 ,'"_-]+$/, "Font names, commas and quotes only, e.g. \"Inter, 'Noto Sans Sinhala', sans-serif\"");
+const FONT_HOSTS = ["fonts.googleapis.com", "fonts.bunny.net"];
+
 export const Theme = z
   .object({
-    preset: z.enum(["light", "dark", "minimal"]).optional(),
-    primaryColor: HexColor.optional(),
-    backgroundColor: HexColor.optional(),
-    textColor: HexColor.optional(),
-    fontFamily: z.string().optional(),
+    preset: z.enum(["light", "dark", "minimal"]).optional().describe("Starting look; every field below overrides it."),
+    mode: z
+      .enum(["light", "dark", "auto"])
+      .optional()
+      .describe("light or dark colours, or auto = follow the respondent's device setting (dark uses the 'dark' colours). Default: dark for the dark preset, else light."),
+    ...ColorSet,
+    dark: ThemeColors.optional().describe("Colours used in dark mode (mode dark, or auto on a dark device). Missing ones fall back to Wexmira's dark colours."),
+    fontFamily: FontFamily.optional(),
+    headingFontFamily: FontFamily.optional().describe("Titles. Default: fontFamily."),
+    fontUrl: z
+      .string()
+      .max(1000)
+      .refine((v) => URL.canParse(v) && new URL(v).protocol === "https:" && FONT_HOSTS.includes(new URL(v).hostname), `A stylesheet from ${FONT_HOSTS.join(" or ")}`)
+      .optional()
+      .describe("Web font stylesheet, e.g. https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap (Google Fonts or Bunny Fonts)."),
+    fontSize: z.number().min(12).max(24).optional().describe("Base text size in px. Default 16."),
     radius: z.number().min(0).max(32).optional().describe("Corner radius in px."),
-    logoUrl: z.string().url().optional(),
-    logoAlt: z.string().optional(),
+    spacing: z.enum(["compact", "normal", "relaxed"]).optional().describe("Space between questions and inside the card. Default normal."),
+    cardWidth: z.number().int().min(360).max(1200).optional().describe("Width of the survey card in px. Default 680."),
+    cardShadow: z.enum(["none", "soft", "strong"]).optional().describe("Default soft."),
+    button: z
+      .object({
+        style: z.enum(["filled", "outline", "soft"]).optional().describe("Default filled."),
+        radius: z.number().min(0).max(40).optional().describe("Default: the theme radius. 40 = pill."),
+        uppercase: z.boolean().optional(),
+        fullWidth: z.boolean().optional().describe("Next/Submit buttons as wide as the card."),
+      })
+      .strict()
+      .optional(),
+    progressBar: z
+      .object({
+        style: z.enum(["bar", "steps", "text"]).optional().describe("bar (default), steps (one dot per page) or text ('Page 2 of 5')."),
+        position: z.enum(["top", "bottom"]).optional().describe("Default top."),
+        color: HexColor.optional().describe("Default: primaryColor."),
+        height: z.number().int().min(2).max(16).optional().describe("Bar height in px. Default 6."),
+      })
+      .strict()
+      .optional()
+      .describe("How the progress bar looks. Whether it shows is settings.progressBar."),
+    background: Background.optional().describe("Page background: colour, gradient or picture (position, fit, blur, overlay)."),
+    logoUrl: ImageUrl.optional(),
+    logoAlt: z.string().max(300).optional(),
+    logoPosition: z.enum(["left", "center", "right"]).optional().describe("Default left."),
+    logoHeight: z.number().int().min(16).max(200).optional().describe("px. Default 40."),
+    header: z
+      .object({
+        title: LocalizedText.optional().describe("Text in the header band, e.g. the company name."),
+        subtitle: LocalizedText.optional(),
+        imageUrl: ImageUrl.optional().describe("Banner picture across the header."),
+        imageAlt: z.string().max(300).optional(),
+        background: Background.optional(),
+        textColor: HexColor.optional(),
+        height: z.number().int().min(40).max(600).optional().describe("Minimum height in px. Default: fits the content."),
+        align: Align.optional(),
+        showSurveyTitle: z.boolean().optional().describe("Show the survey title in the header. Default false."),
+      })
+      .strict()
+      .optional()
+      .describe("A band at the top of the card (logo, title, banner picture)."),
+    footer: z
+      .object({
+        text: LocalizedText.optional(),
+        links: z.array(z.object({ label: LocalizedText, url: LinkUrl }).strict()).max(8).optional(),
+        align: Align.optional(),
+      })
+      .strict()
+      .optional()
+      .describe("Small text and links under the card, e.g. privacy policy."),
+    customCss: z
+      .string()
+      .max(20_000)
+      .superRefine((css, ctx) => {
+        for (const p of checkCustomCss(css)) ctx.addIssue({ code: "custom", message: p });
+      })
+      .optional()
+      .describe(
+        "Extra CSS, sandboxed: every rule is scoped to the survey (selectors get the survey's root in front), and @import, external url() other than https pictures and /media/, expression(), javascript:, behaviors and position: fixed are refused. Class names to style: .wx-card, .wx-header, .wx-footer, .q, .q-label, .wx-option, button.primary, .progress.",
+      ),
     hideBranding: z.boolean().optional().describe("Hide 'Made with Wexmira'. Always free."),
   })
   .strict();
+export type Theme = z.infer<typeof Theme>;
 
 function validTimeZone(tz: string): boolean {
   try {
@@ -734,6 +970,7 @@ export const Survey = z
     welcome: Welcome.optional(),
     pages: z.array(Page).min(1),
     endings: z.array(Ending).optional(),
+    closedPage: ClosedPage.optional(),
     quotas: z.array(Quota).optional(),
     metadata: z.record(z.string(), z.unknown()).optional().describe("Free-form, ignored by the engine."),
   })

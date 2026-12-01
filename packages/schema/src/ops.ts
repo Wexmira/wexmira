@@ -6,7 +6,7 @@
  * never mutated) and throws OpError with a fix-it message on bad targets.
  * Callers run validateSurvey() on the result before saving.
  */
-import type { Condition, Ending, LogicRule, Page, Question, QuestionType, Quota, Survey, Welcome } from "./survey.js";
+import type { Background, Condition, Ending, LogicRule, Page, Question, QuestionImage, QuestionType, Quota, Survey, Welcome } from "./survey.js";
 import { QUESTION_TYPES, Question as QuestionSchema, SCHEMA_VERSION } from "./survey.js";
 
 export class OpError extends Error {}
@@ -442,6 +442,7 @@ export function textKeys(s: Survey): { key: string; path: Path }[] {
       c.options?.forEach((o, oi) => add(`${q.id}.columns.${c.id}.options.${o.id}`, [...path, "columns", i, "options", oi, "label"], o.label));
     });
     (q.validators as { message: unknown }[] | undefined)?.forEach((v, i) => add(`${q.id}.validators.${i}`, [...path, "validators", i, "message"], v.message));
+    if (q.image) add(`${q.id}.image.alt`, [...path, "image", "alt"], q.image.alt);
     for (const nested of ["questions", "template"] as const) (q[nested] as Record<string, any>[] | undefined)?.forEach((c, i) => question(c, [...path, nested, i]));
   };
   s.pages.forEach((p, pi) => {
@@ -452,8 +453,31 @@ export function textKeys(s: Survey): { key: string; path: Path }[] {
   s.endings?.forEach((e, i) => {
     add(`${e.id}.title`, ["endings", i, "title"], e.title);
     add(`${e.id}.message`, ["endings", i, "message"], e.message);
+    screen(e.id, ["endings", i], e);
   });
+  if (s.welcome) screen("welcome", ["welcome"], s.welcome);
+  if (s.closedPage) {
+    add("closedPage.title", ["closedPage", "title"], s.closedPage.title);
+    add("closedPage.message", ["closedPage", "message"], s.closedPage.message);
+    screen("closedPage", ["closedPage"], s.closedPage);
+  }
+  const h = s.theme?.header;
+  if (h) for (const f of ["title", "subtitle"] as const) add(`theme.header.${f}`, ["theme", "header", f], h[f]);
+  const f = s.theme?.footer;
+  if (f) {
+    add("theme.footer.text", ["theme", "footer", "text"], f.text);
+    f.links?.forEach((l, i) => add(`theme.footer.links.${i}`, ["theme", "footer", "links", i, "label"], l.label));
+  }
   return out;
+
+  // Rich screens (welcome, end, closed): picture alt text, blocks and buttons.
+  function screen(prefix: string, path: Path, x: { image?: { alt: unknown }; blocks?: Record<string, unknown>[]; buttons?: { label: unknown }[] }) {
+    if (x.image) add(`${prefix}.image.alt`, [...path, "image", "alt"], x.image.alt);
+    x.blocks?.forEach((b, i) => {
+      for (const k of ["text", "label", "alt", "caption", "doneText"]) add(`${prefix}.blocks.${i}.${k}`, [...path, "blocks", i, k], b[k]);
+    });
+    x.buttons?.forEach((b, i) => add(`${prefix}.buttons.${i}`, [...path, "buttons", i, "label"], b.label));
+  }
 }
 
 function getAt(root: unknown, path: Path): unknown {
@@ -624,5 +648,171 @@ export function convertQuestion(s: Survey, questionId: string, type: QuestionTyp
   if (question.type === "dynamic_panel" && type === "panel") next.questions = question.template;
   if (question.type === "panel" && type === "dynamic_panel" && !("title" in old)) next.title = "Entries";
   list[index] = next as Question;
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Look: backgrounds, themes, designed screens, pictures
+// ---------------------------------------------------------------------------
+
+/** Deep merge for design patches: objects merge key by key, null removes a key, lists and other values replace. */
+export function deepMerge<T>(target: T | undefined, patch: Record<string, unknown>): T {
+  const out = { ...((target ?? {}) as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue;
+    if (v === null) delete out[k];
+    else if (typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" && !Array.isArray(out[k])) {
+      const merged = deepMerge(out[k] as Record<string, unknown>, v as Record<string, unknown>);
+      if (Object.keys(merged as object).length) out[k] = merged;
+      else delete out[k];
+    } else out[k] = v;
+  }
+  return out as T;
+}
+
+/** Change the survey's theme: patch merges into it (null removes a key); replace: true starts from an empty theme. */
+export function updateTheme(s: Survey, patch: Record<string, unknown>, opts: { replace?: boolean } = {}): Survey {
+  const out = clone(s);
+  const next = deepMerge<Record<string, unknown>>(opts.replace ? {} : (out.theme as Record<string, unknown>), patch);
+  if (Object.keys(next).length) out.theme = next as Survey["theme"];
+  else delete out.theme;
+  return out;
+}
+
+export type BackgroundTarget = "survey" | "page" | "welcome" | "ending" | "closed" | "header";
+export const BACKGROUND_TARGETS: BackgroundTarget[] = ["survey", "page", "welcome", "ending", "closed", "header"];
+
+/** Set (or remove with null) a background: the survey's (theme), a page's, the welcome page's, an end page's, the closed page's or the header band's. */
+export function setBackground(s: Survey, target: BackgroundTarget, background: Background | null, targetId?: string): Survey {
+  const set = <T extends object>(o: T): T => {
+    const x = { ...o } as Record<string, unknown>;
+    if (background === null) delete x.background;
+    else x.background = background;
+    return x as T;
+  };
+  const out = clone(s);
+  switch (target) {
+    case "survey":
+      return updateTheme(out, { background });
+    case "header":
+      return updateTheme(out, { header: { background } });
+    case "page": {
+      if (!targetId) throw new OpError("Give targetId: the page id.");
+      const { index } = pageAt(out, targetId);
+      out.pages[index] = set(out.pages[index]!);
+      return out;
+    }
+    case "welcome":
+      if (!out.welcome) throw new OpError("The survey has no welcome page yet: add one with design_welcome_page (or set_welcome_page) first.");
+      out.welcome = set(out.welcome);
+      return out;
+    case "ending": {
+      if (!targetId) throw new OpError(`Give targetId: the end page id (${(out.endings ?? []).map((e) => e.id).join(", ") || "none yet"}).`);
+      const i = (out.endings ?? []).findIndex((e) => e.id === targetId);
+      if (i < 0) throw new OpError(`No end page '${targetId}'. End pages: ${(out.endings ?? []).map((e) => e.id).join(", ") || "none"}.`);
+      out.endings![i] = set(out.endings![i]!);
+      return out;
+    }
+    case "closed": {
+      const next = set(out.closedPage ?? {});
+      if (Object.keys(next).length) out.closedPage = next;
+      else delete out.closedPage;
+      return out;
+    }
+  }
+}
+
+/** Design the welcome page: patch merges into it (creating it when missing, which needs a title); null removes a field. */
+export function designWelcome(s: Survey, patch: Record<string, unknown>): Survey {
+  const out = clone(s);
+  if (!out.welcome && !patch.title) throw new OpError("The survey has no welcome page yet: give a title to create it.");
+  out.welcome = deepMerge(out.welcome, patch);
+  return out;
+}
+
+/** Design an end page by id: patch merges into it (a new one needs a title; kind defaults to complete). */
+export function designEnding(s: Survey, endingId: string, patch: Record<string, unknown>): Survey {
+  const out = clone(s);
+  const list = out.endings ?? [];
+  const i = list.findIndex((e) => e.id === endingId);
+  if (i < 0 && !patch.title) throw new OpError(`No end page '${endingId}' yet: give a title (and kind) to create it.`);
+  const next = deepMerge<Ending>(i >= 0 ? list[i] : ({ id: endingId } as Ending), patch);
+  next.id = endingId;
+  if (i >= 0) list[i] = next;
+  else list.push(next);
+  out.endings = list;
+  return out;
+}
+
+/** Design the closed page (survey closed, past its close date or at its response limit); null removes it. */
+export function designClosedPage(s: Survey, patch: Record<string, unknown> | null): Survey {
+  const out = clone(s);
+  if (patch === null) delete out.closedPage;
+  else {
+    const next = deepMerge<NonNullable<Survey["closedPage"]>>(out.closedPage, patch);
+    if (Object.keys(next).length) out.closedPage = next;
+    else delete out.closedPage;
+  }
+  return out;
+}
+
+/** Put a picture in a question's header (null removes it). */
+export function setQuestionImage(s: Survey, questionId: string, image: QuestionImage | null): Survey {
+  const out = clone(s);
+  const { list, index, question } = questionAt(out, questionId);
+  if (question.type === "panel" || question.type === "image") throw new OpError(question.type === "image" ? `'${questionId}' is an image block: change its imageUrl with update_question.` : "Panels have no header picture: put an image block in the panel.");
+  const q = { ...question } as Record<string, unknown>;
+  if (image === null) delete q.image;
+  else q.image = image;
+  list[index] = q as Question;
+  return out;
+}
+
+/** Set the picture of an image_picker option, adding the option when it is new (other choice types: convert the question to image_picker first). */
+export function setOptionImage(s: Survey, questionId: string, optionId: string, imageUrl: string, label?: Survey["title"]): Survey {
+  const out = clone(s);
+  const { list, index, question } = questionAt(out, questionId);
+  if (question.type !== "image_picker") throw new OpError(`'${questionId}' is a ${question.type}: only image_picker options have pictures. Use convert_question to make it an image_picker first.`);
+  const options = question.options.map((o) => ({ ...o }));
+  const o = options.find((x) => x.id === optionId);
+  if (o) {
+    o.imageUrl = imageUrl;
+    if (label !== undefined) o.label = label;
+  } else options.push({ id: optionId, label: label ?? optionId, imageUrl });
+  list[index] = { ...question, options } as Question;
+  return out;
+}
+
+/** Media library ids a survey uses (/media/<id> anywhere in it). */
+export function mediaIds(s: unknown): string[] {
+  const ids = new Set<string>();
+  for (const m of JSON.stringify(s).matchAll(/\/media\/([A-Za-z0-9_-]{1,64})/g)) ids.add(m[1]!);
+  return [...ids];
+}
+
+/** The design parts of a survey (for templates): theme, welcome page, end pages and closed page. */
+export const DESIGN_PARTS = ["theme", "welcome", "endings", "closedPage"] as const;
+export type DesignPart = (typeof DESIGN_PARTS)[number];
+
+export function designOf(s: Survey, parts: readonly DesignPart[] = DESIGN_PARTS): Partial<Pick<Survey, DesignPart>> {
+  const out: Record<string, unknown> = {};
+  for (const p of parts) if (s[p] !== undefined) out[p] = clone(s[p]);
+  return out as Partial<Pick<Survey, DesignPart>>;
+}
+
+/**
+ * Apply a saved design (template) to a survey. Theme, welcome and closed page
+ * replace the survey's; end pages are matched by id (same id: replaced, new
+ * ids: added, the survey's other end pages stay, so logic that ends at them
+ * keeps working).
+ */
+export function applyDesign(s: Survey, design: Partial<Pick<Survey, DesignPart>>, parts: readonly DesignPart[] = DESIGN_PARTS): Survey {
+  let out = clone(s);
+  for (const p of parts) {
+    const v = design[p];
+    if (v === undefined) continue;
+    if (p === "endings") for (const e of v as Ending[]) out = upsertEnding(out, clone(e));
+    else (out as Record<string, unknown>)[p] = clone(v);
+  }
   return out;
 }

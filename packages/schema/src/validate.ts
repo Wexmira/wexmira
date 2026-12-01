@@ -348,7 +348,34 @@ export function validateSurvey(input: unknown): ValidationResult {
   survey.endings?.forEach((e, i) => {
     checkPiping(e.title, `$.endings[${i}].title`, survey.pages.length);
     checkPiping(e.message, `$.endings[${i}].message`, survey.pages.length);
+    e.blocks?.forEach((b, bi) => "text" in b && checkPiping(b.text, `$.endings[${i}].blocks[${bi}].text`, survey.pages.length));
+    if ((e.redirectDelaySeconds !== undefined || e.showCountdown) && !e.redirectUrl) warnings.push({ path: `$.endings[${i}]`, message: "redirectDelaySeconds/showCountdown do nothing without a redirectUrl." });
   });
+  survey.welcome?.blocks?.forEach((b, bi) => "text" in b && checkPiping(b.text, `$.welcome.blocks[${bi}].text`, 0));
+
+  // ---- look: pictures need alt text; plain http pictures are blocked on https sites --------
+  const lookText = (v: unknown) => (typeof v === "string" ? v : v && typeof v === "object" ? Object.values(v as Record<string, string>).join("") : "");
+  const picture = (url: string | undefined, alt: unknown, path: string, needsAlt = true) => {
+    if (!url) return;
+    if (/^http:\/\//i.test(url)) warnings.push({ path, message: "Plain http picture: browsers block it on https survey pages. Use https or upload_image." });
+    if (needsAlt && alt === undefined) warnings.push({ path, message: "Picture without alt text (screen readers): add alt (\"\" for a purely decorative picture)." });
+  };
+  const screen = (x: { image?: { url: string; alt: unknown }; blocks?: { type: string; url?: string; alt?: unknown }[] } | undefined, path: string) => {
+    if (!x) return;
+    if (x.image) picture(x.image.url, x.image.alt, `${path}.image`);
+    x.blocks?.forEach((b, bi) => b.type === "image" && picture(b.url, b.alt, `${path}.blocks[${bi}]`));
+  };
+  screen(survey.welcome, "$.welcome");
+  if (survey.welcome?.imageUrl) picture(survey.welcome.imageUrl, survey.welcome.image?.alt, "$.welcome.imageUrl");
+  survey.endings?.forEach((e, i) => screen(e, `$.endings[${i}]`));
+  screen(survey.closedPage, "$.closedPage");
+  picture(survey.theme?.logoUrl, survey.theme?.logoAlt, "$.theme.logoUrl");
+  picture(survey.theme?.background?.image?.url, "", "$.theme.background.image", false);
+  for (const p of places.values()) {
+    const q = p.q as { image?: { url: string; alt: unknown }; options?: { imageUrl?: string; label: unknown }[] };
+    if (q.image) picture(q.image.url, q.image.alt, `${p.path}.image`);
+    q.options?.forEach((o, oi) => picture(o.imageUrl, lookText(o.label) ? o.label : undefined, `${p.path}.options[${oi}]`));
+  }
 
   // ---- languages --------------------------------------------------------
   const def = survey.defaultLanguage ?? "en";
