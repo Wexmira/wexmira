@@ -1,5 +1,5 @@
 /* Results, KPIs, dashboard charts (own SVG/CSS charts; colours from dashboard/charts.tsx PALETTE). */
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--s-4); margin-bottom: var(--s-4); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--gutter); margin-bottom: var(--s-4); }
 .kpi, :root[data-theme="dark"] a.kpi { --tone: var(--brand); position: relative; display: flex; flex-direction: column; gap: 2px; margin: 0; padding: var(--s-4) var(--s-5); text-decoration: none; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); overflow: hidden; transition: border-color var(--t-fast), box-shadow var(--t-fast), transform var(--t-fast); }
 .kpi::before { content: ""; position: absolute; left: var(--s-5); top: 0; width: 28px; height: 3px; border-radius: 0 0 3px 3px; background: var(--tone); }
 a.kpi:hover { border-color: var(--brand-line); box-shadow: var(--shadow-md); transform: translateY(-1px); }
@@ -23,10 +23,11 @@ a.kpi:hover { border-color: var(--brand-line); box-shadow: var(--shadow-md); tra
 .score { margin: 6px 0; }
 .score-value { font-size: 28px; font-weight: 700; color: var(--brand); }
 .heat td { text-align: center; }
+.table.heat { display: block; overflow-x: auto; } /* wide cross-tabs scroll inside the card, not the page */
 .samples { margin: 6px 0 0; padding-left: 18px; font-size: var(--fs-md); display: flex; flex-direction: column; gap: 4px; }
 .chart-card { min-height: 160px; }
 .dash-bar { display: flex; gap: var(--s-3); align-items: center; flex-wrap: wrap; padding: var(--s-3) var(--s-4); }
-.dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: var(--s-4); }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: var(--gutter); }
 .dash-grid > .card { margin: 0; }
 .chart-card h3 { margin: 0; font-size: 15px; }
 .chart-card select.small { font-size: var(--fs-xs); padding: 3px 24px 3px 6px; background-position: right 4px center; }

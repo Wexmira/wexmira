@@ -1,6 +1,6 @@
 /* Home: welcome hero, key numbers, recent surveys, responses chart, quick actions. */
-.home { display: flex; flex-direction: column; gap: var(--s-6); }
-.home-hero { position: relative; overflow: hidden; display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-5); flex-wrap: wrap; padding: var(--s-7) var(--s-7) var(--s-6); border-radius: var(--r-xl); border: 1px solid var(--line); background: radial-gradient(90% 140% at 100% 0%, color-mix(in srgb, var(--brand) 13%, transparent) 0%, transparent 60%), radial-gradient(60% 120% at 0% 100%, color-mix(in srgb, var(--teal) 8%, transparent) 0%, transparent 70%), var(--card); box-shadow: var(--shadow-sm); }
+.home { display: flex; flex-direction: column; gap: var(--s-5); }
+.home-hero { position: relative; overflow: hidden; display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-5); flex-wrap: wrap; padding: var(--s-6); border-radius: var(--r-xl); border: 1px solid var(--line); background: radial-gradient(90% 140% at 100% 0%, color-mix(in srgb, var(--brand) 13%, transparent) 0%, transparent 60%), radial-gradient(60% 120% at 0% 100%, color-mix(in srgb, var(--teal) 8%, transparent) 0%, transparent 70%), var(--card); box-shadow: var(--shadow-sm); }
 .home-hero::after { content: ""; position: absolute; right: -40px; top: -60px; width: 280px; height: 280px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--brand) 16%, transparent); box-shadow: 0 0 0 36px color-mix(in srgb, var(--brand) 4%, transparent), 0 0 0 72px color-mix(in srgb, var(--brand) 3%, transparent); pointer-events: none; }
 .home-hero-text { position: relative; z-index: 1; min-width: 0; max-width: 640px; }
 .home-hero h1 { font-size: var(--fs-3xl); font-weight: 560; letter-spacing: -0.025em; margin: 0 0 var(--s-2); font-variation-settings: "opsz" 96; }
@@ -11,7 +11,7 @@
 .button.lg { height: 44px; padding: 0 var(--s-5); font-size: 15px; border-radius: var(--radius); }
 
 /* Key numbers */
-.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-4); }
+.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gutter); }
 .stat, :root[data-theme="dark"] a.stat { --tone: var(--brand); --tone-bg: var(--brand-soft); display: grid; grid-template-columns: auto 1fr; grid-template-areas: "icon label" "value value" "sub sub"; align-items: center; column-gap: var(--s-3); row-gap: var(--s-1); padding: var(--s-5); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-xs); color: var(--text); text-decoration: none; transition: border-color var(--t-fast), box-shadow var(--t-fast), transform var(--t-fast); }
 a.stat:hover { border-color: var(--brand-line); box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .stat-icon { grid-area: icon; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--tone-bg); color: var(--tone); }
@@ -23,9 +23,9 @@ a.stat:hover { border-color: var(--brand-line); box-shadow: var(--shadow-md); tr
 .stat-violet { --tone: var(--violet); --tone-bg: var(--violet-bg); }
 
 /* Recent surveys + side column */
-.home-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: var(--s-5); align-items: start; }
+.home-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: var(--gutter); align-items: start; }
 .home-grid .card { margin: 0; }
-.home-side { display: flex; flex-direction: column; gap: var(--s-5); }
+.home-side { display: flex; flex-direction: column; gap: var(--gutter); }
 .see-all, :root[data-theme="dark"] a.see-all { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); font-weight: 600; text-decoration: none; color: var(--brand-ink); }
 :root[data-theme="dark"] a.see-all { color: var(--brand); }
 .recent-list { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: flex; flex-direction: column; }
@@ -93,3 +93,4 @@ a.stat:hover { border-color: var(--brand-line); box-shadow: var(--shadow-md); tr
   .survey-table .actions button.small { width: 32px; height: 32px; padding: 0; }
 }
 .survey-table .title-link { overflow-wrap: anywhere; }
+.survey-table td:first-child { min-width: 200px; }

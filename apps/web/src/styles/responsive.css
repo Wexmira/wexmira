@@ -7,11 +7,10 @@
   .toolbox .tool-group { flex: 1 1 180px; }
 }
 @media (max-width: 1180px) {
-  .app-content { padding: var(--s-5); }
-  .topbar { padding: 0 var(--s-5); }
+  .app { --page-pad: 20px; }
 }
 @media (max-width: 1080px) and (min-width: 721px) {
-  .app { --sidebar-w: 68px; }
+  .app { --sidebar-w: 68px; --page-pad: 16px; }
   .sidebar { padding: var(--s-3) 10px; align-items: stretch; }
   .sidebar .brand { justify-content: center; padding: 4px 0 var(--s-3); }
   .side-new { width: 44px; height: 40px; padding: 0; align-self: center; }
@@ -20,6 +19,7 @@
   .sidebar .brand-name, .sidebar .nav-label, .sidebar .side-nav a span, .sidebar-foot .small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .side-nav a { justify-content: center; padding: 10px 0; }
   .sidebar-foot { padding: var(--s-3) 0 0; align-items: center; }
+  .hide-md { display: none; }
   .quick-box { width: 200px; }
   .quick-box:focus-within { width: 260px; }
 }
@@ -42,7 +42,7 @@
   .survey-head .head-actions { justify-content: flex-start; }
 }
 @media (max-width: 720px) {
-  .app { grid-template-columns: minmax(0, 1fr); }
+  .app { grid-template-columns: minmax(0, 1fr); --page-pad: 12px; }
   .sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 272px; transform: translateX(-100%); transition: transform var(--t) var(--ease), visibility var(--t); box-shadow: var(--shadow-lg); visibility: hidden; }
   .app.nav-open .sidebar { transform: none; visibility: visible; }
   .app.nav-open .scrim { display: block; position: fixed; inset: 0; background: var(--overlay); z-index: 25; animation: wx-fade var(--t); }
@@ -58,7 +58,7 @@
   .me { padding-left: var(--s-1); margin-left: 0; }
   .who { padding: 2px; }
   .who-name, .who .role { display: none; }
-  .app-content { padding: var(--s-4) var(--s-3) var(--s-6); }
+  .app-content { padding: var(--s-4) var(--page-pad) var(--s-6); }
   h1 { font-size: 22px; }
   .survey-head h1 { font-size: 23px; }
   .page-head { flex-wrap: wrap; margin-bottom: var(--s-4); }

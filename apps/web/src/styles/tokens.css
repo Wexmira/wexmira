@@ -91,7 +91,10 @@
   --t-fast: 120ms;
   --t: 200ms;
 
-  --sidebar-w: 256px;
+  --sidebar-w: 240px;
+  --page-pad: 24px; /* even side padding of the content and top bar; fluid width, no max */
+  --gutter: 16px; /* space between cards and columns */
+  --read-w: 880px; /* max width only for reading-heavy text and forms */
   --topbar-h: 64px;
 
   font-family: var(--font-sans);

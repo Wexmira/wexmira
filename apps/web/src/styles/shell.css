@@ -20,7 +20,7 @@
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3) var(--s-2) 0; border-top: 1px solid var(--line); }
 .sidebar-foot .small { padding: 0 var(--s-1); }
 .app-main { min-width: 0; display: flex; flex-direction: column; }
-.topbar { position: sticky; top: 0; z-index: 20; height: var(--topbar-h); display: flex; align-items: center; gap: var(--s-3); padding: 0 var(--s-7); background: color-mix(in srgb, var(--card) 86%, transparent); backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--line); }
+.topbar { position: sticky; top: 0; z-index: 20; height: var(--topbar-h); display: flex; align-items: center; gap: var(--s-3); padding: 0 var(--page-pad); background: color-mix(in srgb, var(--card) 86%, transparent); backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--line); }
 .topbar .menu-btn { display: none; }
 .breadcrumbs { display: flex; align-items: center; min-width: 0; flex: 1; font-size: var(--fs-md); color: var(--muted); }
 .breadcrumbs ol { display: flex; align-items: center; gap: 6px; list-style: none; padding: 0; margin: 0; min-width: 0; }
@@ -35,8 +35,9 @@
 .who:hover, .who.active { background: var(--hover); }
 .who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 12px; font-weight: 700; color: #fff; background: linear-gradient(135deg, var(--brand-base), color-mix(in oklab, var(--brand-base) 55%, #d65b8e)); }
-.app-content { width: 100%; max-width: 1360px; margin: 0 auto; padding: var(--s-7) var(--s-7) var(--s-8); animation: wx-fade var(--t) var(--ease); }
+.app-content { width: 100%; min-width: 0; padding: var(--s-5) var(--page-pad) var(--s-7); animation: wx-fade var(--t) var(--ease); }
 .narrow { max-width: 560px; }
+.readable { max-width: var(--read-w); }
 .scrim { display: none; }
 
 /* Quick search */
@@ -54,7 +55,7 @@
 .quick-list .quick-empty { color: var(--muted); cursor: default; }
 
 /* Page headers */
-.page-head { display: flex; align-items: flex-end; gap: var(--s-4); flex-wrap: wrap; margin-bottom: var(--s-6); }
+.page-head { display: flex; align-items: flex-end; gap: var(--s-4); flex-wrap: wrap; margin-bottom: var(--s-5); }
 .page-head h1 { font-size: 34px; }
 .page-head > div:first-child { min-width: 0; }
 .page-head p { margin: var(--s-1) 0 0; color: var(--muted); }
