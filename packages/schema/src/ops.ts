@@ -210,7 +210,24 @@ export function moveQuestion(s: Survey, questionId: string, toContainerId: strin
 export function renameId(s: Survey, from: string, to: string): Survey {
   if (!usedIds(s).includes(from)) throw new OpError(`No element with id '${from}'.`);
   if (usedIds(s).includes(to)) throw new OpError(`Id '${to}' is already used.`);
-  return rewriteId(clone(s), from, to);
+  return renameInDashboards(rewriteId(clone(s), from, to), from, to);
+}
+
+/** Saved dashboards (metadata.dashboards) name questions in plain lists and as chart keys too; rename those. */
+function renameInDashboards(s: Survey, from: string, to: string): Survey {
+  const list = (s.metadata as { dashboards?: unknown } | undefined)?.dashboards;
+  if (!Array.isArray(list)) return s;
+  const id = (v: unknown) => (v === from ? to : v);
+  const dashboards = list.map((d) => {
+    if (!d || typeof d !== "object") return d;
+    const out = { ...(d as Record<string, unknown>) };
+    if (Array.isArray(out.questions)) out.questions = out.questions.map(id);
+    if (out.charts && typeof out.charts === "object") out.charts = Object.fromEntries(Object.entries(out.charts).map(([k, v]) => [id(k), v]));
+    if (Array.isArray(out.crosstabs)) out.crosstabs = out.crosstabs.map((c: Record<string, unknown>) => ({ ...c, row: id(c.row), column: id(c.column) }));
+    if (Array.isArray(out.npsSegments)) out.npsSegments = out.npsSegments.map((n: Record<string, unknown>) => ({ ...n, nps: id(n.nps), segment: id(n.segment) }));
+    return out;
+  });
+  return { ...s, metadata: { ...s.metadata, dashboards } };
 }
 
 /** Replace element id `from` with `to` everywhere inside a value (ids, references, piping, expressions). */

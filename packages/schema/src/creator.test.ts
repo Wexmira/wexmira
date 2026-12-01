@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { QUESTION_TYPES, allQuestions, ops, validateSurvey, type Survey } from "./index.js";
+import { MatrixCellColumn, QUESTION_TYPES, allQuestions, listDashboards, ops, setDashboard, validateSurvey, type Survey } from "./index.js";
 
 const example = JSON.parse(readFileSync(new URL("../examples/cx-nps.json", import.meta.url), "utf8")) as Survey;
 
@@ -52,4 +52,19 @@ test("convertQuestion keeps what fits: texts and conditions, options between cho
   assert.throws(() => ops.convertQuestion(s, "box", "open_text"), /panel can only become/);
   assert.throws(() => ops.convertQuestion(s, "in1", "panel"), /can only become/);
   assert.throws(() => ops.convertQuestion(s, "pick", "nope" as never), /Unknown type/);
+});
+
+test("saved dashboards: setDashboard refuses unknown questions, renameId renames every field (QA 1 Dec)", () => {
+  assert.throws(() => setDashboard(example, { id: "g", name: "Ghost", questions: ["ghost"], charts: { ghost: "bar" }, filters: [{ question: "nope", op: "answered" }] }), /questions: no answerable question 'ghost'.*charts.*filters: no question 'nope'/);
+  const s = setDashboard(example, { id: "v", name: "View", questions: ["role", "nps"], charts: { role: "pie" }, crosstabs: [{ row: "role", column: "nps" }], npsSegments: [{ nps: "nps", segment: "role" }] });
+  const d = listDashboards(ops.renameId(s, "role", "position"))[0]!;
+  assert.deepEqual([d.questions, d.charts, d.crosstabs, d.npsSegments], [["position", "nps"], { position: "pie" }, [{ row: "position", column: "nps" }], [{ nps: "nps", segment: "position" }]]);
+});
+
+test("matrix cells: a number cell's max is any number (age 0-120), a rating cell's max stays 2-10", () => {
+  const col = (c: object) => MatrixCellColumn.safeParse({ id: "c", label: "C", ...c }).success;
+  assert.ok(col({ cellType: "number", min: 0, max: 120 }));
+  assert.ok(col({ cellType: "rating", max: 7 }));
+  assert.ok(!col({ cellType: "rating", max: 11 }));
+  assert.ok(!col({ cellType: "number", min: 10, max: 5 }));
 });
