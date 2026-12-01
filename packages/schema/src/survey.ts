@@ -476,11 +476,18 @@ export const MatrixCellColumn = z
       .enum(["dropdown", "single_choice", "multiple_choice", "text", "number", "boolean", "rating"])
       .describe("dropdown/single_choice: option id; multiple_choice: option ids; text; number; boolean; rating (1..max)."),
     options: z.array(CellOption).optional().describe("Choice cells. Default: the question's cellOptions."),
-    max: z.number().int().min(2).max(10).optional().describe("rating cells: top of the 1..max scale (default 5); number cells: maximum."),
+    max: z.number().optional().describe("rating cells: top of the 1..max scale, a whole number 2-10 (default 5); number cells: maximum."),
     min: z.number().optional().describe("number cells: minimum."),
     required: z.boolean().optional().describe("Every row must fill this column."),
   })
-  .strict();
+  .strict()
+  .superRefine((c, ctx) => {
+    // The 2-10 cap is the rating scale's; a number cell's max is any value (age 0-120).
+    if (c.cellType === "rating" && c.max !== undefined && !(Number.isInteger(c.max) && c.max >= 2 && c.max <= 10))
+      ctx.addIssue({ code: "custom", path: ["max"], message: "A rating cell's max must be a whole number from 2 to 10." });
+    if (c.min !== undefined && c.max !== undefined && c.cellType === "number" && c.min > c.max)
+      ctx.addIssue({ code: "custom", path: ["min"], message: "min is above max." });
+  });
 
 const matrixCells = {
   columns: z.array(MatrixCellColumn).min(1),
