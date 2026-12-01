@@ -122,10 +122,11 @@ Every look change is a **draft edit** like any other: respondents see it after *
 
 ### Web app design
 
-The web app has its own design system (`apps/web/src/styles/`: `tokens.css` first, then base, shell, components, charts, survey look and responsive rules). One calm palette with a single indigo accent (the **Brand colour** in Admin › General replaces it; hover, soft and dark-mode shades are derived from it), **Inter** for the interface and **Fraunces** for display headings (both open-licence fonts bundled with the app, nothing loaded from outside), a type scale of 12 / 13 / 14 / 16 / 20 / 26 / 32 px, spacing on an 8 px grid, three radii and soft layered shadows. Icons are [Lucide](https://lucide.dev) (ISC licence).
+The web app has its own design system (`apps/web/src/styles/`: `tokens.css` first, then base, shell, components, charts, survey look and responsive rules). One calm palette with a single indigo accent (the **Brand colour** in Admin › General replaces it; hover, soft and dark-mode shades are derived from it), **Inter** for the interface and **Fraunces** for display headings (both open-licence fonts bundled with the app, nothing loaded from outside), a type scale of 12 / 13 / 14 / 16 / 20 / 30 / 40 px, spacing on an 8 px grid, generous radii and very soft shadows: white surfaces on a soft grey, light by default. Icons are [Lucide](https://lucide.dev) (ISC licence).
 
-- **App shell**: a sidebar with icons (an icon rail on tablets, a slide-in menu on phones), a top bar with breadcrumbs, **quick search** (surveys and pages; `Ctrl K` or `/`), the light/dark switch and the signed-in user.
-- **Light and dark mode**: the sun/moon button steps through light, dark and "same as device"; the choice is kept in the browser. Respondent pages are not affected: they always use the survey's own theme.
+- **Home** (`/`): a welcome with the date and a one-line status, key numbers (surveys, responses, completed with the completion rate, today), responses over the last 14 days, recent surveys with their response counts and completion bars, and quick actions (new survey, import JSON, email, media, connect an agent, settings).
+- **App shell**: a white sidebar with a **New survey** button, Workspace (Home, Surveys, Email, Media) and Manage (Users, Admin) groups and icons (an icon rail on tablets, a slide-in menu on phones), a top bar with breadcrumbs, **quick search** (surveys and pages; `Ctrl K` or `/`), the light/dark switch and the signed-in user.
+- **Light and dark mode**: the app opens in **light** mode; the sun/moon button steps through light, dark and "same as device", and the choice is kept in the browser. Respondent pages are not affected: they always use the survey's own theme.
 - Cards, tables, forms, status pills, tabs, **empty states**, **loading skeletons**, **toasts** (publish, save draft, copied link), drawers and dialogs share the same tokens; charts use a matching palette; transitions are short and switch off with the system's "reduce motion"; every control shows a visible keyboard focus ring and text keeps WCAG AA contrast in both modes.
 - **Default survey look** for respondents: soft serif headings, roomy answer tiles with a clear selected state, 44 px touch targets, a faint glow of the survey colour behind the card, and a matching dark palette for `mode: "auto"` / `"dark"`. Any theme (Theme tab or `update_survey_theme`) overrides it.
 
@@ -166,12 +167,22 @@ Tables are created and migrated automatically. `npm run db:check` tests a connec
 
 ## Screenshots
 
+### Live instance, light mode (1 Dec 2026)
+
+The local instance on :8787 with the Brightcart sample survey and its responses.
+
+| | |
+|---|---|
+| ![Home](docs/screenshots/live-home-light.png) Home: welcome, key numbers, recent surveys, responses chart, quick actions. | ![Surveys](docs/screenshots/live-surveys-light.png) Surveys list. |
+| ![Results](docs/screenshots/live-results-light.png) Results of the Brightcart survey. | ![Settings](docs/screenshots/live-settings-light.png) Admin › General settings. |
+
 ### Redesigned web app, light and dark (1 Dec 2026)
 
 Made with `npm run screenshots:themes` (a throwaway server with the example survey and 40 sample responses).
 
 | Light | Dark |
 |---|---|
+| ![Home, light](docs/screenshots/ui-home-light.png) Home. | ![Home, dark](docs/screenshots/ui-home-dark.png) Home in dark mode. ![Home, phone](docs/screenshots/ui-home-phone.png) |
 | ![Surveys, light](docs/screenshots/ui-surveys-light.png) Surveys: create bar, status tabs, search. | ![Surveys, dark](docs/screenshots/ui-surveys-dark.png) The same page in dark mode. |
 | ![Design, light](docs/screenshots/ui-design-light.png) Design: toolbox, canvas, properties; breadcrumbs and survey header with undo, save draft, publish. | ![Design, dark](docs/screenshots/ui-design-dark.png) Design in dark mode. |
 | ![Results, light](docs/screenshots/ui-results-light.png) Results: KPI cards, quotas, a chart per question. | ![Dashboard, dark](docs/screenshots/ui-dashboard-dark.png) Dashboard charts in dark mode. |
