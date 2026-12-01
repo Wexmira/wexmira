@@ -382,7 +382,7 @@ test("roles in the UI and by URL: viewer and editor", { skip }, async () => {
     throw new Error(`editor sign-in failed: ${await page.locator("body").innerText()} / ${e.message}`);
   });
   assert.equal(await page.getByRole("link", { name: "Users" }).count(), 0);
-  assert.ok((await page.getByRole("button", { name: "Duplicate" }).count()) > 0);
+  await page.getByRole("button", { name: "Duplicate" }).first().waitFor();
   assert.equal(await page.getByRole("button", { name: "Delete" }).count(), 0, "editor cannot delete surveys");
   assert.equal((await inPage("POST", "/api/tools/delete_survey", { surveyId: "cx-nps-2027q1", confirm: true })).status, 403);
   assert.equal((await inPage("GET", "/api/users")).status, 403);
