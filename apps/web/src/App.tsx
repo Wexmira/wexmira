@@ -3,15 +3,25 @@ import { AuthProvider, useAuth } from "./auth";
 import { Account } from "./pages/Account";
 import { Email } from "./pages/Email";
 import { Login } from "./pages/Login";
+import { Respond } from "./pages/Respond";
 import { SurveyDetail } from "./pages/SurveyDetail";
 import { Surveys } from "./pages/Surveys";
 import { Users } from "./pages/Users";
 
 export function App() {
   return (
-    <AuthProvider>
-      <Shell />
-    </AuthProvider>
+    <Routes>
+      {/* Respondents need no account: the survey page lives outside the signed-in app. */}
+      <Route path="/s/:id" element={<Respond />} />
+      <Route
+        path="*"
+        element={
+          <AuthProvider>
+            <Shell />
+          </AuthProvider>
+        }
+      />
+    </Routes>
   );
 }
 

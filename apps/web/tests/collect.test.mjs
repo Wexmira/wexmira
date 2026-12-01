@@ -171,3 +171,118 @@ test("phone width (375px): every Email page fits the screen", { skip }, async ()
     await page.setViewportSize({ width: 1360, height: 860 });
   }
 });
+
+/** A respondent's browser: no session cookie, phone-sized. */
+async function respondent() {
+  const ctx = await ui.browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: process.env.WEXMIRA_SHOTS ? 2 : 1 });
+  return { ctx, page: await ctx.newPage() };
+}
+
+/** Answer the example survey as a user who would recommend it (path screener → loyalty → promoter → drivers). */
+async function answerAsPromoter(p) {
+  await p.getByRole("button", { name: "Start" }).click();
+  await p.getByLabel("I use it day to day").check();
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("radio", { name: "9", exact: true }).click();
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("textbox").fill("Fast, friendly support – ඉක්මන් සේවාව");
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("button", { name: "Submit" }).click();
+  await p.getByRole("heading", { name: "Thank you!" }).waitFor();
+}
+
+test("respondent page: the emailed link fills hidden fields, saves each page, resumes after a reload, and counts as answered", { skip }, async () => {
+  const ann = sink.messages.find((m) => m.to[0] === "ann@example.com");
+  const token = /\/u\/([\w-]+)>/.exec(ann.headers["list-unsubscribe"])[1];
+  const { ctx, page: p } = await respondent();
+  try {
+    await p.goto(`${ui.base}/s/cx-nps-2027q1?t=${token}`);
+    await p.getByRole("heading", { name: "Tell us about your experience" }).waitFor();
+    await ui.shot("respond-welcome", p);
+    await p.getByRole("button", { name: "Start" }).click();
+    await p.getByRole("button", { name: "Next" }).click();
+    await p.getByRole("alert").waitFor();
+    await p.getByLabel("I use it day to day").check();
+    await p.getByRole("button", { name: "Next" }).click();
+    await p.getByRole("radio", { name: "9", exact: true }).waitFor();
+    // The first page was saved on the server as a partial response; a reload continues on the same page.
+    const partial = await ui.inPage("POST", "/api/tools/list_responses", { surveyId: "cx-nps-2027q1", status: ["partial"] });
+    assert.equal(partial.body.length, 1);
+    assert.deepEqual(partial.body[0].hidden, { customer_id: "C-101", segment: "smb" });
+    await p.reload();
+    await p.getByRole("radio", { name: "9", exact: true }).click();
+    await ui.shot("respond-page", p);
+    await p.getByRole("button", { name: "Next" }).click();
+    await p.getByRole("textbox").fill("Fast, friendly support – ඉක්මන් සේවාව");
+    await p.getByRole("button", { name: "Next" }).click();
+    await p.getByRole("button", { name: "Submit" }).click();
+    await p.getByRole("heading", { name: "Thank you!" }).waitFor();
+    await ui.shot("respond-thanks", p);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, "fits a phone");
+  } finally {
+    await ctx.close();
+  }
+  const done = await ui.inPage("POST", "/api/tools/list_responses", { surveyId: "cx-nps-2027q1" });
+  assert.equal(done.body.length, 1, "the partial became the complete response");
+  assert.equal(done.body[0].answers.promoter_why, "Fast, friendly support – ඉක්මන් සේවාව");
+  const camp = (await ui.inPage("POST", "/api/tools/list_campaigns", {})).body[0];
+  assert.equal(camp.stats.responded, 1);
+});
+
+test("Collect tab: status, link with hidden fields, personal links, invitation-only and one response per person", { skip }, async () => {
+  const { page, base } = ui;
+  await page.goto(`${base}/surveys/cx-nps-2027q1/collect`);
+  await page.getByText("Taking responses").waitFor();
+  await page.getByText("1 complete").waitFor();
+  assert.equal(await page.getByLabel("Survey link").inputValue(), `${base}/s/cx-nps-2027q1`);
+  await page.getByText("Add hidden-field values or a language to the link").click();
+  await page.getByLabel("Hidden field segment").fill("partner");
+  await page.waitForFunction((b) => document.querySelector("input[aria-label='Survey link']").value === `${b}/s/cx-nps-2027q1?segment=partner`, base);
+  assert.match(await page.getByLabel("Embed code").inputValue(), /<iframe src=".*\?segment=partner"/);
+
+  await page.getByLabel("List for personal links").selectOption({ label: "Q1 customers (5)" });
+  await page.getByRole("button", { name: "Create links for this list" }).click();
+  await page.getByText("5 personal links created.").waitFor();
+  await page.getByText("5 links, 0 answered").waitFor();
+
+  await page.getByLabel("Identification").selectOption("required");
+  await page.getByLabel("One response per invitation link").check();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await page.getByText("Collection settings saved. They apply at once.").waitFor();
+  await ui.shot("collect");
+
+  const chandi = (await ui.inPage("POST", "/api/tools/list_personal_links", { surveyId: "cx-nps-2027q1" })).body.links.find((l) => l.email === "chandi@example.com");
+  const { ctx, page: p } = await respondent();
+  try {
+    await p.goto(`${base}/s/cx-nps-2027q1`);
+    await p.getByRole("heading", { name: "This survey is by invitation" }).waitFor();
+    await p.goto(chandi.link.replace(/^https?:\/\/[^/]+/, base));
+    await answerAsPromoter(p);
+    await p.goto(chandi.link.replace(/^https?:\/\/[^/]+/, base));
+    await p.getByRole("heading", { name: "You have already answered this survey. Thank you!" }).waitFor();
+  } finally {
+    await ctx.close();
+  }
+  await page.reload();
+  await page.getByText("5 links, 1 answered").waitFor();
+  const r = (await ui.inPage("POST", "/api/tools/list_responses", { surveyId: "cx-nps-2027q1" })).body.at(-1);
+  assert.equal(r.hidden.customer_id, "C-103", "the personal link filled the contact's hidden fields");
+
+  // A response limit that is already reached closes the link with a clear message.
+  await page.getByLabel("Identification").selectOption("anonymous");
+  await page.getByLabel("Response limit").fill("2");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await page.getByText("Not taking responses").waitFor();
+  await page.getByText(/response limit \(2\) is reached/).waitFor();
+  const { ctx: c2, page: p2 } = await respondent();
+  try {
+    await p2.goto(`${base}/s/cx-nps-2027q1`);
+    await p2.getByRole("heading", { name: "This survey is closed" }).waitFor();
+  } finally {
+    await c2.close();
+  }
+  await page.getByLabel("Response limit").fill("");
+  await page.getByLabel("One response per invitation link").uncheck();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await page.getByText("Taking responses").waitFor();
+});

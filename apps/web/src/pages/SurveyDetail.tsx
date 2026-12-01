@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import { Link, NavLink, Navigate, Route, Routes, useParams } from "react-router";
 import { ApiError, errorText, tool, type EditResult, type SurveyDetail as Detail } from "../api";
 import { useCan } from "../auth";
+import { Collect } from "../components/Collect";
 import { Design } from "../components/Design";
 import { InlineText } from "../components/InlineText";
 import { Logic } from "../components/Logic";
@@ -134,6 +135,7 @@ export function SurveyDetail() {
           ["design", "Design"],
           ["logic", "Logic & quotas"],
           ["preview", "Preview"],
+          ["collect", "Collect"],
           ["responses", "Responses"],
           ["results", "Results"],
         ].map(([to, label]) => (
@@ -147,6 +149,7 @@ export function SurveyDetail() {
         <Route path="design" element={<Design />} />
         <Route path="logic" element={<Logic />} />
         <Route path="preview" element={<Preview />} />
+        <Route path="collect" element={<Collect />} />
         <Route path="responses" element={<Responses />} />
         <Route path="results" element={<Results />} />
       </Routes>

@@ -279,6 +279,21 @@ h1, h2, h3, .title-link, .table td, .q-title, .crumbs, .share, .answers dd, .scr
 fieldset.card { margin: 0; }
 fieldset legend { font-size: 13px; font-weight: 600; color: var(--muted); padding: 0 4px; }
 
+/* Respondent page (/s/:id) */
+.respond { min-height: 100vh; background: var(--bg); padding: 24px 12px 12px; display: flex; flex-direction: column; align-items: center; }
+.respond-card { width: 100%; max-width: 680px; margin: 0; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 30px rgba(30, 40, 90, 0.08); overflow: hidden; position: relative; }
+.respond-card > h2, .respond-card > p { padding: 0 24px; }
+.respond-card > h2:first-child { padding-top: 24px; }
+.respond-logo { display: block; max-height: 48px; max-width: 60%; margin: 20px 24px 0; }
+.respond .lang { position: absolute; top: 12px; right: 12px; font-size: 13px; z-index: 1; }
+.respond .error { margin: 12px 24px 0; }
+.made-with { font-size: 12px; color: var(--muted); margin-top: 14px; }
+
+/* Collect tab */
+.collect-status { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; border-left: 4px solid var(--green); }
+.collect-status.is-closed { border-left-color: var(--red); }
+details summary { cursor: pointer; color: var(--brand); }
+
 @media (max-width: 800px) {
   .preview-layout { grid-template-columns: 1fr; }
   .split { grid-template-columns: minmax(0, 1fr); }
