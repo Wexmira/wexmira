@@ -9,7 +9,7 @@
  * ranking: one column per option holding its rank (1 = top)
  * matrix: one column per row (name_rowId), column value (or 1..n); multiple = 0/1 per row x column
  * rating / nps / csat / ces / number: numeric; boolean: 1/0 labelled Yes/No
- * open_text / date / file_upload: string
+ * open_text / file_upload: string; date: a date (SPSS DATE11, XLSX date cell)
  * tagbox, image_picker (multiple): like multiple_choice; image_picker (single): like single_choice
  * multiple_text: one column per item (name_itemId); slider: numeric, range = name_low / name_high
  * signature: 1/0 signed (the image stays in the JSON export); expression: number or string
@@ -24,7 +24,8 @@ export type Measure = "nominal" | "ordinal" | "scale";
 export interface Column {
   name: string;
   label: string;
-  type: "number" | "string" | "datetime";
+  /** date: a calendar day (YYYY-MM-DD in CSV, a date cell in XLSX, an SPSS DATE variable). */
+  type: "number" | "string" | "datetime" | "date";
   measure: Measure;
   valueLabels?: { value: number; label: string }[];
   /** Extract the cell from one response. */
@@ -40,7 +41,7 @@ export interface ExportResponse {
   answers: Record<string, unknown>;
   otherText?: Record<string, string>;
   comments?: Record<string, string>;
-  meta?: { quiz?: { score: number; percent: number; passed?: boolean } };
+  meta?: { quiz?: { score: number; percent: number; passed?: boolean }; skipped?: string[] };
   hidden?: Record<string, string>;
   variables?: Record<string, unknown>;
 }
@@ -181,9 +182,10 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
             type: "number",
             measure: "nominal",
             valueLabels: selected01,
+            // Seen with nothing selected is 0 in every option; never shown (skipped by logic, not reached) is missing.
             get: (r) => {
               const v = a(r);
-              return Array.isArray(v) ? (v.includes(o.id) ? 1 : 0) : null;
+              return Array.isArray(v) ? (v.includes(o.id) ? 1 : 0) : r.meta?.skipped?.includes(q.id) ? 0 : null;
             },
           });
         }
@@ -337,7 +339,7 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
         }
         break;
       case "date":
-        cols.push({ name: base, label: title, type: "string", measure: "nominal", get: (r) => (typeof a(r) === "string" ? (a(r) as string) : null) });
+        cols.push({ name: base, label: title, type: "date", measure: "scale", get: (r) => (typeof a(r) === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a(r) as string) ? (a(r) as string) : null) });
         break;
       case "file_upload":
         cols.push({ name: base, label: title, type: "string", measure: "nominal", get: (r) => (Array.isArray(a(r)) ? (a(r) as string[]).join(";") : null) });

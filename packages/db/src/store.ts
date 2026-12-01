@@ -38,7 +38,7 @@ export interface StoredResponse {
   otherText: Record<string, string>;
   comments: Record<string, string>;
   /** Quiz score, randomisation seed, page timings, time-out. */
-  meta: { quiz?: { score: number; maxScore: number; percent: number; passed?: boolean }; seed?: string; timings?: Record<string, number>; timedOut?: string };
+  meta: { quiz?: { score: number; maxScore: number; percent: number; passed?: boolean }; seed?: string; timings?: Record<string, number>; timedOut?: string; skipped?: string[] };
   hidden: Record<string, string>;
   variables: Record<string, unknown>;
   quotas: string[];
@@ -484,6 +484,7 @@ export class Store {
         ...(input.seed ? { seed: input.seed } : {}),
         ...(input.timings ? { timings: input.timings } : {}),
         ...(result.timedOut ? { timedOut: result.timedOut } : {}),
+        ...(result.skipped.length ? { skipped: result.skipped } : {}),
       };
       const comments = Object.fromEntries(Object.entries(input.comments ?? {}).filter(([id]) => !result.unreachable.includes(id)));
       // A partial save (finished: false) stays partial even when the remaining questions are optional and the engine could already end.

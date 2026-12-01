@@ -695,6 +695,8 @@ export interface RunResult {
   quiz?: QuizResult;
   /** Set when a time limit ran out (survey limit: the run completed there). */
   timedOut?: "page" | "survey";
+  /** Questions the respondent saw and left unanswered (exports tell "seen, nothing selected" from "never shown"). */
+  skipped: string[];
 }
 
 export interface RunInput {
@@ -800,6 +802,7 @@ export function run(declared: Survey, input: RunInput, finished = true): RunResu
     ...(quotaFull !== undefined ? { quotaFull } : {}),
     ...(ctx.quiz ? { quiz: ctx.quiz } : {}),
     ...(timedOut ? { timedOut } : {}),
+    skipped: [...new Set(seen.filter((q) => !(q.id in ctx.answers)).map((q) => q.id))],
   });
   let step = firstStep(survey, ctx);
   let guard = 0;

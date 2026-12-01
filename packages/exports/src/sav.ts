@@ -8,10 +8,13 @@
  * Text longer than 255 bytes is written as an SPSS "very long string"
  * (record 7.14): 255-byte segments the readers join back into one variable,
  * up to 32767 bytes (longer text is truncated and reported in `warnings`).
+ * Text is formula-safe like CSV/XLSX (safeText), so a .sav saved on to Excel
+ * from SPSS can't carry a formula payload. Date questions are SPSS DATE
+ * variables (format DATE11), timestamps DATETIME20.
  * Limits: no compression; no missing-value definitions.
  */
 import type { Survey } from "@wexmira/schema";
-import { buildColumns, type Column, type ExportOptions, type ExportResponse } from "./columns.js";
+import { buildColumns, safeText, type Column, type ExportOptions, type ExportResponse } from "./columns.js";
 
 const SYSMIS = -Number.MAX_VALUE;
 const SPSS_EPOCH_OFFSET = 12_219_379_200; // seconds from 1582-10-14 to 1970-01-01
@@ -103,6 +106,9 @@ function vlsParts(short: string, width: number, used: Set<string>): { short: str
   });
 }
 
+/** A string cell as written: formula-safe text, or null. */
+const textOf = (v: string | number | null): string | null => (v === null ? null : safeText(String(v)));
+
 function toSpssDate(iso: string | null): number {
   if (!iso) return SYSMIS;
   const ms = Date.parse(iso);
@@ -127,8 +133,8 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
     if (col.type === "string") {
       let max = 1;
       for (const r of responses) {
-        const v = col.get(r);
-        if (v !== null) max = Math.max(max, Buffer.byteLength(String(v)));
+        const v = textOf(col.get(r));
+        if (v !== null) max = Math.max(max, Buffer.byteLength(v));
       }
       if (max > MAX_STRING) warnings.push(`${names[i]!.name}: text longer than ${MAX_STRING} bytes was truncated (longest ${max}).`);
       width = Math.min(max, MAX_STRING);
@@ -166,7 +172,7 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
     const label = k === 0 ? truncateUtf8(v.col.label, 255) : Buffer.alloc(0);
     const width = v.width > 0 ? part.width : 0;
     const f =
-      v.width > 0 ? fmt(1, width, 0) : v.col.type === "datetime" ? fmt(22, 20, 0) : v.col.measure === "scale" ? fmt(5, 8, 2) : fmt(5, 8, 0);
+      v.width > 0 ? fmt(1, width, 0) : v.col.type === "datetime" ? fmt(22, 20, 0) : v.col.type === "date" ? fmt(20, 11, 0) : v.col.measure === "scale" ? fmt(5, 8, 2) : fmt(5, 8, 0);
     w.int32(2);
     w.int32(width);
     w.int32(label.length > 0 ? 1 : 0);
@@ -234,7 +240,7 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
   for (const v of vars) {
     for (let k = 0; k < v.parts.length; k++) {
       w.int32(v.col.measure === "scale" ? 3 : v.col.measure === "ordinal" ? 2 : 1);
-      w.int32(v.width > 0 ? Math.min(Math.max(v.width, 8), 40) : v.col.type === "datetime" ? 20 : 8);
+      w.int32(v.width > 0 ? Math.min(Math.max(v.width, 8), 40) : v.col.type === "datetime" ? 20 : v.col.type === "date" ? 11 : 8);
       w.int32(v.width > 0 ? 0 : 1);
     }
   }
@@ -272,15 +278,15 @@ export function toSav(survey: Survey, responses: ExportResponse[], opts: ExportO
       const value = v.col.get(r);
       if (v.parts.length > 1) {
         // packed 255 bytes per segment, each segment in its own 8-byte-rounded slot
-        const bytes = truncateUtf8(value === null ? "" : String(value), v.width);
+        const bytes = truncateUtf8(textOf(value) ?? "", v.width);
         v.parts.forEach((p, k) => {
           const slot = Buffer.alloc(Math.ceil(p.width / 8) * 8, 0x20);
           bytes.subarray(k * SEGMENT, Math.min((k + 1) * SEGMENT, bytes.length)).copy(slot);
           w.bytes(slot);
         });
       } else if (v.width > 0) {
-        w.text(value === null ? "" : String(value), v.segments * 8);
-      } else if (v.col.type === "datetime") {
+        w.text(textOf(value) ?? "", v.segments * 8);
+      } else if (v.col.type === "datetime" || v.col.type === "date") {
         w.float64(toSpssDate(value === null ? null : String(value)));
       } else {
         w.float64(typeof value === "number" && Number.isFinite(value) ? value : SYSMIS);

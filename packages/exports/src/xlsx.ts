@@ -19,12 +19,13 @@ export async function toXlsx(survey: Survey, responses: ExportResponse[], opts: 
     data.addRow(
       cols.map((c) => {
         const v = displayCell(c, r, opts.labels ?? false);
-        return c.type === "datetime" && typeof v === "string" ? new Date(v) : v;
+        return (c.type === "datetime" || c.type === "date") && typeof v === "string" ? new Date(c.type === "date" ? `${v}T00:00:00Z` : v) : v;
       }),
     );
   }
   cols.forEach((c, i) => {
     if (c.type === "datetime") data.getColumn(i + 1).numFmt = "yyyy-mm-dd hh:mm:ss";
+    if (c.type === "date") data.getColumn(i + 1).numFmt = "yyyy-mm-dd";
   });
 
   const vars = wb.addWorksheet("Variables");

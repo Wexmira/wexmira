@@ -47,3 +47,16 @@ test("displayAnswer shows labels for yes/no, matrix and multiple text answers", 
   assert.equal(displayAnswer(cx, findQuestion(cx, "attributes")!, { speed: "c3", ease: "c4" }, "en"), "Ease of use: Satisfied; Speed: Neutral");
   assert.equal(displayAnswer(cx, findQuestion(cx, "role")!, "buyer", "en"), "I chose or pay for the product");
 });
+
+test("run() lists questions the respondent saw and left empty, not ones they never saw (QA 1 Dec 2026)", () => {
+  const s: Survey = {
+    schemaVersion: 1,
+    title: "T",
+    pages: [
+      { id: "p1", questions: [{ id: "go", type: "boolean", title: "Go?" }, { id: "mc", type: "multiple_choice", title: "MC", options: [{ id: "a", label: "A" }] }] },
+      { id: "p2", showIf: { question: "go", op: "equals", value: true }, questions: [{ id: "later", type: "multiple_choice", title: "L", options: [{ id: "a", label: "A" }] }] },
+    ],
+  };
+  assert.deepEqual(run(s, { answers: { go: false } }).skipped, ["mc"]);
+  assert.deepEqual(run(s, { answers: { go: true, mc: ["a"] } }).skipped, ["later"]);
+});

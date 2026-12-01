@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { Survey } from "@wexmira/schema";
 import { buildColumns, codebook, previewRows, toCsv, toSav, toXlsx, type ExportResponse } from "./index.js";
@@ -176,4 +180,50 @@ test("export options: only chosen questions (a panel brings its questions), no m
   assert.ok(sav.buffer.includes(Buffer.from("කෙසෙල්")), "Sinhala value labels in the .sav");
   const xlsx = await toXlsx(survey, [r], { questions: ["box"], meta: false });
   assert.equal(xlsx.subarray(0, 2).toString(), "PK");
+});
+
+test("SAV text is formula-safe like CSV/XLSX; a date question is a real date; seen-but-empty multiple choice is 0, never shown is missing (QA 1 Dec 2026)", async () => {
+  const s: Survey = {
+    schemaVersion: 1,
+    title: "T",
+    pages: [{ id: "p1", questions: [
+      { id: "txt", type: "open_text", title: "Text" },
+      { id: "dt", type: "date", title: "Date" },
+      { id: "mc", type: "multiple_choice", title: "MC", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] },
+    ] }],
+  };
+  const rows = [
+    resp({ txt: "=SUM(1+1)", dt: "2026-11-30", mc: ["b"] }),
+    resp({ txt: "@x", dt: "not a date" }, { id: "r2", meta: { skipped: ["mc"] } }), // shown, nothing ticked
+    resp({ txt: "plain" }, { id: "r3" }), // mc never shown
+  ];
+  assert.deepEqual(codebook(s, { meta: false }).map((c) => c.type), ["string", "date", "number", "number"]);
+  assert.deepEqual(previewRows(s, rows, { meta: false }), [
+    ["'=SUM(1+1)", "2026-11-30", 0, 1],
+    ["'@x", null, 0, 0],
+    ["plain", null, null, null],
+  ]);
+  const sav = toSav(s, rows, { meta: false }).buffer;
+  assert.ok(sav.includes("'=SUM(1+1)") && !sav.includes(" =SUM") && sav.includes("'@x"), "SAV strings escaped");
+  const date11 = Buffer.alloc(4);
+  date11.writeInt32LE((20 << 16) | (11 << 8));
+  assert.ok(sav.includes(date11), "DATE11 print format");
+  const xlsx = await toXlsx(s, rows, { meta: false });
+  const ExcelJS = (await import("exceljs")).default;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(xlsx as unknown as ArrayBuffer);
+  const cell = wb.getWorksheet("Responses")!.getCell("B2");
+  assert.ok(cell.value instanceof Date && (cell.value as Date).toISOString().startsWith("2026-11-30"));
+  assert.equal(cell.numFmt, "yyyy-mm-dd");
+  // Read the .sav back with pyreadstat when Python has it.
+  const file = join(mkdtempSync(join(tmpdir(), "wx-sav-")), "t.sav");
+  writeFileSync(file, sav);
+  const py = spawnSync("python", ["-I", "-X", "utf8", "-c", "import json,sys,pyreadstat as p; d,m=p.read_sav(sys.argv[1], output_format='dict'); print(json.dumps({'dt': [str(x) for x in d['dt']], 'mc_a': [None if x != x else x for x in d['mc_a']], 'txt': list(d['txt']), 'fmt': m.original_variable_types['dt']}))", file], { encoding: "utf8" });
+  if (py.status === 0) {
+    const got = JSON.parse(py.stdout);
+    assert.equal(got.dt[0], "2026-11-30");
+    assert.equal(got.fmt, "DATE11");
+    assert.deepEqual(got.mc_a, [0, 0, null]);
+    assert.deepEqual(got.txt, ["'=SUM(1+1)", "'@x", "plain"]);
+  } else console.log("[sav test] pyreadstat not available, skipped reading the .sav back");
 });
