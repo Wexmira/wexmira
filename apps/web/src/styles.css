@@ -554,7 +554,7 @@ a.kpi:hover { border-color: #bac8ff; }
 .wx-survey .screen { padding: var(--pad, 24px); gap: var(--gap, 16px); }
 .wx-survey button.primary, .wx-survey a.wx-btn.primary { color: var(--on-brand, #fff); border-radius: var(--btn-radius); }
 .wx-survey button:not(.primary):not(.on), .wx-survey a.wx-btn.secondary { border-radius: var(--btn-radius); }
-.wx-survey .error { color: var(--error, #c92a2a); }
+.wx-survey .error { color: var(--error, #c92a2a); background: var(--error-bg, #fff5f5); }
 .wx-survey .muted { color: var(--muted); }
 .wx-survey .scale button.on { color: var(--on-brand, #fff); }
 .wx-survey input[type="radio"], .wx-survey input[type="checkbox"] { accent-color: var(--brand); }

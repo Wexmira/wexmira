@@ -68,6 +68,8 @@ export function themeVars(theme: Theme | undefined, mode: "light" | "dark"): Rec
   const vars: Record<string, string> = {};
   for (const k of COLOR_KEYS) vars[VAR[k]] = c[k];
   vars["--brand-soft"] = rgba(c.primaryColor, mode === "dark" ? 0.18 : 0.1);
+  // Message boxes keep AA contrast for the error text: a faint tint of the error colour on the card's own darkness.
+  vars["--error-bg"] = mode === "dark" ? "#2c1618" : "#fff5f5";
   vars["--radius"] = `${t.radius ?? 10}px`;
   vars["--btn-radius"] = `${t.button?.radius ?? Math.round((t.radius ?? 10) * 0.6)}px`;
   vars["--gap"] = { compact: "10px", normal: "16px", relaxed: "26px" }[t.spacing ?? "normal"];
