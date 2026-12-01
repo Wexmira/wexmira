@@ -3,6 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "description": "Free, open-source survey builder with a portable JSON survey format and an MCP server for coding agents.",
+  "license": "Apache-2.0",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -30,7 +31,8 @@
     "screenshots": "npm run build:web && node --experimental-sqlite --no-warnings apps/web/tests/shots.mjs",
     "look:demo": "npm run build:web && node --experimental-sqlite --no-warnings scripts/look-demo.mjs",
     "dashboard:demo": "npm run build:web && node --experimental-sqlite --no-warnings scripts/dashboard-demo.mjs",
-    "screenshots:themes": "npm run build:web && node --experimental-sqlite --no-warnings apps/web/tests/theme-shots.mjs"
+    "screenshots:themes": "npm run build:web && node --experimental-sqlite --no-warnings apps/web/tests/theme-shots.mjs",
+    "licenses": "node scripts/third-party-licenses.mjs"
   },
   "engines": {
     "node": ">=22.12"
