@@ -4,6 +4,7 @@ import { ApiError, errorText, tool, type EditResult, type SurveyDetail as Detail
 import { useCan } from "../auth";
 import type { Survey } from "@wexmira/schema";
 import { Collect } from "../components/Collect";
+import { Dashboard } from "../components/dashboard/Dashboard";
 import { Design } from "../components/Design";
 import { Export } from "../components/Export";
 import { InlineText } from "../components/InlineText";
@@ -205,6 +206,7 @@ export function SurveyDetail() {
           ["collect", "Collect"],
           ["responses", "Responses"],
           ["results", "Results"],
+          ["dashboard", "Dashboard"],
           ["export", "Export"],
         ].map(([to, label]) => (
           <NavLink key={to} to={`/surveys/${encodeURIComponent(detail.id)}/${to}`} className={({ isActive }) => (isActive ? "tab on" : "tab")}>
@@ -223,6 +225,7 @@ export function SurveyDetail() {
         <Route path="collect" element={<Collect />} />
         <Route path="responses" element={<Responses />} />
         <Route path="results" element={<Results />} />
+        <Route path="dashboard" element={<Dashboard />} />
         <Route path="export" element={<Export />} />
       </Routes>
     </Ctx.Provider>
