@@ -357,6 +357,14 @@ QA chunk 24 (GDPR):
 7. Security: 2FA setup, sign-in, recovery codes, enforcement for admins, reset by an admin; HTTPS refusal from another machine; audit chain (`npm run audit:verify`), alerts; `npm run secrets:rotate`.
 8. Records: RoPA, DPIA draft, data flows and sub-processor register, breach register and letters, checklist; MCP versions of all of these.
 
+## 3 Dec 2026: GDPR QA fixes (QA report on 835a4bb: 8 major, 8 minor)
+
+All 16 fixed, each with a regression test (`packages/mcp/src/gdpr-qa.test.ts`, 12 tests) and QA's `bug(...)` checks in `qa-gdpr.test.mjs` now fail the run (BUGS_FAIL=0 only records them).
+
+- M-1/M-2/M-3 anonymous mode: no keyed email hash (responses, consent records), contact-fed hidden values dropped, invitation answered mark = day only (12:00 UTC); M-4 links/queue/suppressions/audit log redacted and audited; M-5 erasure removes `export_subject_data` copies (content scan of survey-less export files); M-6 share links: `shareSafeData` (no free text, `privacy.minCellSize`); M-7 **editors redacted by default** (`roleAccess`: only admins full), `delete_response` is a privacy tool; M-8 empty-list placeholder `#wexmira-none#` (QA's store scenario passed on a temporary PostgreSQL 16 container).
+- m-1 `emailOfficerAlerts` (hourly job + `security_alerts`, once a day per alert); m-2 officers may run `list_audit_log`; m-3 `response_summary` without restricted (+ `restricted`); m-4 RoPA controllers/DPO/authority; m-5 external `url()` in custom CSS refused in `edit()` while `privacy.allowExternalAssets` is off; m-6 `ToolError.status` 403; m-7 check warns about hidden fields on anonymous surveys; m-8 `consent_<item>` export columns.
+- Tests: server start in browser/QA tests goes through `apps/web/tests/server-start.mjs` (waits up to `WEXMIRA_TEST_START_MS`, default 90 s, drains stderr, retries once on a new port).
+
 ## Next: M2 (rest of the respondent runner)
 
 Full WCAG 2.2 AA audit (contrast, skip link and dashboard tabs done in 0.2.0), file uploads (`upload_file`, using the Storage settings), Hono, choices from REST URLs, input masks, early quota exit in the runner; fillable AcroForm PDFs; then M4's SPSS syntax file and missing values.

@@ -52,7 +52,9 @@ your bounce webhook, and pictures an agent explicitly asks to import (`upload_im
 * Every decision is stored in the append-only **consent records** with the survey version, the notice version,
   the **SHA-256 of the exact notice text** shown in that language, the source and the time. Withdrawal is one
   click on the receipt page (or `withdraw_consent`); it is stamped on the record. When the processing relied on
-  that consent, the answers are **restricted at once** and an erasure request is opened.
+  that consent, the answers are **restricted at once** and an erasure request is opened. Response exports (CSV,
+  Excel, SPSS) have one `consent_<item>` column per consent item: 1 agreed, 0 refused, 2 agreed and later
+  withdrawn.
 * **The publish check** (`privacy_check`, run on every publish) refuses surveys that collect personal data
   without a notice, special-category data without an Art. 9 condition, pre-ticked consent and consent items
   pointing at unknown purposes. It warns about missing retention rules, missing controllers or purposes,
@@ -67,15 +69,21 @@ with an easy opt-out is more usual).
 ## 2. Data minimisation and anonymous surveys (Art. 5(1)(c), 25)
 
 * **Anonymous is the default.** An anonymous survey stores no contact, no invitation link, **no IP address, no
-  user agent** and no keyed email hash, whatever else is set. The invitation is still marked as answered.
+  user agent** and **no keyed email hash** (also not on its consent records), whatever else is set, so the
+  finder can't locate an anonymous answer by email. Hidden fields filled from the contact list on email
+  invitations and personal links (the email, customer ids and other attributes) are **dropped** before the
+  response is stored; values in the survey link's own URL are kept, so never put names, emails or customer ids
+  there. The invitation is still marked as answered, but with the **day only** (shown as 12:00 UTC), so it
+  can't be joined to the response by time. With few answers on one day, the day itself can still narrow it
+  down: send to larger lists for anonymous surveys.
 * IP addresses and user agents are **opt-in per survey** and only for identified surveys: `off`, `truncated`
   (last part zeroed: still pseudonymous personal data) or `full`. They are cleared after `privacy.ipDays` (30).
 * Response times can be rounded to the day (`privacy.collection.timestamps = day`).
 * Response ids are random UUIDs; exports can **pseudonymise** them (HMAC-SHA256 per survey, so the same
   response has the same pseudonym in every export of that survey but can't be joined across surveys) and can
   **leave out personal columns**.
-* The check warns when an "anonymous" survey has email, phone, file or signature questions, or free-text
-  questions where people may type their names.
+* The check warns when an "anonymous" survey has email, phone, file or signature questions, free-text
+  questions where people may type their names, or hidden fields (see above).
 
 ## 3. Data classes and special categories (Art. 9, 10)
 
@@ -105,14 +113,16 @@ text) before publishing; with explicit consent (letter *a*) a required consent c
 * **Rectification** (`rectify_response`, `rectify_contact`): a reason is required and the old value is kept
   **only** in the audit log.
 * **Restriction** (`restrict_subject`): restricted responses and contacts are kept but left out of exports,
-  results, dashboards, email sends and agent reads until lifted.
+  results, dashboards, response counts (`response_summary` lists them separately as `restricted`), email sends
+  and agent reads until lifted.
 * **Objection** (`record_objection`): the address goes on the suppression list at once and the objection is
   recorded.
 * **Erasure** (`erase_subject_data`, *Erase their data*): a cascade through responses (quota slots given back),
   consent records (the decision is kept without identity), the email queue (queued mails cancelled; address,
   subject and text blanked), personal links, list memberships, contacts, the audit log (targets and details
-  naming them are redacted; the hash chain still verifies), privacy requests (email masked) and **cached export
-  files**. Only a **keyed hash** of their email stays on the suppression list, so they are never emailed again
+  naming them are redacted; the hash chain still verifies), privacy requests (email masked), **cached export
+  files** of their surveys and **every copy made for their own access requests** (`export_subject_data`). Only
+  a **keyed hash** of their email stays on the suppression list, so they are never emailed again
   (say so in your notice).
 * **Respondent self-service**: the *privacy receipt* link on the end page (per survey, on by default) lets the
   respondent view, download (JSON/CSV), withdraw consent, ask for a correction and delete their own answers,
@@ -178,8 +188,12 @@ Databases keep deleted rows for a while. What Wexmira does and what you should s
   `security.require2faAdmins` makes admins set it up at their next sign-in. Passwords are scrypt-hashed,
   sign-in is rate limited, failed sign-ins are logged and raise an alert.
 * **Least privilege**: roles (viewer, editor, admin), a **personal-data permission** per user (full,
-  pseudonymised, redacted; viewers are redacted by default, so viewers can't see or export personal data),
-  **privacy officers** (requests, retention, breaches, records and privacy settings without being admins),
+  pseudonymised, redacted). Only **admins** see personal data by default: **editors and viewers are redacted**,
+  so they can't see or export respondents' personal answers, contacts' addresses, the email queue's recipients
+  or personal links' owners; an admin can give one editor full access on the Users page. **Deleting a
+  response** (`delete_response`) is GDPR administration, like erasure: admins and privacy officers only.
+  **Privacy officers** (requests, retention, breaches, records, privacy settings and the audit log without
+  being admins),
   **per-survey access lists**, and API/MCP tokens with their own role, personal-data level, survey scope and
   expiry.
 * **Audit log**: changes **and reads of personal data** (responses, exports, PDFs, subject searches, consent
@@ -188,7 +202,8 @@ Databases keep deleted rows for a while. What Wexmira does and what you should s
   chain**: `npm run audit:verify` or Privacy › Records › *Verify hash chain* shows edited or deleted entries.
 * **Alerts** (Privacy › Checklist, `security_alerts`): failed sign-ins, large exports, new admins, privacy
   setting changes, restores, bulk agent reads, tokens with full personal data, breach and request deadlines.
-  Set `privacy.officerEmail` for your privacy officer's address.
+  Set `privacy.officerEmail`: warnings and critical alerts are **emailed** there with the default mail account
+  (the server checks every hour; each alert at most once a day).
 
 ## 7. AI agents over MCP
 
@@ -200,8 +215,12 @@ recipient, usually a processor, and often a transfer outside the EEA.
   special questions become `[redacted]`, hidden fields too, email addresses, phone numbers and ID numbers are
   removed from free text, and contacts are dropped. *pseudonymised* gives contacts stable pseudonyms; *full* gives
   everything. MCP tokens can set their own level. Aggregates (counts, NPS, charts) still work.
-* Every tool that returns personal data writes a `read_personal_data` audit entry with the client name and
-  version (e.g. `mcp:claude-code/2.1`) or the token name.
+* Tools that list people follow the same level: personal links, the email queue, the suppression list and
+  the audit log show masked addresses (`a***@e***.com`) and no names without full access, and the audit log
+  can't be searched for an email address.
+* Every tool that returns personal data (also those lists, and reading the audit log itself) writes a
+  `read_personal_data` audit entry with the client name and version (e.g. `mcp:claude-code/2.1`) or the token
+  name.
 * GDPR administration tools need an admin or privacy officer (web) or an admin token (HTTP MCP).
 * List the AI provider in your record of processing and data flows, and have a DPA with it.
 
@@ -211,7 +230,7 @@ Respondent pages set **no cookies** and run **no analytics**. They load only fro
 are bundled, and the respondent page sends a strict content security policy (`default-src 'self'`) that blocks
 pictures, fonts and scripts from other servers, so no third party learns a respondent's IP address. Turn on
 `privacy.allowExternalAssets` only if you accept that (the check warns about external pictures and fonts;
-import them with `upload_image` instead). Unfinished answers can be kept on the respondent's device so they can
+import them with `upload_image` instead). While it is off, custom CSS with `url(https://...)` is refused. Unfinished answers can be kept on the respondent's device so they can
 resume (local storage, strictly necessary for a feature they use); turn it off per survey with
 `privacy.collection.deviceStorage = false`. After the survey is finished nothing about the answers stays on the
 device. The staff app uses one session cookie (strictly necessary).
@@ -229,7 +248,13 @@ device. The staff app uses one session cookie (strictly necessary).
 ## 10. Accountability documents
 
 * **Record of processing (Art. 30)**: Privacy › Records (Markdown/CSV) or `generate_ropa`, built from each
-  survey's purposes, data classes, recipients, transfers, retention and the technical measures. Most
+  survey's controllers (with their DPO), purposes, data classes, recipients, transfers, retention and the
+  technical measures; the header names the instance's controller (or, when none is set, the controllers the
+  surveys name), the DPO and the supervisory authority (`privacy.authorityName`, `privacy.authorityUrl`).
+* **Read-only dashboard links** (`share_dashboard`) never show free text (open-text answers, samples, word
+  clouds) and hide every number based on fewer than `privacy.minCellSize` responses (5): the whole dashboard
+  when the base is smaller, else the cross-tab columns, NPS segments, cards and charts resting on a smaller
+  group, so nobody can be singled out. The PDF of a share link follows the same rules. Most
   organisations running regular surveys need one even under 250 staff.
 * **DPIA (Art. 35)**: each survey's Privacy tab screens it against the WP248 criteria (two or more usually mean
   a DPIA); `generate_dpia_draft` writes a draft to complete.
