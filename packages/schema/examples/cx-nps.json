@@ -113,5 +113,22 @@
   "quotas": [
     { "id": "q_buyers", "name": "Buyers", "limit": 200, "when": { "question": "role", "op": "equals", "value": "buyer" }, "checkAfterPage": "screener" },
     { "id": "q_users", "name": "Users", "limit": 300, "when": { "question": "role", "op": "equals", "value": "user" }, "checkAfterPage": "screener" }
-  ]
+  ],
+  "privacy": {
+    "notice": {
+      "short": "Acme Ltd asks for your feedback to improve its service. If you came from our invitation, your answers are linked to your customer record. We keep them for 24 months. You can see, correct or delete them at any time.",
+      "policyVersion": "2026-12"
+    },
+    "controllers": [{ "name": "Acme Ltd", "contact": "privacy@acme.example" }],
+    "purposes": [
+      {
+        "id": "service",
+        "text": "Improve our service from your feedback",
+        "lawfulBasis": "legitimate_interests",
+        "legitimateInterest": "Understanding how customers experience the service; results are used in aggregate and you can object at any time."
+      }
+    ],
+    "retentionText": "24 months after you answer",
+    "retention": { "responsesDays": 730 }
+  }
 }

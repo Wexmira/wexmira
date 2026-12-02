@@ -228,6 +228,12 @@ const base = {
   correctAnswer: AnswerValue.optional().describe("Quiz: the right answer (same shape as the answer). Lists match in any order, except ranking."),
   points: z.number().min(0).optional().describe("Quiz: points for a correct answer. Default 1."),
   image: QuestionImage.optional().describe("Picture in the question header (above, below, left or right of the title)."),
+  dataClass: z
+    .enum(["none", "personal", "special", "criminal"])
+    .optional()
+    .describe(
+      "GDPR data class of the answer: personal (identifies someone: name, email, phone, address...), special (Art. 9: health, ethnicity, religion, politics, union, sexuality, biometrics, genetics), criminal (Art. 10), none. Default: personal for email/phone text, file uploads and signatures, else none. Drives redaction, encryption, exports and the record of processing.",
+    ),
 };
 
 export const OptionsFrom = z
@@ -833,6 +839,122 @@ export const Quota = z
   .strict();
 export type Quota = z.infer<typeof Quota>;
 
+// ---------------------------------------------------------------------------
+// Privacy (GDPR): notice, purposes, consent items, collection, retention, audience
+// ---------------------------------------------------------------------------
+
+export const LAWFUL_BASES = ["consent", "contract", "legal_obligation", "vital_interests", "public_task", "legitimate_interests"] as const;
+export type LawfulBasis = (typeof LAWFUL_BASES)[number];
+export const DATA_CLASSES = ["none", "personal", "special", "criminal"] as const;
+export type DataClass = (typeof DATA_CLASSES)[number];
+
+export const ConsentItem = z
+  .object({
+    id: Id,
+    label: LocalizedText.describe("What the respondent agrees to, e.g. 'I agree that my answers are used to improve the service'."),
+    purposeId: Id.optional().describe("The purpose (privacy.purposes) this consent covers."),
+    required: z.boolean().optional().describe("The survey can only be started with this box ticked. Default false."),
+    defaultChecked: z.boolean().optional().describe("Never true: pre-ticked boxes are not valid consent (CJEU Planet49). Publishing refuses it."),
+  })
+  .strict();
+export type ConsentItem = z.infer<typeof ConsentItem>;
+
+const ShortText = (n: number) => z.string().max(n);
+
+export const Privacy = z
+  .object({
+    notice: z
+      .object({
+        title: LocalizedText.optional().describe("Default 'Privacy notice'."),
+        short: ScreenText.describe("Short notice on the welcome page: who collects the answers, why, how long they are kept, your rights."),
+        full: ScreenText.optional().describe("The full notice behind the 'Privacy' link on every page (Art. 13 information)."),
+        policyUrl: LinkUrl.optional().describe("Link to the organisation's full privacy policy."),
+        policyVersion: z.string().min(1).max(40).describe("Version of the notice, e.g. '2026-12' (stored with every consent)."),
+      })
+      .strict()
+      .optional(),
+    controllers: z
+      .array(
+        z
+          .object({
+            name: ShortText(200).min(1),
+            contact: ShortText(300).optional(),
+            address: ShortText(500).optional(),
+            dpoContact: ShortText(300).optional().describe("Data protection officer."),
+            euRepresentative: ShortText(300).optional(),
+          })
+          .strict(),
+      )
+      .max(5)
+      .optional()
+      .describe("Who decides why and how the answers are used (joint controllers: more than one)."),
+    purposes: z
+      .array(
+        z
+          .object({
+            id: Id,
+            text: LocalizedText,
+            lawfulBasis: z.enum(LAWFUL_BASES).describe("GDPR Art. 6(1) basis for this purpose."),
+            legitimateInterest: ShortText(2000).optional().describe("For legitimate_interests: the interest and the balancing test."),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional(),
+    recipients: z.array(ShortText(300)).max(30).optional().describe("Who receives the data (e.g. 'Hosting provider', 'Research agency')."),
+    transfers: z.array(z.object({ country: ShortText(100), safeguard: ShortText(300) }).strict()).max(20).optional().describe("Transfers outside the EEA and their safeguard (adequacy, SCCs...)."),
+    retentionText: LocalizedText.optional().describe("How long answers are kept, in plain words."),
+    rightsText: LocalizedText.optional().describe("Your rights; default text lists access, rectification, erasure, restriction, objection, portability, withdrawal and complaint."),
+    authority: z.object({ name: ShortText(200), url: z.string().url().max(500).optional() }).strict().optional().describe("Supervisory authority respondents can complain to."),
+    automatedDecisions: ShortText(1000).optional(),
+    specialCategoryCondition: z
+      .object({ article9: z.enum(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]).describe("Art. 9(2) letter, e.g. a = explicit consent, j = research."), text: ShortText(2000) })
+      .strict()
+      .optional()
+      .describe("Needed when a question collects special-category (Art. 9) data."),
+    consent: z
+      .object({
+        items: z.array(ConsentItem).min(1).max(10),
+        declineMessage: LocalizedText.optional().describe("Shown when the respondent does not agree to a required item."),
+      })
+      .strict()
+      .optional()
+      .describe("Consent checkboxes on the welcome page (or above the first page). Each decision is recorded with the notice version and a hash of its text."),
+    collection: z
+      .object({
+        ip: z.enum(["off", "truncated", "full"]).optional().describe("Store the respondent's IP address: off (default), truncated (last part zeroed; still pseudonymous) or full. Never in anonymous mode."),
+        userAgent: z.boolean().optional().describe("Store the browser's user agent. Default false; never in anonymous mode."),
+        timestamps: z.enum(["exact", "day"]).optional().describe("day = store response times rounded to the day (harder to re-identify). Default exact."),
+        deviceStorage: z.boolean().optional().describe("Let the respondent page keep unfinished answers on the device to resume later (local storage, no cookies). Default true."),
+      })
+      .strict()
+      .optional(),
+    retention: z
+      .object({
+        responsesDays: z.number().int().min(1).max(36500).optional().describe("Delete (or anonymise) responses this many days after they were submitted. Overrides the instance default."),
+        action: z.enum(["delete", "anonymise"]).optional().describe("Default delete."),
+        partialsDays: z.number().int().min(1).max(3650).optional().describe("Delete unfinished responses after this many days."),
+        detachIdentityDays: z.number().int().min(1).max(36500).optional().describe("Unlink responses from contacts and invitations after this many days (they become anonymous)."),
+        legalHold: z.boolean().optional().describe("Pause automatic deletion for this survey (e.g. during a dispute)."),
+      })
+      .strict()
+      .optional(),
+    audience: z
+      .object({
+        minAge: z.number().int().min(0).max(120).optional().describe("Youngest respondent allowed (add_age_gate adds the question and routing)."),
+        childrenLikely: z.boolean().optional().describe("Children may answer: child-friendly notice, anonymous mode suggested, DPIA flag."),
+        employees: z.boolean().optional().describe("Respondents are the organisation's employees (a DPIA criterion)."),
+        parentalConsent: z.boolean().optional().describe("Answers need a parent's confirmed consent (request_parental_consent sends the parent a link)."),
+      })
+      .strict()
+      .optional(),
+    selfService: z.boolean().optional().describe("Show a privacy receipt link on the end page where the respondent can view, download, withdraw consent or delete their answers. Default true."),
+    dpia: z.object({ status: z.enum(["not_needed", "needed", "in_progress", "done"]), notes: ShortText(5000).optional(), reviewedAt: z.string().max(40).optional() }).strict().optional(),
+  })
+  .strict()
+  .describe("GDPR settings of the survey: privacy notice, purposes and lawful bases, consent items, what is collected, retention, audience.");
+export type Privacy = z.infer<typeof Privacy>;
+
 const ColorSet = {
   primaryColor: HexColor.optional().describe("Buttons, selected answers, links, progress bar."),
   backgroundColor: HexColor.optional().describe("Page background (behind the card)."),
@@ -995,6 +1117,7 @@ export const Survey = z
     endings: z.array(Ending).optional(),
     closedPage: ClosedPage.optional(),
     quotas: z.array(Quota).optional(),
+    privacy: Privacy.optional(),
     metadata: z.record(z.string(), z.unknown()).optional().describe("Free-form, ignored by the engine."),
   })
   .strict();
@@ -1015,6 +1138,7 @@ export const ResponseInput = z
     finished: z.boolean().optional().describe("Default true. false = partial save."),
     seed: z.string().max(64).optional().describe("Randomisation seed the runner used (page groups, question and option order)."),
     timings: z.record(z.string(), z.number().min(0)).optional().describe("Seconds spent per page id. Pages that ran out of time skip their required checks."),
+    consents: z.record(z.string(), z.boolean()).optional().describe("Decisions on the survey's consent items (privacy.consent): item id -> agreed."),
   })
   .strict();
 export type ResponseInput = z.infer<typeof ResponseInput>;
