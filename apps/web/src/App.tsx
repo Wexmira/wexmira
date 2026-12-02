@@ -15,6 +15,7 @@ import { MediaPage } from "./pages/Media";
 import { SurveyDetail } from "./pages/SurveyDetail";
 import { Surveys } from "./pages/Surveys";
 import { Users } from "./pages/Users";
+import { PrivacyCenter } from "./pages/privacy/PrivacyCenter";
 import { applyThemePref, clearThemePref } from "./prefs";
 
 export function App() {
@@ -70,6 +71,7 @@ function Shell() {
         <Route path="/media" element={<MediaPage />} />
         <Route path="/users" element={user.role === "admin" ? <Users /> : <Navigate to="/surveys" replace />} />
         <Route path="/admin/*" element={user.role === "admin" ? <Admin /> : <Navigate to="/surveys" replace />} />
+        <Route path="/privacy/*" element={user.role === "admin" || user.privacyOfficer ? <PrivacyCenter /> : <Navigate to="/surveys" replace />} />
         <Route path="/account" element={<Account />} />
         <Route path="*" element={<p className="muted">Page not found: {pathname}</p>} />
       </Routes>

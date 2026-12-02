@@ -125,7 +125,9 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
   const r = useRunner(survey, fresh ? { ...(langs.includes(wanted) ? { language: wanted } : {}) } : saved, { hidden });
   // The browser picks the response id up front, so a double-clicked Submit (two identical POSTs) saves one response, not two.
   const [responseId, setResponseId] = useState<string>(() => (fresh ? newId() : saved.responseId!));
-  const [done, setDone] = useState<{ ending: string | null } | null>(null);
+  const [done, setDone] = useState<{ ending: string | null; receiptUrl?: string } | null>(null);
+  // privacy.collection.deviceStorage false: nothing is kept on the respondent's device (no resume after a reload).
+  const keepOnDevice = survey.privacy?.collection?.deviceStorage !== false;
   // Answered before on this device, and the survey allows one response per person.
   const already = !!saved.done && data.oneResponsePerPerson;
   const [busy, setBusy] = useState(false);
@@ -141,7 +143,7 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
 
   // Keep unfinished answers on this device, so a reload or a later visit continues where the person left off.
   useEffect(() => {
-    if (done || already) return;
+    if (done || already || !keepOnDevice) return;
     const s: Saved = { answers: r.answers, otherText: r.otherText, submitted: r.submitted, started: r.started, seed: r.seed, language: r.language, responseId };
     localStorage.setItem(storageKey, JSON.stringify(s));
   }, [r.answers, r.otherText, r.submitted, r.started, r.language, responseId, done]);
@@ -150,7 +152,7 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
     const res = await fetch(`/api/public/surveys/${encodeURIComponent(id)}/responses`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ responseId, ...(token ? { token } : {}), answers: r.answers, otherText: r.otherText, hidden, language: r.language, seed: r.seed, finished }),
+      body: JSON.stringify({ responseId, ...(token ? { token } : {}), answers: r.answers, otherText: r.otherText, hidden, language: r.language, seed: r.seed, finished, ...(Object.keys(r.consents).length ? { consents: r.consents } : {}) }),
     });
     const body = await res.json().catch(() => ({}));
     if (res.status === 422) {
@@ -158,7 +160,7 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
       throw new Error(r.ui("needsAttention"));
     }
     if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-    return body as { responseId: string; status: string; ending: string | null };
+    return body as { responseId: string; status: string; ending: string | null; receiptUrl?: string };
   };
 
   const next = async () => {
@@ -171,8 +173,9 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
         const saved = await post(finished);
         setResponseId(saved.responseId);
         if (finished) {
-          localStorage.setItem(storageKey, JSON.stringify({ done: true }));
-          setDone({ ending: saved.ending });
+          if (keepOnDevice) localStorage.setItem(storageKey, JSON.stringify({ done: true }));
+          else localStorage.removeItem(storageKey);
+          setDone({ ending: saved.ending, ...(saved.receiptUrl ? { receiptUrl: saved.receiptUrl } : {}) });
         }
       }
       r.setSubmitted(r.submitted + 1);
@@ -224,6 +227,13 @@ function Run({ data, id, token, storageKey, params }: { data: Loaded; id: string
           endScreen={
             <ScreenContent kind="ending" design={end} T={r.T} defaultTitle={r.ui("thankYou")} role="status">
               {end?.redirectUrl && <RedirectNotice ending={end} ui={r.ui} live={!!done} />}
+              {done?.receiptUrl && (
+                <p className="wx-receipt small">
+                  <a href={done.receiptUrl} target="_blank" rel="noreferrer">
+                    {r.ui("privacyReceipt")}
+                  </a>
+                </p>
+              )}
             </ScreenContent>
           }
         />

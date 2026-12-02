@@ -25,13 +25,13 @@ export function Tokens() {
   const [showRevoked, setShowRevoked] = useState(false);
   const list = useLoad(() => api<Token[]>("GET", `/api/admin/tokens${showRevoked ? "?revoked=1" : ""}`), [showRevoked], []);
   const a = useAction(list.reload);
-  const [form, setForm] = useState({ name: "", kind: "mcp" as "api" | "mcp", role: "editor" as Role, expires: "" });
+  const [form, setForm] = useState({ name: "", kind: "mcp" as "api" | "mcp", role: "editor" as Role, expires: "", personalData: "", surveys: "" });
   const [created, setCreated] = useState<{ token: string; row: Token; mcpUrl: string } | null>(null);
 
   const create = (e: FormEvent) => {
     e.preventDefault();
     void a.run(async () => {
-      const r = await api<{ token: string; row: Token; mcpUrl: string }>("POST", "/api/admin/tokens", { name: form.name, kind: form.kind, role: form.role, expiresAt: form.expires ? new Date(`${form.expires}T23:59:59`).toISOString() : null });
+      const r = await api<{ token: string; row: Token; mcpUrl: string }>("POST", "/api/admin/tokens", { name: form.name, kind: form.kind, role: form.role, expiresAt: form.expires ? new Date(`${form.expires}T23:59:59`).toISOString() : null, personalData: form.personalData || null, surveyIds: form.surveys.trim() ? form.surveys.split(",").map((x) => x.trim()).filter(Boolean) : null });
       setCreated(r);
       setForm({ ...form, name: "" });
     });
@@ -83,6 +83,13 @@ export function Tokens() {
           <option value="editor">editor</option>
           <option value="admin">admin</option>
         </select>
+        <select value={form.personalData} onChange={(e) => setForm({ ...form, personalData: e.target.value })} aria-label="Personal data the token sees" title="Data an AI agent reads is sent to its model provider">
+          <option value="">personal data: default</option>
+          <option value="redacted">personal data: redacted</option>
+          <option value="pseudonymised">personal data: pseudonymised</option>
+          <option value="full">personal data: full</option>
+        </select>
+        <input placeholder="Only surveys (ids, comma separated)" value={form.surveys} onChange={(e) => setForm({ ...form, surveys: e.target.value })} aria-label="Only these surveys" />
         <label className="small row">
           Expires
           <input type="date" value={form.expires} onChange={(e) => setForm({ ...form, expires: e.target.value })} aria-label="Expires on" />

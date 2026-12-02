@@ -39,7 +39,8 @@ export function SettingsForm({ group, only, title }: { group: string; only?: str
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
-    const r = await api<{ settings: SettingView[]; secretsConfigured: boolean }>("GET", `/api/admin/settings?group=${group}`);
+    // Privacy officers (not admins) read and change only the privacy group, through /api/privacy/settings.
+    const r = await api<{ settings: SettingView[]; secretsConfigured: boolean }>("GET", group === "privacy" ? "/api/privacy/settings" : `/api/admin/settings?group=${group}`);
     setSettings(only ? r.settings.filter((s) => only.includes(s.key)) : r.settings);
     setSecretsConfigured(r.secretsConfigured);
     setDraft({});
@@ -53,7 +54,7 @@ export function SettingsForm({ group, only, title }: { group: string; only?: str
     setNotice("");
     setBusy(true);
     try {
-      await api("PATCH", "/api/admin/settings", patch);
+      await api("PATCH", group === "privacy" ? "/api/privacy/settings" : "/api/admin/settings", patch);
       await load();
       await refresh(); // name, brand colour, date format apply at once
       setNotice(done);

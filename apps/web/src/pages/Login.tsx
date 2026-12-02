@@ -13,17 +13,36 @@ export function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Second step of sign-in: an authenticator code (or first-time setup when admins must use 2FA).
+  const [step, setStep] = useState<{ ticket: string; setup: boolean; secret?: string; uri?: string } | null>(null);
+  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState<{ codes: string[]; user: User } | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      const r = await api<{ user: User }>("POST", setupNeeded ? "/api/auth/setup" : "/api/auth/login", setupNeeded ? { email, name, password } : { email, password });
-      setUser(r.user);
+      if (step) {
+        const r = await api<{ user: User; recoveryCodes?: string[] }>("POST", "/api/auth/2fa", { ticket: step.ticket, code });
+        if (r.recoveryCodes) {
+          setCodes({ codes: r.recoveryCodes, user: r.user });
+          return;
+        }
+        setUser(r.user);
+        await refresh();
+        return;
+      }
+      const r = await api<{ user?: User; twoFactor?: "required" | "setup"; ticket?: string; secret?: string; uri?: string }>("POST", setupNeeded ? "/api/auth/setup" : "/api/auth/login", setupNeeded ? { email, name, password } : { email, password });
+      if (r.twoFactor && r.ticket) {
+        setStep({ ticket: r.ticket, setup: r.twoFactor === "setup", ...(r.secret ? { secret: r.secret } : {}), ...(r.uri ? { uri: r.uri } : {}) });
+        return;
+      }
+      setUser(r.user!);
       await refresh();
     } catch (err) {
       setError(errorText(err));
+      if (err instanceof Error && /expired/.test(err.message)) setStep(null);
     } finally {
       setBusy(false);
     }
@@ -79,7 +98,53 @@ export function Login() {
         <div className="brand big">
           <Brand size={36} />
         </div>
-        <h1>{setupNeeded ? "Create the admin account" : "Sign in"}</h1>
+        <h1>{setupNeeded ? "Create the admin account" : step ? "Two-factor sign-in" : "Sign in"}</h1>
+        {codes ? (
+          <>
+            <p>Two-factor sign-in is on. Save these one-time recovery codes; each works once if you lose your phone.</p>
+            <pre className="recovery-codes">{codes.codes.join("\n")}</pre>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                setUser(codes.user);
+                void refresh();
+              }}
+            >
+              I have saved them, continue
+            </button>
+          </>
+        ) : step ? (
+          <>
+            {step.setup ? (
+              <>
+                <p className="muted">Admins on this instance must use two-factor sign-in. Add this key to your authenticator app, then type the code it shows.</p>
+                <p>
+                  <code className="totp-secret">{step.secret?.replace(/(.{4})/g, "$1 ").trim()}</code>
+                </p>
+                {step.uri && (
+                  <p className="small muted">
+                    Or open on your phone: <a href={step.uri}>otpauth link</a>
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="muted">Type the 6-digit code from your authenticator app, or a recovery code.</p>
+            )}
+            <label>
+              Code
+              <input inputMode="numeric" autoComplete="one-time-code" required value={code} onChange={(e) => setCode(e.target.value)} autoFocus aria-label="Authenticator code" />
+            </label>
+            {error && <p className="error" role="alert">{error}</p>}
+            <button className="primary" disabled={busy}>
+              Verify
+            </button>
+            <button type="button" className="ghost" onClick={() => (setStep(null), setCode(""))}>
+              Back
+            </button>
+          </>
+        ) : (
+          <>
         {notice && !error && (
           <p className="notice" role="status">
             {notice}
@@ -105,6 +170,8 @@ export function Login() {
         <button className="primary" disabled={busy}>
           {setupNeeded ? "Create admin and sign in" : "Sign in"}
         </button>
+          </>
+        )}
       </form>
       </div>
     </div>

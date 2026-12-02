@@ -38,6 +38,9 @@ const MIGRATION_NAMES: Record<number, string> = {
   3: "Users and sign-in sessions",
   4: "Personal survey links",
   5: "Settings, version history, draft checkpoints, API keys and MCP tokens",
+  6: "Media library, saved themes and design templates",
+  7: "Read-only dashboard links",
+  8: "GDPR: consent records, privacy requests, erasure ledger, breaches, retention, data flows, survey access, 2FA, audit hash chain",
 };
 
 export function Database() {

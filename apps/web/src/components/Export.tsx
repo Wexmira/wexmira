@@ -37,6 +37,8 @@ export function Export() {
   const [labels, setLabels] = useState(false);
   const [header, setHeader] = useState<"names" | "labels">("names");
   const [meta, setMeta] = useState(true);
+  const [excludePersonal, setExcludePersonal] = useState(false);
+  const [pseudonymise, setPseudonymise] = useState(false);
   const [picked, setPicked] = useState<string[] | null>(null);
   const top = useMemo(() => survey.pages.flatMap((p) => p.questions).filter((q) => q.type === "panel" || isAnswerable(q as Question)), [survey]);
   const published = detail.publishedVersion !== null;
@@ -50,6 +52,8 @@ export function Export() {
     ...(language ? { language } : {}),
     ...(picked ? { questions: picked } : {}),
     ...(meta ? {} : { meta: false }),
+    ...(excludePersonal ? { excludePersonal: true } : {}),
+    ...(pseudonymise ? { pseudonymiseIds: true } : {}),
   };
   const key = JSON.stringify(filter);
   const preview = useLoad(
@@ -70,6 +74,8 @@ export function Export() {
     if (language) p.set("language", language);
     if (picked) p.set("questions", picked.join(","));
     if (!meta) p.set("meta", "0");
+    if (excludePersonal) p.set("excludePersonal", "1");
+    if (pseudonymise) p.set("pseudonymise", "1");
     if (format !== "sav" && labels) p.set("labels", "1");
     if (format === "csv" && header === "labels") p.set("header", "labels");
     return `/api/surveys/${encodeURIComponent(detail.id)}/export?${p}`;
@@ -133,6 +139,12 @@ export function Export() {
           )}
           <label className="check small">
             <input type="checkbox" checked={meta} onChange={(e) => setMeta(e.target.checked)} /> Response ID, status, start and end times, language
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={excludePersonal} onChange={(e) => setExcludePersonal(e.target.checked)} /> Leave out personal questions (marked on the Privacy tab)
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={pseudonymise} onChange={(e) => setPseudonymise(e.target.checked)} /> Pseudonymise response IDs (still personal data)
           </label>
           {format !== "sav" && (
             <label className="check small">

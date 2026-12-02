@@ -1,0 +1,65 @@
+/* GDPR: the survey Privacy tab, the privacy centre and the respondent-side notice, consent and receipt. */
+
+/* Privacy check and alert lists */
+.issues { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: grid; gap: 6px; }
+.issue { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: var(--radius); font-size: var(--fs-sm); line-height: 1.45; }
+.issue svg { flex: none; margin-top: 2px; }
+.issue-error { background: var(--danger-bg); color: var(--danger); }
+.issue-warn { background: var(--warn-bg); color: var(--warn); }
+.issue-info { background: var(--subtle); color: var(--text-2); }
+.ok-line { display: inline-flex; gap: 6px; align-items: center; color: var(--ok); margin: var(--s-2) 0; }
+
+/* Privacy tab */
+.privacy-tab .card { margin-bottom: var(--gutter); }
+.privacy-tab h3 { margin-top: 0; }
+.privacy-tab h4 { margin: var(--s-4) 0 var(--s-2); font-size: var(--fs-sm); color: var(--text-2); }
+.privacy-tab textarea { width: 100%; }
+.purpose-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.purpose-row > input:first-child { width: 120px; flex: none; }
+.purpose-row > input:nth-child(2) { flex: 2 1 240px; }
+.purpose-row > input:nth-child(4) { flex: 2 1 220px; }
+.checks { display: grid; gap: 6px; margin: var(--s-2) 0; }
+.check { display: inline-flex; gap: 8px; align-items: center; font-size: var(--fs-sm); }
+.criteria { list-style: none; padding: 0; margin: var(--s-2) 0; display: grid; gap: 6px; font-size: var(--fs-sm); }
+.criteria li { padding: 6px 10px; border-radius: var(--r-sm); border: 1px solid var(--line); }
+.criteria li strong { display: inline-block; min-width: 52px; }
+.criteria li.met { border-color: color-mix(in srgb, var(--danger) 35%, transparent); background: var(--danger-bg); }
+.criteria li.unknown strong { color: var(--muted); }
+
+/* Privacy centre */
+.privacy-center .kpi-value.danger { color: var(--danger); }
+.meter { display: block; height: 6px; border-radius: 6px; background: var(--subtle); overflow: hidden; margin-top: 6px; }
+.meter > span { display: block; height: 100%; background: var(--ok); border-radius: 6px; }
+.checklist ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.checklist li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.checklist li:last-child { border-bottom: 0; }
+.checklist li svg { flex: none; margin-top: 2px; }
+.checklist li.check-ok svg { color: var(--ok); }
+.checklist li.check-warn svg { color: var(--amber); }
+.checklist li.check-missing svg { color: var(--faint); }
+.search-person { display: flex; gap: var(--s-2); align-items: center; margin-bottom: var(--gutter); }
+.search-person input { flex: 1; }
+.request-form input[type="email"], .request-form input:not([type]) { min-width: 160px; }
+.locations { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: var(--fs-sm); }
+.locations strong { font-variant-numeric: tabular-nums; }
+.request-detail .row { margin: var(--s-2) 0; }
+.row.wrap { flex-wrap: wrap; }
+tr.selected td { background: var(--brand-soft, var(--subtle)); }
+.flows input { width: 100%; min-width: 110px; }
+.recovery-codes { font-family: var(--font-mono); background: var(--subtle); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; columns: 2; }
+.totp-secret { font-family: var(--font-mono); font-size: var(--fs-md); letter-spacing: 0.04em; word-break: break-all; }
+.error-text { color: var(--danger); }
+
+/* Respondent side (inside the survey's own theme) */
+.wx-privacy-start { margin: 14px 0 4px; text-align: left; }
+.wx-notice { border-left: 3px solid var(--brand-soft, var(--line)); padding: 2px 0 2px 12px; color: var(--muted); }
+.wx-notice p { margin: 0 0 6px; }
+.wx-consent { border: 0; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
+.wx-consent-item { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; line-height: 1.45; }
+.wx-consent-item input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--brand); flex: none; }
+.wx-consent .req { color: var(--error, #c92a2a); }
+.wx-privacy-link { margin-top: 14px; font-size: 13px; color: var(--muted); }
+.wx-privacy-link summary { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; width: max-content; }
+.wx-notice-full { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius, 8px); background: var(--card); max-height: 50vh; overflow: auto; }
+.wx-notice-full p { margin: 0 0 6px; }
+.wx-receipt { margin-top: 18px; }

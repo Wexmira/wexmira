@@ -17,6 +17,7 @@ import { Logic } from "../components/Logic";
 import { Preview } from "../components/Preview";
 import { Responses } from "../components/Responses";
 import { Results } from "../components/Results";
+import { PrivacyTab } from "../components/PrivacyTab";
 import { lt, setLt } from "../util";
 import { Check, CircleAlert, Copy, ExternalLink, FileDown, Redo2, Save, Send, Undo2 } from "lucide-react";
 import { SURVEY_TABS, useCrumbLabel } from "../components/Shell";
@@ -282,6 +283,7 @@ export function SurveyDetail() {
         <Route path="results" element={<Results />} />
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="export" element={<Export />} />
+        <Route path="privacy" element={<PrivacyTab />} />
       </Routes>
     </Ctx.Provider>
   );

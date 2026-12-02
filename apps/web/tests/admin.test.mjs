@@ -141,7 +141,7 @@ test("audit log filters, system health", { skip }, async () => {
   await ui.shot("admin-audit");
 
   await page.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "System health" }).click();
-  await page.getByRole("region", { name: "Database" }).getByText("all 7 applied").waitFor();
+  await page.getByRole("region", { name: "Database" }).getByText("all 8 applied").waitFor();
   await page.getByRole("region", { name: "Application" }).getByText(/set \(mail accounts on\)/).waitFor();
   await ui.shot("admin-health");
 });

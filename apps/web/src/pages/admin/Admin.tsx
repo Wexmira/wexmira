@@ -5,7 +5,7 @@
  * roles, API keys and MCP tokens, the audit log and system health.
  */
 import { NavLink, Navigate, Route, Routes } from "react-router";
-import { Activity, Check, Database as DatabaseIcon, Download, HardDrive, KeyRound, Languages, LayoutDashboard, Mail, Minus, Palette, ScrollText, Shield, SlidersHorizontal, Users as UsersIcon, type LucideIcon } from "lucide-react";
+import { Activity, Check, Database as DatabaseIcon, Download, HardDrive, KeyRound, Languages, LayoutDashboard, Mail, Minus, Palette, ScrollText, Shield, ShieldCheck, SlidersHorizontal, Users as UsersIcon, type LucideIcon } from "lucide-react";
 import { ADMIN_SECTIONS } from "../../components/Shell";
 import { Users } from "../Users";
 import { Audit } from "./Audit";
@@ -31,6 +31,7 @@ const ICONS: Record<string, LucideIcon> = {
   themes: Palette,
   localisation: Languages,
   audit: ScrollText,
+  privacy: ShieldCheck,
   health: Activity,
 };
 
@@ -70,6 +71,7 @@ export function Admin() {
           <Route path="tokens" element={<Tokens />} />
           <Route path="audit" element={<Audit />} />
           <Route path="health" element={<Health />} />
+          <Route path="privacy" element={<Navigate to="/privacy" replace />} />
           {(["general", "security", "storage", "exports", "themes", "localisation"] as const).map((g) => (
             <Route
               key={g}
@@ -96,6 +98,7 @@ const MATRIX: [string, boolean, boolean, boolean][] = [
   ["Save drafts, publish, switch or restore versions, unpublish", false, true, true],
   ["Collect: links, personal links, campaigns and reminders", false, true, true],
   ["Delete responses", false, true, true],
+  ["See personal data in responses and exports (changeable per user)", false, true, true],
   ["Delete surveys", false, false, true],
   ["Mail accounts, suppressions, contacts erasure", false, false, true],
   ["Users, settings, database, tokens, audit log", false, false, true],

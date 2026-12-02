@@ -81,6 +81,12 @@ export function useAuth(): AuthState {
 
 const RANK: Record<Role, number> = { viewer: 1, editor: 2, admin: 3 };
 
+/** Admins and privacy officers: GDPR requests, retention, breaches and records (the server checks again). */
+export function useCanPrivacy(): boolean {
+  const { user } = useAuth();
+  return !!user && (user.role === "admin" || !!user.privacyOfficer);
+}
+
 /** Whether the signed-in user has at least this role (the server checks again on every call). */
 export function useCan(role: Role): boolean {
   const { user } = useAuth();

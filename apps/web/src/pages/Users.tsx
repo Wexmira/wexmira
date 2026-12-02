@@ -64,6 +64,7 @@ export function Users() {
             <th>Name</th>
             <th>Email</th>
             <th>Role</th>
+            <th>Personal data</th>
             <th>Status</th>
             <th>Last sign-in</th>
             <th />
@@ -83,7 +84,20 @@ export function Users() {
                   ))}
                 </select>
               </td>
-              <td>{u.disabled ? <span className="pill pill-closed">disabled</span> : <span className="pill pill-open">active</span>}</td>
+              <td>
+                <select aria-label={`Personal data access of ${u.email}`} value={u.personalData ?? ""} onChange={(e) => patch(u, { personalData: e.target.value || null })}>
+                  <option value="">by role ({u.role === "viewer" ? "redacted" : "full"})</option>
+                  <option value="full">full</option>
+                  <option value="pseudonymised">pseudonymised</option>
+                  <option value="redacted">redacted</option>
+                </select>
+                <label className="small check" title="Handles privacy requests, retention, breaches and records">
+                  <input type="checkbox" checked={!!u.privacyOfficer} onChange={(e) => patch(u, { privacyOfficer: e.target.checked })} aria-label={`Privacy officer: ${u.email}`} /> privacy officer
+                </label>
+              </td>
+              <td>
+                {u.disabled ? <span className="pill pill-closed">disabled</span> : <span className="pill pill-open">active</span>} {u.totpEnabled && <span className="pill" title="Two-factor sign-in">2FA</span>}
+              </td>
               <td>{fmtDate(u.lastLoginAt)}</td>
               <td className="actions">
                 <button
@@ -97,6 +111,11 @@ export function Users() {
                 </button>
                 {u.id !== me?.id && (
                   <>
+                    {u.totpEnabled && (
+                      <button className="ghost" onClick={() => confirm(`Turn off two-factor sign-in for ${u.email}? They set it up again at the next sign-in if it is required.`) && patch(u, { reset2fa: true })}>
+                        Reset 2FA
+                      </button>
+                    )}
                     <button className="ghost" onClick={() => patch(u, { disabled: !u.disabled })}>
                       {u.disabled ? "Enable" : "Disable"}
                     </button>

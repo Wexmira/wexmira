@@ -5,7 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
-import { ClipboardList, FileText, House, Image, LogOut, Mail, Menu, Plus, Search, Settings, UserRound, Users, type LucideIcon } from "lucide-react";
+import { ClipboardList, FileText, House, Image, LogOut, Mail, Menu, Plus, Search, Settings, ShieldCheck, UserRound, Users, type LucideIcon } from "lucide-react";
 import { tool, type SurveyRow } from "../api";
 import { useAuth, useCan } from "../auth";
 import { Brand } from "./Brand";
@@ -26,6 +26,7 @@ export const SURVEY_TABS: [string, string][] = [
   ["results", "Results"],
   ["dashboard", "Dashboard"],
   ["export", "Export"],
+  ["privacy", "Privacy"],
 ];
 
 /** Admin sections (Admin draws the side menu, the breadcrumbs name them). */
@@ -41,8 +42,21 @@ export const ADMIN_SECTIONS: [string, string][] = [
   ["exports", "Exports"],
   ["themes", "Themes"],
   ["localisation", "Localisation"],
+  ["privacy", "GDPR & privacy"],
   ["audit", "Audit log"],
   ["health", "System health"],
+];
+
+/** Sections of the privacy centre (/privacy), for admins and privacy officers. */
+export const PRIVACY_SECTIONS: [string, string][] = [
+  ["checklist", "Checklist"],
+  ["requests", "Requests"],
+  ["consent", "Consent records"],
+  ["retention", "Retention & backups"],
+  ["breaches", "Breaches"],
+  ["flows", "Data flows"],
+  ["records", "Records & DPIA"],
+  ["settings", "Settings"],
 ];
 
 /* Pages name things the URL can't (a survey's title) for the breadcrumbs. */
@@ -80,6 +94,10 @@ function crumbsFor(path: string, labels: Record<string, string>): Crumb[] {
       return [{ label: "Media" }];
     case "users":
       return [{ label: "Users" }];
+    case "privacy": {
+      const s = named(PRIVACY_SECTIONS, id);
+      return s ? [{ label: "Privacy", to: "/privacy" }, { label: s }] : [{ label: "Privacy" }];
+    }
     case "account":
       return [{ label: "Your account" }];
     default:
@@ -112,13 +130,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     ["/email", "Email", Mail],
     ["/media", "Media", Image],
   ];
-  const manage: [string, string, LucideIcon][] =
-    user.role === "admin"
-      ? [
+  const manage: [string, string, LucideIcon][] = [
+    ...(user.role === "admin"
+      ? ([
           ["/users", "Users", Users],
           ["/admin", "Admin", Settings],
-        ]
-      : [];
+        ] as [string, string, LucideIcon][])
+      : []),
+    ...(user.role === "admin" || user.privacyOfficer ? ([["/privacy", "Privacy", ShieldCheck]] as [string, string, LucideIcon][]) : []),
+  ];
   const initials = (user.name || user.email)
     .split(/[\s@._-]+/)
     .filter(Boolean)

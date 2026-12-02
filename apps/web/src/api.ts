@@ -20,6 +20,12 @@ export interface User {
   disabled: boolean;
   createdAt: string;
   lastLoginAt: string | null;
+  /** Explicit personal-data access (null = by role). */
+  personalData?: "full" | "pseudonymised" | "redacted" | null;
+  /** In force: admins and editors full, viewers redacted, unless set. */
+  personalAccess?: "full" | "pseudonymised" | "redacted";
+  privacyOfficer?: boolean;
+  totpEnabled?: boolean;
 }
 
 export interface SurveyRow {
