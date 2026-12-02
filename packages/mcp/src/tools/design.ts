@@ -66,7 +66,7 @@ export function designTools(ctx: Ctx) {
       description: "All surveys (not archived unless includeArchived) with status, revision and published version.",
       input: z.object({ status: z.enum(["draft", "open", "closed", "archived"]).optional(), includeArchived: z.boolean().optional() }),
       readOnly: true,
-      handler: async ({ status, includeArchived }) => await ctx.store.listSurveys({ ...(status ? { status } : {}), ...(includeArchived ? { includeArchived } : {}) }),
+      handler: async ({ status, includeArchived }) => (await ctx.store.listSurveys({ ...(status ? { status } : {}), ...(includeArchived ? { includeArchived } : {}) })).filter((s) => !ctx.surveyAccess || ctx.surveyAccess(s.id)),
     }),
     tool({
       name: "duplicate_survey",

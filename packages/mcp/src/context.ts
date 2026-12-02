@@ -7,8 +7,8 @@
  * publish_survey refuses while any remain.
  */
 import { fileURLToPath } from "node:url";
-import { dbConfigFromEnv, Secrets, Store, StoreError } from "@wexmira/db";
-import { ops, OpError, Survey, validateSurvey, type Issue } from "@wexmira/schema";
+import { dbConfigFromEnv, Secrets, Store, StoreError, type PersonalAccess } from "@wexmira/db";
+import { ops, OpError, redactResponse, Survey, validateSurvey, type Issue, type RedactableResponse } from "@wexmira/schema";
 
 export interface Ctx {
   store: Store;
@@ -20,6 +20,38 @@ export interface Ctx {
   webDir?: string;
   /** The caller is on another machine (HTTP /mcp, the web UI): no reading or writing files on this server by path. */
   remote?: boolean;
+  /**
+   * How much personal data this caller sees. Web users: by their permission (role default). MCP tokens: the
+   * token's setting. Unset (stdio MCP): the instance setting privacy.mcpPersonalData (default redacted).
+   */
+  personalData?: PersonalAccess;
+  /** Per-survey access of the caller (survey_access lists and token scopes); unset = every survey. */
+  surveyAccess?: (surveyId: string, write?: boolean) => boolean;
+  /** The caller may do GDPR administration (admin or privacy officer). Unset: a local stdio MCP client (trusted). */
+  privacyAdmin?: boolean;
+}
+
+/** The personal-data mode in force for this caller. */
+export async function personalMode(ctx: Ctx): Promise<PersonalAccess> {
+  return ctx.personalData ?? ((await ctx.store.setting<string>("privacy.mcpPersonalData")) as PersonalAccess) ?? "redacted";
+}
+
+/**
+ * Responses as this caller may see them: unchanged with full access, else redacted (or with pseudonymous
+ * contacts). aggregate: for results, charts and filters, hidden fields (segments) stay usable because only
+ * counts come out; personal answers and free text are still redacted.
+ */
+export async function visibleResponses<R extends RedactableResponse>(ctx: Ctx, surveyId: string, survey: Survey, responses: R[], opts: { aggregate?: boolean } = {}): Promise<R[]> {
+  const mode = await personalMode(ctx);
+  if (mode === "full") return responses;
+  await ctx.store.pepper();
+  return responses.map((r) => redactResponse(survey, r, mode, (id) => ctx.store.pseudonym(surveyId, id), { keepHidden: !!opts.aggregate }));
+}
+
+/** Refuse a tool that needs full personal-data access. */
+export async function needFullAccess(ctx: Ctx, what: string): Promise<void> {
+  const mode = await personalMode(ctx);
+  if (mode !== "full") throw new ToolError(`${what} shows personal data; this caller has '${mode}' access. ${ctx.actor?.startsWith("web:") ? "Ask an admin for personal-data access." : "An admin can change privacy.mcpPersonalData or give the MCP token full access (data sent to an AI agent goes to its model provider)."}`);
 }
 
 /** apps/web/dist next to this package in the repository, or WEXMIRA_WEB_DIR. */

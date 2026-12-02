@@ -6,10 +6,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
+import { recordExportFile } from "@wexmira/db";
 import { Condition, Id, LanguageCode, type Survey } from "@wexmira/schema";
 import { analyze } from "@wexmira/exports";
 import { htmlToPdf, PdfUnavailable, responseHtml, resultsHtml, surveyHtml } from "@wexmira/pdf";
-import { ToolError, type Ctx } from "../context.js";
+import { ToolError, type Ctx, visibleResponses } from "../context.js";
 import { tool } from "../registry.js";
 
 export const PdfArgs = z.object({
@@ -41,11 +42,12 @@ export async function makePdf(ctx: Ctx, a: PdfArgs): Promise<{ buffer: Buffer; n
     const r = await ctx.store.getResponse(a.responseId);
     if (!r || r.surveyId !== a.surveyId) throw new ToolError(`No response '${a.responseId}' in survey '${a.surveyId}'.`);
     survey = (await ctx.store.getPublished(a.surveyId, r.version)).survey;
-    html = responseHtml(survey, r, a.language ? { language: a.language } : {});
+    const [shown] = await visibleResponses(ctx, a.surveyId, survey, [r]);
+    html = responseHtml(survey, shown!, a.language ? { language: a.language } : {});
     name = `${a.surveyId}-response-${a.responseId.slice(0, 8)}.pdf`;
   } else {
     survey = (await ctx.store.getPublished(a.surveyId)).survey;
-    const responses = await ctx.store.listResponses(a.surveyId, { status: a.status ?? ["complete"] });
+    const responses = await visibleResponses(ctx, a.surveyId, survey, await ctx.store.listResponses(a.surveyId, { status: a.status ?? ["complete"] }), { aggregate: true });
     let result;
     try {
       result = analyze(survey, responses, [], { ...(a.filters ? { filters: a.filters } : {}), ...(a.language ? { language: a.language } : {}), texts: 8 });
@@ -75,11 +77,13 @@ export function pdfTools(ctx: Ctx) {
       description:
         "Make a PDF: kind blank = the paper questionnaire (question numbers, option codes, routing notes for interviewers), response = one response filled in, results = a results report (NPS/CSAT with intervals, bars, matrices, top words). Sinhala and Tamil are shaped correctly. Needs Chrome, Chromium or Edge on the server. Returns the file path.",
       input: PdfArgs.extend({ path: z.string().optional().describe("Output file. Default: <export dir>/<survey>-<kind>.pdf.") }),
+      personal: true,
       handler: async ({ path, ...a }) => {
         const { buffer, name } = await makePdf(ctx, a);
         const out = resolve(path ?? `${ctx.exportDir}/${name}`);
         mkdirSync(dirname(out), { recursive: true });
         writeFileSync(out, buffer);
+        if (a.kind !== "blank") await recordExportFile(ctx.store, { path: out, surveyId: a.surveyId, kind: `pdf-${a.kind}`, personal: a.kind === "response", actor: ctx.actor ?? "mcp" });
         return { path: out, bytes: buffer.length };
       },
     }),

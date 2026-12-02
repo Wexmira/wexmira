@@ -12,6 +12,10 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   input: S;
   readOnly?: boolean;
   destructive?: boolean;
+  /** Returns personal data: every call is written to the audit log (read_personal_data) with the caller. */
+  personal?: boolean;
+  /** GDPR administration (requests, erasure, retention, breaches, records): admins and privacy officers only. */
+  privacy?: boolean;
   handler: (args: z.infer<S>) => unknown | Promise<unknown>;
 }
 

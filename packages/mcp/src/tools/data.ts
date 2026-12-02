@@ -4,9 +4,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { allQuestions, Id, isAnswerable, LanguageCode } from "@wexmira/schema";
+import { allQuestions, Id, isAnswerable, LanguageCode, personalQuestionIds } from "@wexmira/schema";
+import { recordExportFile } from "@wexmira/db";
 import { codebook, previewRows, summarize, toCsv, toSav, toXlsx, type ExportOptions } from "@wexmira/exports";
-import { missingMediaWarnings, ToolError, type Ctx } from "../context.js";
+import { missingMediaWarnings, personalMode, ToolError, visibleResponses, type Ctx } from "../context.js";
 import { tool } from "../registry.js";
 
 const surveyId = Id.describe("Survey id.");
@@ -22,6 +23,8 @@ export const exportFilter = {
   language: LanguageCode.optional().describe("Language of variable and value labels. Default: the survey's default language."),
   questions: z.array(z.string()).optional().describe("Only these question ids (a panel id brings its questions). Default: all."),
   meta: z.boolean().optional().describe("Include response_id, status, started_at, completed_at, language. Default true."),
+  excludePersonal: z.boolean().optional().describe("Leave out questions marked personal, special or criminal (set_data_class) and email/phone/file/signature questions. Default false (but callers without personal-data access always get them redacted)."),
+  pseudonymiseIds: z.boolean().optional().describe("Replace response ids with stable pseudonyms (HMAC per survey: the same in every export of this survey, different across surveys). Still personal data."),
 };
 
 export interface ExportArgs {
@@ -34,6 +37,8 @@ export interface ExportArgs {
   language?: string | undefined;
   questions?: string[] | undefined;
   meta?: boolean | undefined;
+  excludePersonal?: boolean | undefined;
+  pseudonymiseIds?: boolean | undefined;
 }
 
 /** Load the published survey and the matching responses, checking question ids and the language. */
@@ -45,9 +50,21 @@ export async function exportData(ctx: Ctx, a: ExportArgs, labels = false) {
     if (bad.length) throw new ToolError(`Not questions of version ${version}: ${bad.join(", ")}`);
   }
   if (a.language && !(survey.languages ?? [survey.defaultLanguage ?? "en"]).includes(a.language)) throw new ToolError(`The survey has no '${a.language}' translation.`);
-  const responses = await ctx.store.listResponses(a.surveyId, { status: a.status ?? ["complete"], ...(a.since ? { since: a.since } : {}), ...(a.until ? { until: a.until } : {}), ...(a.versions?.length ? { versions: a.versions } : {}) });
-  const opts: ExportOptions = { labels, ...(a.language ? { language: a.language } : {}), ...(a.questions ? { questions: a.questions } : {}), ...(a.meta === false ? { meta: false } : {}) };
-  return { survey, version, responses, opts };
+  const listed = await ctx.store.listResponses(a.surveyId, { status: a.status ?? ["complete"], ...(a.since ? { since: a.since } : {}), ...(a.until ? { until: a.until } : {}), ...(a.versions?.length ? { versions: a.versions } : {}) });
+  // Export safeguards: callers without personal-data access get redacted rows; personal columns can be left out; ids pseudonymised.
+  let responses = await visibleResponses(ctx, a.surveyId, survey, listed);
+  if (a.pseudonymiseIds) {
+    await ctx.store.pepper();
+    responses = responses.map((r) => ({ ...r, id: ctx.store.pseudonym(a.surveyId, r.id) }));
+  }
+  let questions = a.questions;
+  if (a.excludePersonal) {
+    const personal = personalQuestionIds(survey);
+    const keep = (questions ?? allQuestions(survey).filter((q) => isAnswerable(q)).map((q) => q.id)).filter((id) => !personal.has(id));
+    questions = keep;
+  }
+  const opts: ExportOptions = { labels, ...(a.language ? { language: a.language } : {}), ...(questions ? { questions } : {}), ...(a.meta === false ? { meta: false } : {}) };
+  return { survey, version, responses, opts, personal: (await personalMode(ctx)) === "full" && !a.excludePersonal };
 }
 
 export function dataTools(ctx: Ctx) {
@@ -130,14 +147,14 @@ export function dataTools(ctx: Ctx) {
       readOnly: true,
       handler: async ({ surveyId, status, language, samples }) => {
         const { survey, version } = await ctx.store.getPublished(surveyId);
-        const responses = await ctx.store.listResponses(surveyId, { status: status ?? ["complete"] });
+        const responses = await visibleResponses(ctx, surveyId, survey, await ctx.store.listResponses(surveyId, { status: status ?? ["complete"] }), { aggregate: true });
         return { version, responses: responses.length, questions: summarize(survey, responses, { ...(language ? { language } : {}), ...(samples !== undefined ? { samples } : {}) }) };
       },
     }),
     tool({
       name: "list_responses",
       title: "List responses",
-      description: "Stored responses (answers, hidden fields, variables, ending). Paged with limit/offset.",
+      description: "Stored responses (answers, hidden fields, variables, ending). Paged with limit/offset. Personal answers are redacted unless the caller has full personal-data access (privacy.mcpPersonalData for agents); restricted responses (GDPR) are left out.",
       input: z.object({
         surveyId,
         status: statuses,
@@ -147,8 +164,12 @@ export function dataTools(ctx: Ctx) {
         offset: z.number().int().min(0).optional(),
       }),
       readOnly: true,
-      handler: async ({ surveyId, status, since, versions, limit, offset }) =>
-        await ctx.store.listResponses(surveyId, { status: status ?? ["complete"], ...(since ? { since } : {}), ...(versions?.length ? { versions } : {}), limit: limit ?? 50, offset: offset ?? 0 }),
+      personal: true,
+      handler: async ({ surveyId, status, since, versions, limit, offset }) => {
+        const rows = await ctx.store.listResponses(surveyId, { status: status ?? ["complete"], ...(since ? { since } : {}), ...(versions?.length ? { versions } : {}), limit: limit ?? 50, offset: offset ?? 0 });
+        const survey = rows.length ? (await ctx.store.getPublished(surveyId).catch(() => ctx.store.getDraft(surveyId))).survey : null;
+        return survey ? await visibleResponses(ctx, surveyId, survey, rows) : rows;
+      },
     }),
     tool({
       name: "delete_response",
@@ -158,6 +179,8 @@ export function dataTools(ctx: Ctx) {
       destructive: true,
       handler: async ({ responseId }) => {
         await ctx.store.deleteResponse(responseId);
+        // The erasure ledger keeps the id, so restoring an older backup can't bring the response back.
+        await ctx.store.db.insertInto("erasure_ledger").values({ id: crypto.randomUUID(), kind: "response", key_hash: responseId, request_id: null, erased_at: new Date().toISOString() }).execute();
         await ctx.store.audit(ctx.actor ?? "mcp", "delete_response", responseId);
         return { deleted: responseId };
       },
@@ -175,8 +198,9 @@ export function dataTools(ctx: Ctx) {
         header: z.enum(["names", "labels"]).optional().describe("csv: first row with variable names (default) or question labels."),
         path: z.string().optional().describe("Output file. Default: <export dir>/<survey>-<date>.<format>."),
       }),
+      personal: true,
       handler: async ({ format, labels, header, path, ...filter }) => {
-        const { survey, responses, opts } = await exportData(ctx, filter, labels ?? false);
+        const { survey, responses, opts, personal } = await exportData(ctx, filter, labels ?? false);
         const out = resolve(path ?? `${ctx.exportDir}/${filter.surveyId}-${new Date().toISOString().slice(0, 10)}.${format}`);
         mkdirSync(resolve(out, ".."), { recursive: true });
         let warnings: string[] = [];
@@ -187,7 +211,11 @@ export function dataTools(ctx: Ctx) {
           writeFileSync(out, r.buffer);
           warnings = r.warnings;
         }
-        return { path: out, rows: responses.length, columns: codebook(survey, opts).length, warnings };
+        // Tracked so it expires (privacy.exportsHours) and erasure requests find it.
+        await recordExportFile(ctx.store, { path: out, surveyId: filter.surveyId, kind: format, rows: responses.length, personal, actor: ctx.actor ?? "mcp" });
+        await ctx.store.audit(ctx.actor ?? "mcp", "export_responses", filter.surveyId, { format, rows: responses.length, personal, path: out });
+        const hours = await ctx.store.setting<number>("privacy.exportsHours");
+        return { path: out, rows: responses.length, columns: codebook(survey, opts).length, warnings, ...(hours ? { deletedAfterHours: hours } : {}) };
       },
     }),
     tool({
@@ -208,6 +236,7 @@ export function dataTools(ctx: Ctx) {
       description: "How many responses an export with these filters has, its columns and the first rows as they will appear in CSV/XLSX (codes, or labels with labels: true).",
       input: z.object({ surveyId, ...exportFilter, labels: z.boolean().optional(), rows: z.number().int().min(0).max(50).optional().describe("Rows to show. Default 5.") }),
       readOnly: true,
+      personal: true,
       handler: async ({ labels, rows, ...filter }) => {
         const { survey, version, responses, opts } = await exportData(ctx, filter, labels ?? false);
         return { version, total: responses.length, columns: codebook(survey, opts).map((c) => c.name), rows: previewRows(survey, responses.slice(0, rows ?? 5), opts) };

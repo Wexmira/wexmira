@@ -390,7 +390,7 @@ test("drafts and versions: save_draft, publish, compare, restore (live and draft
   const hist = await call<{ liveVersion: number; draft: { unpublishedChanges: boolean }; versions: { version: number; live: boolean; responses: number; publishedBy: string; note: string }[]; history: { action: string; version: number; fromVersion: number | null }[] }>("list_versions", { surveyId: "ver" });
   assert.equal(hist.liveVersion, 1);
   assert.equal(hist.draft.unpublishedChanges, true, "the draft (v2 content) differs from the live v1");
-  assert.deepEqual(hist.versions.map((v) => [v.version, v.live, v.responses, v.publishedBy, v.note]), [[1, true, 1, "mcp", "launch"], [2, false, 1, "mcp", "2027 title"]]);
+  assert.deepEqual(hist.versions.map((v) => [v.version, v.live, v.responses, v.publishedBy, v.note]), [[1, true, 1, "mcp:test/1", "launch"], [2, false, 1, "mcp:test/1", "2027 title"]]);
   assert.deepEqual(hist.history.map((h) => [h.action, h.version, h.fromVersion]), [["switch", 1, 2], ["publish", 2, 1], ["save_draft", null, null], ["publish", 1, null]]);
   const onlyV2 = await call<{ version: number }[]>("list_responses", { surveyId: "ver", status: ["partial"], versions: [2] });
   assert.deepEqual(onlyV2.map((r) => r.version), [2]);
@@ -429,11 +429,11 @@ test("admin tools: settings (no secrets over MCP), overview, health, audit log, 
   assert.equal(o.responses.perDay.length, 14);
   const h = await call<{ app: { version: string }; database: { migrations: { pending: number[]; latest: number } }; tables: Record<string, number>; queue: { paused: boolean } }>("system_health");
   assert.deepEqual(h.database.migrations.pending, []);
-  assert.equal(h.database.migrations.latest, 7);
+  assert.equal(h.database.migrations.latest, 8);
   assert.match(h.app.version, /^\d+\.\d+\.\d+/);
   assert.equal(h.queue.paused, false);
   const log = await call<{ total: number; entries: { action: string; actor: string }[]; actions: string[] }>("list_audit_log", { action: "update_settings" });
-  assert.ok(log.total >= 2 && log.entries.every((e) => e.action === "update_settings" && e.actor === "mcp"));
+  assert.ok(log.total >= 2 && log.entries.every((e) => e.action === "update_settings" && e.actor === "mcp:test/1"));
   assert.ok(log.actions.includes("publish_survey"));
 
   const ok = await call<{ ok: boolean; contents: string }>("test_database_connection", { url: `sqlite:${join(dir, "not-there-yet.db")}` });

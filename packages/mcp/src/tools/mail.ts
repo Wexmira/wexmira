@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { Id } from "@wexmira/schema";
 import { MailWorker, PROVIDER_PRESETS, createTransport, links, renderEmail, unknownTags, type SmtpConfig } from "@wexmira/mail";
-import { ToolError, type Ctx } from "../context.js";
+import { ToolError, type Ctx, personalMode } from "../context.js";
 import { tool } from "../registry.js";
 
 const providerIds = Object.keys(PROVIDER_PRESETS) as [string, ...string[]];
@@ -101,17 +101,23 @@ export function mailTools(ctx: Ctx) {
       input: z.object({
         contacts: z.array(z.object({ email: z.string(), name: z.string().optional(), attributes: z.record(z.string(), z.string()).optional() })).min(1).max(10_000),
         consentSource: z.string().describe("e.g. 'customer database, transactional relationship' or 'signup form 2026-10'."),
+        lawfulBasis: z
+          .enum(["consent", "soft_opt_in", "contract", "legitimate_interests", "legal_obligation", "public_task", "vital_interests"])
+          .optional()
+          .describe("GDPR basis for emailing these contacts (for the whole file). Marketing campaigns only reach contacts with consent or soft_opt_in. Required when the instance setting privacy.requireContactBasis is on."),
+        consentTextVersion: z.string().max(40).optional().describe("Version of the consent text they agreed to, if any."),
         listId: z.string().optional(),
         listName: z.string().optional().describe("Create a new list with this name."),
       }),
-      handler: async ({ contacts, consentSource, listId, listName }) => {
+      handler: async ({ contacts, consentSource, lawfulBasis, consentTextVersion, listId, listName }) => {
+        if (!lawfulBasis && (await ctx.store.setting<boolean>("privacy.requireContactBasis"))) throw new ToolError("This instance needs a lawful basis for every contact import (privacy.requireContactBasis): set lawfulBasis for the file.");
         if (listId && !(await ctx.store.listLists()).some((l) => l.id === listId)) throw new ToolError(`No list '${listId}'`);
         const list = listId ?? (listName ? await ctx.store.createList(listName) : undefined);
         const ids: string[] = [];
         const rejected: { email: string; reason: string }[] = [];
         for (const c of contacts) {
           try {
-            ids.push(await ctx.store.upsertContact({ ...c, consentSource, consentAt: new Date().toISOString() }));
+            ids.push(await ctx.store.upsertContact({ ...c, consentSource, consentAt: new Date().toISOString(), ...(lawfulBasis ? { lawfulBasis } : {}), ...(consentTextVersion ? { consentTextVersion } : {}) }));
           } catch (e) {
             rejected.push({ email: c.email, reason: e instanceof Error ? e.message : String(e) });
           }
@@ -135,6 +141,7 @@ export function mailTools(ctx: Ctx) {
         bodyHtml: z.string().min(1),
         bodyText: z.string().optional(),
         sendAt: z.string().datetime({ offset: true }).optional().describe("Schedule; default as soon as sent."),
+        kind: z.enum(["research", "transactional", "marketing"]).optional().describe("research (default): a survey invitation; marketing: promotional content, sent only to contacts with consent or a soft opt-in on record (ePrivacy)."),
         reminders: z.array(z.object({ afterDays: z.number().min(1), subject: z.string().optional() })).max(3).optional(),
       }),
       handler: async (c) => {
@@ -241,6 +248,7 @@ export function mailTools(ctx: Ctx) {
       description: "Addresses that will never be emailed again (unsubscribed, bounced, complained or added manually).",
       input: z.object({}),
       readOnly: true,
+      personal: true,
       handler: async () => await ctx.store.listSuppressions(),
     }),
     tool({
@@ -320,7 +328,14 @@ export function mailTools(ctx: Ctx) {
       description: "Contacts (all, or one list), newest first, with consent source and whether the address is suppressed. search matches email or name.",
       input: z.object({ listId: z.string().optional(), search: z.string().optional(), limit: z.number().int().min(1).max(500).optional(), offset: z.number().int().min(0).optional() }),
       readOnly: true,
-      handler: async ({ listId, search, limit, offset }) => await ctx.store.listContacts({ ...(listId ? { listId } : {}), ...(search ? { search } : {}), limit: limit ?? 50, offset: offset ?? 0 }),
+      personal: true,
+      handler: async ({ listId, search, limit, offset }) => {
+        const r = await ctx.store.listContacts({ ...(listId ? { listId } : {}), ...(search ? { search } : {}), limit: limit ?? 50, offset: offset ?? 0 });
+        if ((await personalMode(ctx)) === "full") return r;
+        // Without personal-data access: no addresses, names or attributes, only ids and states.
+        const mask = (e: string) => e.replace(/^(.).*@(.).*(\.[^.]+)$/, "$1***@$2***$3");
+        return { ...r, contacts: r.contacts.map((c) => ({ ...c, email: mask(c.email), name: c.name ? "[redacted]" : null, attributes: Object.fromEntries(Object.keys(c.attributes).map((k) => [k, "[redacted]"])) })) };
+      },
     }),
     tool({
       name: "rename_contact_list",

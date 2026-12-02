@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { Condition, Dashboard, Id, LanguageCode, listDashboards, removeDashboard, setDashboard } from "@wexmira/schema";
 import { analyze, crosstab, npsBySegment } from "@wexmira/exports";
-import { edit, ToolError, type Ctx } from "../context.js";
+import { edit, ToolError, visibleResponses, type Ctx } from "../context.js";
 import { tool } from "../registry.js";
 
 const surveyId = Id.describe("Survey id.");
@@ -19,7 +19,7 @@ const expectedRevision = z.number().int().optional();
 
 async function load(ctx: Ctx, id: string, st?: ("partial" | "complete" | "screenout" | "quota_full")[]) {
   const { survey, version } = await ctx.store.getPublished(id);
-  const responses = await ctx.store.listResponses(id, { status: st ?? ["complete"] });
+  const responses = await visibleResponses(ctx, id, (await ctx.store.getPublished(id)).survey, await ctx.store.listResponses(id, { status: st ?? ["complete"] }), { aggregate: true });
   return { survey, version, responses };
 }
 
@@ -74,6 +74,7 @@ export function analyticsTools(ctx: Ctx) {
       description: "The open-text answers of a question (newest first, with response ids) and its most frequent words, on the filtered base. Use search to find answers containing a word.",
       input: z.object({ surveyId, questionId: Id, filters, status, search: z.string().optional(), limit: z.number().int().min(1).max(1000).optional().describe("Default 100.") }),
       readOnly: true,
+      personal: true,
       handler: async ({ surveyId, questionId, filters: f, status: st, search, limit }) => {
         const { survey, responses } = await load(ctx, surveyId, st);
         const a = wrap(() => analyze(survey, responses, [questionId], { ...(f ? { filters: f } : {}), texts: 100_000 })).questions[0];

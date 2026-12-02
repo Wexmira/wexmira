@@ -43,7 +43,7 @@ import {
 import { dashboardData } from "@wexmira/exports";
 import { PdfUnavailable, renderDashboard, webBuildReady } from "@wexmira/pdf";
 import { StoreError, type ResponseStatus } from "@wexmira/db";
-import { edit, ToolError, type Ctx } from "../context.js";
+import { edit, ToolError, type Ctx, visibleResponses } from "../context.js";
 import { tool } from "../registry.js";
 
 const surveyId = Id.describe("Survey id.");
@@ -104,7 +104,7 @@ export async function dashboardPayload(ctx: Ctx, a: PayloadArgs): Promise<Dashbo
   const status = a.status ?? (d.status as ResponseStatus[] | undefined) ?? ["complete"];
   const f = a.filters ?? d.filters ?? [];
   if (a.language && !(live.survey.languages ?? [defaultLanguage(live.survey)]).includes(a.language)) throw new ToolError(`The survey has no '${a.language}' texts.`);
-  const responses = await ctx.store.listResponses(a.surveyId, { status });
+  const responses = await visibleResponses(ctx, a.surveyId, live.survey, await ctx.store.listResponses(a.surveyId, { status }), { aggregate: true });
   const counts = await ctx.store.responseCounts(a.surveyId);
   const data = wrap(() => dashboardData(live.survey, responses, layout, { filters: f, counts, ...(a.language ? { language: a.language } : {}) }));
   return { surveyId: a.surveyId, surveyTitle: titleOf(live.survey), version: live.version, dashboard: { id: d.id, name: d.name }, layout, data, filters: f, status, generatedAt: new Date().toISOString() };
