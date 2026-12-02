@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useParams } from "react-router";
 import { ApiError, errorText, tool, type EditResult, type SurveyDetail as Detail } from "../api";
 import { useCan } from "../auth";
@@ -48,8 +48,15 @@ export function SurveyDetail() {
   const [past, setPast] = useState<Survey[]>([]);
   const [future, setFuture] = useState<Survey[]>([]);
 
+  // The newest revision this page knows of, and a queue that runs edits one after another: an edit made while the
+  // previous one is still saving (type, then import a file at once) must not send the old revision and get a 409.
+  const revision = useRef<number | undefined>(undefined);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+
   const reload = useCallback(async () => {
-    setDetail(await tool<Detail>("get_survey", { surveyId: id }));
+    const d = await tool<Detail>("get_survey", { surveyId: id });
+    revision.current = d.revision;
+    setDetail(d);
   }, [id]);
 
   useEffect(() => {
@@ -57,23 +64,29 @@ export function SurveyDetail() {
   }, [reload]);
 
   const call = useCallback(
-    async (name: string, args: Record<string, unknown>) => {
-      setError("");
-      try {
-        await tool<EditResult>(name, { surveyId: id, expectedRevision: detail?.revision, ...args });
-        await reload();
-        return true;
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 409) {
+    (name: string, args: Record<string, unknown>) => {
+      const run = async () => {
+        setError("");
+        try {
+          const r = await tool<EditResult>(name, { surveyId: id, expectedRevision: revision.current, ...args });
+          if (typeof r?.revision === "number") revision.current = r.revision;
           await reload();
-          setPast([]);
-          setFuture([]);
-          setError("Someone else changed this survey (perhaps an agent over MCP). It has been reloaded; please make your change again.");
-        } else setError(errorText(e));
-        return false;
-      }
+          return true;
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 409) {
+            await reload().catch(() => {});
+            setPast([]);
+            setFuture([]);
+            setError("Someone else changed this survey (perhaps an agent over MCP). It has been reloaded; please make your change again.");
+          } else setError(errorText(e));
+          return false;
+        }
+      };
+      const next = queue.current.then(run);
+      queue.current = next;
+      return next;
     },
-    [id, detail?.revision, reload],
+    [id, reload],
   );
 
   const edit = useCallback(
