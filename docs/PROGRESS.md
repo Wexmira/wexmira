@@ -336,6 +336,27 @@ QA's `qa-layout-ui.test.mjs`, `qa-admin-versions.test.mjs` and `qa-admin-version
 
 **Checked:** `npm test` 194 (193 pass, 1 skipped: engines need Docker); `npm run test:ui` 58/58; QA suites 141/141 (12 files); fresh-install check from a clean clone (see the release notes). Tag `v0.2.0`.
 
+## 3 Dec 2026: GDPR (Dinuka: "GDPR compliant: consent, data subject rights, retention, erasure, export, audit, DPA support")
+
+Built from Scout's research brief (23 MUST + 13 SHOULD items). Plain guide: [GDPR.md](GDPR.md); templates: [compliance/](compliance/README.md). Software can't make an organisation compliant; this is not legal advice.
+
+- **Schema**: survey `privacy` block (notice, controllers, purposes with Art. 6 basis, consent items, collection: IP/user agent/timestamps/device storage, retention, audience, Art. 9 condition, receipts, DPIA status), question `dataClass`, `privacy.ts` (en/si/ta detector, `privacyProblems`, `redactResponse`, `noticeText`, `addAgeGate`, `dpiaScreening`), ResponseInput `consents`.
+- **Database** (migration 8, all engines): consent records, subject requests, erasure ledger, keyed-hash suppressions, breaches, retention runs, export files, data flows, survey access; responses restricted/ip/user agent/receipt/subject hash/sealed answers; users personal-data access, privacy officer, TOTP; audit hash chain. `privacy.ts` (finder, copy, erasure, restriction, objection, rectification, consent withdrawal, ledger replay), `retention.ts` (rules, purge, backups), `compliance.ts` (breaches, flows, alerts, RoPA, DPIA, checklist, survey access), `totp.ts`.
+- **MCP**: 47 tools (190 total); `personal` tools are audited on every call with the client name; `privacy` tools need an admin or privacy officer; agents see redacted personal data by default (`privacy.mcpPersonalData`).
+- **API/web**: HTTPS required off this machine, HSTS, strict CSP on respondent pages, 2FA, personal-data permission, privacy officers, per-survey access, receipts (`/p/<receipt>`), notice page (`/p/notice/<survey>`), parental consent (`/pc/<token>`), Privacy tab, Privacy centre (`/privacy`).
+- **Publishing**: surveys that collect personal data need a privacy notice (and more, see `privacy_check`); `privacy.publishCheck = warn` relaxes it.
+- Tests: `npm test` 244 (243 pass, 1 skipped as before; new: schema 6, store 11, MCP 5, API 9), `npm run test:ui` 65 (new `privacy.test.mjs` 4).
+
+QA chunk 24 (GDPR):
+1. Privacy tab and `privacy_check`: every error and warning, publishing refused and allowed, en/si/ta keyword suggestions, explicit data classes.
+2. Respondent page: notice, consent boxes (never pre-ticked, required ones block Start, server refuses without them), Privacy link, receipt page (view, JSON/CSV, withdraw, correction request, delete), no cookies, no third-party requests (CSP), `deviceStorage: false`.
+3. Anonymous vs identified: stored rows (no IP/user agent/contact in anonymous mode), truncated IP, day timestamps, encryption at rest (`privacy.encryptAnswers`).
+4. Requests: deadlines (31 Jan -> 28 Feb, complaints 30 days, extension), finder completeness (contacts, lists, responses by email answer, queue, links, consents, suppressions, audit, export files), copies, rectify, restrict (left out of exports/results/mail/agents), objection, withdraw, erase (check every table and the SQLite file), restore an older backup and confirm the person stays erased.
+5. Retention: dry run vs run, legal holds, per-survey vs instance rules, anonymise vs delete, export files, mail bodies, IP clearing.
+6. Roles: viewer redaction in UI/API/exports/PDF, per-user personal-data setting, privacy officer (privacy centre and privacy settings only), per-survey access lists, token personal-data level and survey scopes, MCP over HTTP with a non-admin token.
+7. Security: 2FA setup, sign-in, recovery codes, enforcement for admins, reset by an admin; HTTPS refusal from another machine; audit chain (`npm run audit:verify`), alerts; `npm run secrets:rotate`.
+8. Records: RoPA, DPIA draft, data flows and sub-processor register, breach register and letters, checklist; MCP versions of all of these.
+
 ## Next: M2 (rest of the respondent runner)
 
 Full WCAG 2.2 AA audit (contrast, skip link and dashboard tabs done in 0.2.0), file uploads (`upload_file`, using the Storage settings), Hono, choices from REST URLs, input masks, early quota exit in the runner; fillable AcroForm PDFs; then M4's SPSS syntax file and missing values.
@@ -367,3 +388,4 @@ Each chunk can be tested on its own through the MCP server (`npm run mcp`, tools
 21. **Look and design** (pictures, backgrounds, themes, welcome/end/closed pages, screenshots): QA chunk 21 in the survey look entry above.
 22. **Dashboard layouts** (grid editor, containers, screen sizes, layout MCP tools, read-only links, dashboard PDF): QA chunk 22 in the dashboard layouts entry above.
 23. **Web app design** (design system, light/dark mode, app shell, quick search, empty states, skeletons, toasts, responsive layouts, default survey look): QA chunk 23 in the web app redesign entry above.
+24. **GDPR** (privacy tab and check, consent and receipts, anonymous mode, requests and erasure, retention and backups, roles and redaction, 2FA and transport, records): QA chunk 24 in the GDPR entry above.
