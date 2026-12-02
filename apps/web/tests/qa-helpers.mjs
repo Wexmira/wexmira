@@ -1,10 +1,10 @@
 // Shared helpers for the QA web tests: start the real server on a temp SQLite file, tiny cookie-keeping client.
-import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnServer } from "./server-start.mjs";
 
 export const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -18,17 +18,8 @@ const freePort = () =>
 
 export async function startServer(extraEnv = {}) {
   const dir = mkdtempSync(join(tmpdir(), "wx-qa-"));
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["--experimental-sqlite", "--no-warnings", join(root, "apps/api/dist/server.js")], {
-    env: { ...process.env, PORT: String(port), WEXMIRA_DB_URL: `sqlite:${join(dir, "qa.db")}`, WEXMIRA_BASE_URL: base, WEXMIRA_SECRET: "", ...extraEnv },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  await new Promise((ok, fail) => {
-    const t = setTimeout(() => fail(new Error("server did not start")), 20_000);
-    server.stdout.on("data", (d) => String(d).includes("Wexmira on") && (clearTimeout(t), ok()));
-    server.on("exit", (code) => fail(new Error(`server exited ${code}`)));
-  });
+  // Waits up to WEXMIRA_TEST_START_MS (default 90 s) and retries once on a new port (busy machine).
+  const { server, base } = await spawnServer(`sqlite:${join(dir, "qa.db")}`, extraEnv);
   const stop = async () => {
     if (server.exitCode === null) await new Promise((ok) => (server.once("exit", ok), server.kill()));
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

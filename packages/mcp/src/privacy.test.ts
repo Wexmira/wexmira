@@ -109,8 +109,10 @@ test("agents get redacted responses by default; every personal read is audited w
   const stats = await call<{ responses: number }>("response_stats", { surveyId: "clinic" });
   assert.equal(stats.responses, 1, "aggregates still work");
   const log = await call<{ entries: { actor: string; detail: { tool: string; access: string } }[] }>("list_audit_log", { action: "read_personal_data" });
-  assert.equal(log.entries[0]!.actor, "mcp:gdpr-agent/2");
-  assert.deepEqual(log.entries[0]!.detail, { tool: "list_responses", access: "redacted" });
+  // Reading the audit log is itself a personal-data read (newest first), then the list_responses call.
+  assert.deepEqual(log.entries[0]!.detail, { tool: "list_audit_log", access: "redacted" });
+  assert.equal(log.entries[1]!.actor, "mcp:gdpr-agent/2");
+  assert.deepEqual(log.entries[1]!.detail, { tool: "list_responses", access: "redacted" });
   await call("update_settings", { settings: { "privacy.mcpPersonalData": "full" } });
   await new Promise((r) => setTimeout(r, 2100)); // the settings cache lives 2 s
   const full = await call<{ answers: Record<string, unknown> }[]>("list_responses", { surveyId: "clinic" });

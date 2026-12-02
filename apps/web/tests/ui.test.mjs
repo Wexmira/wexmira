@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { spawnServer } from "./server-start.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const example = JSON.parse(readFileSync(join(root, "packages/schema/examples/cx-nps.json"), "utf8"));
@@ -64,17 +65,7 @@ const inPage = (method, path, body) =>
 
 before(async () => {
   if (skip) return;
-  const port = await freePort();
-  base = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, ["--experimental-sqlite", "--no-warnings", join(root, "apps/api/dist/server.js")], {
-    env: { ...process.env, PORT: String(port), WEXMIRA_DB_URL: `sqlite:${join(dir, "ui.db")}`, WEXMIRA_BASE_URL: base, WEXMIRA_SECRET: "" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  await new Promise((ok, fail) => {
-    const t = setTimeout(() => fail(new Error("server did not start")), 20_000);
-    server.stdout.on("data", (d) => String(d).includes("Wexmira on") && (clearTimeout(t), ok()));
-    server.on("exit", (code) => fail(new Error(`server exited ${code}`)));
-  });
+  ({ server, base } = await spawnServer(`sqlite:${join(dir, "ui.db")}`));
   const { chromium } = await import("playwright-core");
   browser = await chromium.launch({ executablePath: browserPath, headless: true });
   page = await browser.newPage({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: shots ? 1.5 : 1 });

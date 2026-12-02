@@ -275,7 +275,7 @@ test("email management: accounts over real SMTP, contacts and lists, campaigns, 
     assert.deepEqual([pass.sent, pass.failed], [1, 1]);
     assert.equal(sink.messages.at(-1)!.headers.subject, "Ann, a quick one?");
     const q = await call<{ stats: Record<string, number>; rows: { id: string; to: string; status: string; attempts: number; lastError: string }[] }>("email_queue_status", { campaignId: camp.campaignId, list: "all" });
-    const later = q.rows.find((r) => r.to === "later@example.com")!;
+    const later = q.rows.find((r) => r.to === "l***@e***.com")!;
     assert.deepEqual([later.status, later.attempts], ["queued", 1], "451 waits for a retry");
     assert.match(later.lastError, /451/);
     await call("cancel_email", { queueId: later.id });

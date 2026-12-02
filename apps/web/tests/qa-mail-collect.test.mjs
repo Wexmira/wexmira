@@ -26,8 +26,11 @@ before(async () => {
   base = s.base;
   admin = client(base);
   await admin("POST", "/api/auth/setup", { email: "a@x.com", password: "admin-pass-1" });
-  for (const [email, role] of [["e@x.com", "editor"], ["v@x.com", "viewer"]])
-    await fetch(base + "/api/users", { method: "POST", headers: { authorization: "Bearer k", "content-type": "application/json" }, body: JSON.stringify({ email, role, password: "password-123" }) });
+  for (const [email, role] of [["e@x.com", "editor"], ["v@x.com", "viewer"]]) {
+    const u = await (await fetch(base + "/api/users", { method: "POST", headers: { authorization: "Bearer k", "content-type": "application/json" }, body: JSON.stringify({ email, role, password: "password-123" }) })).json();
+    // Editors are redacted by default (3 Dec 2026); this CX editor runs campaigns, so the admin gives full access.
+    if (role === "editor") await fetch(base + `/api/users/${u.id}`, { method: "PATCH", headers: { authorization: "Bearer k", "content-type": "application/json" }, body: JSON.stringify({ personalData: "full" }) });
+  }
   editor = client(base); await editor("POST", "/api/auth/login", { email: "e@x.com", password: "password-123" });
   viewer = client(base); await viewer("POST", "/api/auth/login", { email: "v@x.com", password: "password-123" });
 });
@@ -107,7 +110,7 @@ test("campaign: draft errors, preview, send, queue, invitation headers, unique l
     tokens[m.to[0]] = tokenOf(m);
   }
   assert.equal(new Set(Object.values(tokens)).size, 4, "links not unique: " + JSON.stringify(tokens));
-  const q = await ok(viewer, "email_queue_status", { campaignId, list: "all" });
+  const q = await ok(admin, "email_queue_status", { campaignId, list: "all" });
   assert.equal(q.stats.sent, 4, JSON.stringify(q.stats));
 });
 
@@ -120,7 +123,7 @@ test("unsubscribe: GET page, POST one-click, suppression, no further mail, remin
   assert.equal(p.status, 200);
   assert.equal((await fetch(url, { method: "POST" })).status, 200, "idempotent");
   assert.equal((await fetch(base + "/u/doesnotexist")).status, 404);
-  assert.match(JSON.stringify(await ok(viewer, "list_suppressions")), /nimal@example.test/);
+  assert.match(JSON.stringify(await ok(admin, "list_suppressions")), /nimal@example.test/);
   assert.equal((await T(editor, "unsuppress_email", { email: "nimal@example.test" })).status, 403);
   const un = await T(admin, "unsuppress_email", { email: "nimal@example.test" });
   console.log("unsuppress unsubscribed:", un.status, JSON.stringify(un.body));
@@ -150,17 +153,17 @@ test("queue: 451 retries with backoff, 550 bounces+suppresses, pause/cancel/retr
   await ok(editor, "control_campaign", { campaignId: c, action: "resume" });
   await ok(admin, "process_email_queue");
   await sleep(500);
-  const st = await ok(viewer, "email_queue_status", { campaignId: c, list: "all" });
+  const st = await ok(admin, "email_queue_status", { campaignId: c, list: "all" });
   console.log("queue after:", JSON.stringify(st));
   const row = (to) => st.rows.find((r) => r.to === to);
   assert.equal(row("ok2@example.test").status, "sent");
   assert.equal(row("soft@example.test").status, "queued"); assert.equal(row("soft@example.test").attempts, 1);
   assert.ok(Date.parse(row("soft@example.test").nextAttemptAt) - Date.now() > 30_000, "backoff ~1 min");
   assert.equal(row("hard@example.test").status, "failed");
-  assert.match(JSON.stringify(await ok(viewer, "list_suppressions")), /hard@example.test/);
+  assert.match(JSON.stringify(await ok(admin, "list_suppressions")), /hard@example.test/);
   assert.equal((await T(viewer, "cancel_email", { queueId: row("soft@example.test").id })).status, 403);
   await ok(editor, "cancel_email", { queueId: row("soft@example.test").id });
-  assert.equal((await ok(viewer, "email_queue_status", { campaignId: c, list: "cancelled" })).rows.length, 1);
+  assert.equal((await ok(admin, "email_queue_status", { campaignId: c, list: "cancelled" })).rows.length, 1);
   const rf = await T(editor, "retry_failed_emails", { campaignId: c });
   console.log("retry:", rf.status, JSON.stringify(rf.body));
   await ok(editor, "control_campaign", { campaignId: c, action: "cancel" });
@@ -215,7 +218,7 @@ test("collection via invitation links: single use, required identification, anon
   assert.ok(r.status >= 400, "single-use token accepted twice");
   await survey("other");
   r = await fetch(`${base}/api/public/surveys/other?t=${t}`); assert.equal(r.status, 200);
-  const q = await ok(viewer, "email_queue_status", { campaignId, list: "all" });
+  const q = await ok(admin, "email_queue_status", { campaignId, list: "all" });
   assert.ok(q.rows.find((x) => x.to === "kamal@example.test").respondedAt, "responded not tracked");
   await ok(editor, "set_collection_settings", { surveyId: id, identification: "anonymous" });
   const rs = await ok(viewer, "list_responses", { surveyId: id });
@@ -254,7 +257,7 @@ test("anonymous identification: response keeps no contact/invite link but invita
   const list = rs.responses ?? rs;
   assert.equal(list.length, 1);
   assert.ok(!list[0].contactId && !list[0].inviteId, "anonymous response kept contact/invite: " + JSON.stringify(list[0]));
-  const pls = await ok(viewer, "list_personal_links", { surveyId: id });
+  const pls = await ok(admin, "list_personal_links", { surveyId: id });
   assert.ok(pls.links.find((x) => x.email === "sunil@example.test").respondedAt, "link not marked used");
   assert.equal((await fetch(`${base}/api/public/surveys/${id}?t=${tok}`)).status, 409);
 });
@@ -303,7 +306,7 @@ test("daily limit on a mail account holds back the rest of the queue", async () 
   const c = (await ok(editor, "create_campaign", { surveyId: invSurvey, listId: l4, accountId: acc, subject: "lim", bodyHtml: "{{survey_link}}" })).campaignId;
   await ok(editor, "send_campaign", { campaignId: c, confirm: true });
   for (let i = 0; i < 4; i++) { await ok(admin, "process_email_queue"); await sleep(300); }
-  const st = await ok(viewer, "email_queue_status", { campaignId: c });
+  const st = await ok(admin, "email_queue_status", { campaignId: c });
   console.log("daily-limit stats", JSON.stringify(st.stats));
   assert.equal(st.stats.sent, 1, "dailyLimit 1 should send exactly 1");
 });

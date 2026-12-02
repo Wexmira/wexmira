@@ -198,7 +198,7 @@ test("per-survey access: a survey with an access list is hidden from users not o
   const officerId = users.find((u) => u.email === "officer@example.com")!.id;
   assert.equal((await admin("POST", "/api/tools/set_survey_access", { surveyId: "kids", userId: officerId, access: "edit" })).status, 200);
   assert.equal((await viewer("GET", "/api/surveys/kids")).status, 403);
-  assert.equal((await viewer("POST", "/api/tools/get_survey", { surveyId: "kids" })).status, 400);
+  assert.equal((await viewer("POST", "/api/tools/get_survey", { surveyId: "kids" })).status, 403);
   assert.deepEqual(((await viewer("POST", "/api/tools/list_surveys", {})).body as { id: string }[]).map((s) => s.id), []);
   assert.equal((await officer("GET", "/api/surveys/kids")).status, 200);
   await admin("POST", "/api/tools/set_survey_access", { surveyId: "kids", userId: officerId, access: null });

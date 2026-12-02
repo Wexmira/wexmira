@@ -22,6 +22,8 @@ before(async () => {
   for (const [email, role] of [["ed@example.com", "editor"], ["vw@example.com", "viewer"]]) {
     const r = await ui.inPage("POST", "/api/users", { email, role, password: "password-123" });
     assert.equal(r.status, 201);
+    // Editors are redacted by default (3 Dec 2026); this CX editor runs campaigns, so the admin gives full access.
+    if (role === "editor") assert.equal((await ui.inPage("PATCH", `/api/users/${r.body.id}`, { personalData: "full" })).status, 200);
   }
   await okTool("create_survey", { title: "UI QA", id: "uq" });
   await okTool("add_page", { surveyId: "uq", page: { id: "pa", questions: [{ id: "q1", type: "single_choice", title: "ඔබ කැමතිද?", required: true, options: [{ id: "y", label: "ඔව්" }, { id: "n", label: "නැහැ" }] }] } });
