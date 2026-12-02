@@ -158,13 +158,26 @@ Saved dashboards (**Dashboard** tab › View) are laid out on a grid that people
 - **PDF and read-only links**: **PDF** downloads the dashboard drawn with its layout (headless Chrome, landscape A4). **Share** makes a read-only link (`/share/d/wxd_…`, label, optional expiry, view count, revoke) that shows the dashboard and its PDF without an account. Only a hash of the link is stored.
 - **MCP** (`get_dashboard_layout` gives the definition plus a text picture of the grid; `add_widget`, `add_container`, `set_widget_size`, `move_widget`, `update_layout_item`, `duplicate_layout_item`, `remove_layout_item`, `set_layout_options`, `set_dashboard_layout`, `dashboard_data`, `preview_dashboard_screenshot` (a PNG at desktop, tablet or phone width), `export_dashboard_pdf`, `share_dashboard`, `list_dashboard_shares`, `revoke_dashboard_share`) and **REST** (`/api/surveys/:id/dashboards/:did/layout|data|pdf|preview.png|shares`, public `/api/share/dashboards/:token`). `npm run dashboard:demo` lays out a sample dashboard with these tools and renders it.
 
+### Privacy and GDPR
+
+Wexmira is **built for GDPR compliance**: safe defaults and tools for the duties, not a guarantee. Software alone can't make an organisation compliant and none of this is legal advice; read **[docs/GDPR.md](docs/GDPR.md)** and the templates in **[docs/compliance/](docs/compliance/README.md)** (data processing agreement, privacy policy, notices in en/si/ta, request and breach runbooks, retention guide, hardening, TOMs).
+
+- **Per survey** (Privacy tab, or MCP `set_privacy_notice`, `set_consent_items`, `set_data_class`, `set_privacy_collection`, `set_retention_policy`, `privacy_check`): a privacy notice on the welcome page and behind a *Privacy* link on every page; granular, never pre-ticked consent checkboxes whose decisions are stored with the notice version and a SHA-256 of the exact text; a data class per question (personal, special, criminal) with a sensitive-topic detector in English, Sinhala and Tamil; anonymous collection by default (no contact, IP or user agent), opt-in truncated IP; retention rules; age gate and parental consent; DPIA screening. Publishing is **refused** while the privacy check has errors (e.g. personal data without a notice).
+- **For respondents**: no cookies, no analytics and no third-party requests (strict content security policy, bundled fonts); a **privacy receipt** link at the end to see, download (JSON/CSV), correct, withdraw consent or delete their answers.
+- **Privacy centre** (sidebar *Privacy*, for admins and privacy officers): a checklist of what is configured and missing, alerts, **requests from people** with the one-month deadline (find everything about a person, JSON/CSV/HTML copy, rectify, restrict, object, withdraw consent, erase with a cascade through answers, emails, links, contacts, audit details and cached exports, kept erased after backup restores by an erasure ledger), consent records, retention dry run and daily purge, **encrypted rotated backups**, the **breach register** with its 72-hour clock and letter drafts, **data flows** and the sub-processor register, the generated **Art. 30 record** and DPIA drafts.
+- **Security**: HTTPS required off this machine, HSTS, TLS to mail servers, **two-factor sign-in** (enforceable for admins), a **personal-data permission** per user and token (viewers see redacted responses and exports), privacy officers, per-survey access, optional **encryption of answers at rest**, `npm run secrets:rotate`, and a **hash-chained audit log** of changes *and reads* of personal data (`npm run audit:verify`).
+- **AI agents**: data an agent reads goes to its model provider, so MCP clients get **redacted** personal data by default (`privacy.mcpPersonalData`), and every read is audited with the agent's name. 47 privacy tools let agents do all of the above.
+
+Screenshots: [Privacy tab](docs/screenshots/web-privacy-tab.png) · [consent on the welcome page](docs/screenshots/web-privacy-respondent-consent.png) · [privacy receipt](docs/screenshots/web-privacy-receipt.png) · [checklist](docs/screenshots/web-privacy-checklist.png) · [requests](docs/screenshots/web-privacy-requests.png) · [retention and backups](docs/screenshots/web-privacy-retention.png) · [breaches](docs/screenshots/web-privacy-breaches.png) · [data flows](docs/screenshots/web-privacy-flows.png) · [records](docs/screenshots/web-privacy-records.png) · [two-factor sign-in](docs/screenshots/web-privacy-2fa-signin.png).
+
 ### Roles
 
 | Role | Can |
 |---|---|
-| viewer | see surveys, logic, quotas, preview, versions, responses, results; download exports |
+| viewer | see surveys, logic, quotas, preview, versions, responses (personal data redacted unless granted), results; download exports (redacted) |
 | editor | everything a viewer can, plus design, save drafts, publish, switch or restore versions, unpublish, open/close, archive, duplicate, delete responses, email campaigns |
 | admin | everything, plus the Admin dashboard (settings, database, tokens, audit log), users, mail accounts and deleting surveys |
+| privacy officer (a flag on any user) | the Privacy centre: requests, consent records, retention, backups, breaches, data flows, records and privacy settings |
 
 The UI has no survey logic of its own: every action is a call to `/api/tools/<name>`, which runs the **MCP server's tool handlers** (same input checks, same edit operations, same results), and the preview runs the shared engine in the browser. So anything done in the UI can be done by an agent over MCP and the other way round; both use revision checks, so an agent's edit and a UI edit never overwrite each other silently. For UI development: `npm run dev:api` and `npm run dev:web` (Vite on :5173).
 
@@ -288,7 +301,7 @@ The terminal pictures are the commands' real output, rendered unchanged into a t
 
 ## Scripts
 
-`npm start` · `npm run build` · `npm run build:web` · `npm test` · `npm run test:ui` · `npm run screenshots` · `npm run screenshots:themes` · `npm run look:demo` · `npm run dashboard:demo` · `npm run dev:web` · `npm run test:engines` · `npm run db:check` · `npm run db:copy` · `npm run validate -- file.json` · `npm run schema:json` · `npm run docs:tools` · `npm run sample:exports`
+`npm start` · `npm run audit:verify` · `npm run secrets:rotate` · `npm run build` · `npm run build:web` · `npm test` · `npm run test:ui` · `npm run screenshots` · `npm run screenshots:themes` · `npm run look:demo` · `npm run dashboard:demo` · `npm run dev:web` · `npm run test:engines` · `npm run db:check` · `npm run db:copy` · `npm run validate -- file.json` · `npm run schema:json` · `npm run docs:tools` · `npm run sample:exports`
 
 ## Licence
 

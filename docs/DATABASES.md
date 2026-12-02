@@ -87,3 +87,7 @@ docker compose -f docker/test-dbs.compose.yml down -v --rmi all   # also delete 
 ```
 
 The images take about 4.4 GB (SQL Server alone 2.2 GB). `npm test` always runs the same storage suite on SQLite.
+
+## Privacy notes per engine
+
+GDPR does not prefer one engine. What matters is where the database and its backups run, who runs it (a managed database is a processor), TLS on the connection and encryption of the disk, and how long deleted rows linger in the engine's own files and logs (SQLite free pages and WAL, PostgreSQL dead tuples and WAL archives, MySQL/MariaDB binary logs, SQL Server log backups, managed snapshots). Wexmira turns on SQLite secure delete and compacts the file after erasures; for the others see the table in [GDPR.md](GDPR.md#deleted-data-inside-the-database).
