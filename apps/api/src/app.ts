@@ -27,16 +27,17 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
-import { StoreError, type ResponseStatus, type Store, type UserRole, type UserRow } from "@wexmira/db";
+import { roleAccess, StoreError, surveyAccessChecker, type PersonalAccess, type ResponseStatus, type Store, type UserRole, type UserRow } from "@wexmira/db";
 import { ResponseInput } from "@wexmira/schema";
 import { toCsv, toSav, toXlsx } from "@wexmira/exports";
-import { exportData, handleMcpHttp, makePdf, PdfArgs, ToolError, type ExportArgs } from "@wexmira/mcp";
+import { exportData, handleMcpHttp, makePdf, PdfArgs, ToolError, visibleResponses, type ExportArgs } from "@wexmira/mcp";
 import type { Secrets } from "@wexmira/db";
 import { adminRoutes } from "./admin.js";
 import { versionRoutes } from "./versions.js";
 import { lookRoutes } from "./look.js";
 import { dashboardRoutes } from "./dashboards.js";
 import { toolRole, webRoutes } from "./web.js";
+import { privacyRoutes } from "./privacy.js";
 
 export interface AppOptions {
   store: Store;
@@ -51,6 +52,10 @@ export interface AppOptions {
   secrets?: Secrets;
   /** Environment shown on the database page (default process.env). */
   env?: Record<string, string | undefined>;
+  /** Serve plain HTTP to other machines (default: only with WEXMIRA_ALLOW_HTTP=1; loopback is always allowed). */
+  allowHttp?: boolean;
+  /** Trust X-Forwarded-Proto / X-Forwarded-For from a TLS proxy in front (WEXMIRA_TRUST_PROXY=1). */
+  trustProxy?: boolean;
 }
 
 /** The caller of a request: a signed-in web user, or the API key (acts as admin). */
@@ -59,11 +64,17 @@ export interface Caller {
   role: UserRole;
   /** For the audit log. */
   actor: string;
+  /** How much personal data the caller sees (user or token setting, else by role: viewers redacted). */
+  personal: PersonalAccess;
+  /** Admin, or a user marked privacy officer: GDPR requests, retention, breaches, records. */
+  privacyOfficer: boolean;
+  /** A token limited to some surveys. */
+  surveyIds: string[] | null;
 }
 
 export type Handler = (req: IncomingMessage, res: ServerResponse, params: string[], url: URL, caller: Caller | null) => Promise<void> | void;
-/** false: public. "key": API key only. A role: a signed-in user with at least that role, or the API key. */
-export type Access = false | "key" | UserRole;
+/** false: public. "key": API key only. A role: a signed-in user with at least that role, or the API key. "privacy": admins and privacy officers. */
+export type Access = false | "key" | UserRole | "privacy";
 export type Route = (method: string, path: string, h: Handler, access?: Access) => void;
 
 export const ROLE_RANK: Record<UserRole, number> = { viewer: 1, editor: 2, admin: 3 };
@@ -146,6 +157,7 @@ export function createApp(opts: AppOptions) {
   versionRoutes(route, store);
   lookRoutes(route, opts);
   dashboardRoutes(route, opts);
+  privacyRoutes(route, opts);
 
   const authorised = (req: IncomingMessage) => {
     if (!apiKey) return false;
@@ -199,6 +211,7 @@ export function createApp(opts: AppOptions) {
     const input = ResponseInput.safeParse(rest);
     if (!input.success) throw new HttpError(400, "Invalid response", input.error.issues);
     const invite = await inviteContext(id!, typeof token === "string" ? token : null);
+    const ua = req.headers["user-agent"];
     const r = await store.submitResponse(
       id!,
       { ...input.data, hidden: { ...(input.data.hidden ?? {}), ...(invite?.hidden ?? {}) } },
@@ -206,10 +219,14 @@ export function createApp(opts: AppOptions) {
         ...(typeof responseId === "string" ? { responseId } : {}),
         ...(invite?.contact ? { contactId: invite.contact.id } : {}),
         ...(invite ? { inviteId: invite.invite.token } : {}),
+        // Kept only when the survey opts in (privacy.collection) and is not anonymous.
+        ip: clientIp(req),
+        ...(typeof ua === "string" ? { userAgent: ua } : {}),
+        source: "web",
       },
     );
     if (r.issues.length) throw new HttpError(422, "Some answers need attention", r.issues);
-    send(res, 200, { responseId: r.response!.id, status: r.response!.status, ending: r.response!.ending });
+    send(res, 200, { responseId: r.response!.id, status: r.response!.status, ending: r.response!.ending, ...(r.receipt ? { receipt: r.receipt, receiptUrl: `/p/${r.receipt}` } : {}) });
   });
 
   route("GET", "/u/:token", async (_q, res, [token]) => {
@@ -252,16 +269,19 @@ export function createApp(opts: AppOptions) {
   route(
     "GET",
     "/api/surveys/:id/responses",
-    async (_q, res, [id], url) => {
+    async (_q, res, [id], url, caller) => {
       const versions = versionList(url.searchParams.get("version"));
-      send(res, 200, await store.listResponses(id!, { status: (url.searchParams.get("status")?.split(",") ?? ["complete"]) as ResponseStatus[], ...(versions ? { versions } : {}) }));
+      const rows = await store.listResponses(id!, { status: (url.searchParams.get("status")?.split(",") ?? ["complete"]) as ResponseStatus[], ...(versions ? { versions } : {}) });
+      const survey = rows.length ? (await store.getPublished(id!).catch(() => store.getDraft(id!))).survey : null;
+      await store.audit(caller!.actor, "read_personal_data", id, { route: "responses", rows: rows.length, access: caller!.personal });
+      send(res, 200, survey ? await visibleResponses({ store, baseUrl: "", exportDir: "", personalData: caller!.personal }, id!, survey, rows) : rows);
     },
     "viewer",
   );
   route(
     "GET",
     "/api/surveys/:id/export",
-    async (_q, res, [id], url) => {
+    async (_q, res, [id], url, caller) => {
       const p = url.searchParams;
       const format = p.get("format") ?? "csv";
       if (!["csv", "xlsx", "sav"].includes(format)) throw new HttpError(400, "format must be csv, xlsx or sav");
@@ -287,15 +307,19 @@ export function createApp(opts: AppOptions) {
         language: p.get("language") || undefined,
         questions: list("questions"),
         meta: p.get("meta") === "0" ? false : undefined,
+        excludePersonal: p.get("excludePersonal") === "1" || undefined,
+        pseudonymiseIds: p.get("pseudonymise") === "1" || undefined,
       };
       let data;
       try {
-        data = await exportData({ store, baseUrl: opts.baseUrl ?? "", exportDir: "" }, args, p.get("labels") === "1");
+        data = await exportData({ store, baseUrl: opts.baseUrl ?? "", exportDir: "", personalData: caller!.personal }, args, p.get("labels") === "1");
       } catch (e) {
         if (e instanceof ToolError) throw new HttpError(400, e.message);
         throw e;
       }
       const { survey, responses, opts: x } = data;
+      // Every download is recorded: who, which survey, how many rows, with or without personal data.
+      await store.audit(caller!.actor, "download_export", id, { format, rows: responses.length, personal: data.personal, excludePersonal: !!args.excludePersonal, pseudonymised: !!args.pseudonymiseIds });
       const name = `${id}-${new Date().toISOString().slice(0, 10)}.${format}`;
       res.setHeader("content-disposition", `attachment; filename="${name}"`);
       if (format === "csv") return send(res, 200, toCsv(survey, responses, { ...x, ...(p.get("header") === "labels" ? { header: "labels" as const } : {}) }), "text/csv; charset=utf-8");
@@ -308,7 +332,7 @@ export function createApp(opts: AppOptions) {
   route(
     "GET",
     "/api/surveys/:id/pdf",
-    async (_q, res, [id], url) => {
+    async (_q, res, [id], url, caller) => {
       const p = url.searchParams;
       let filters: unknown;
       try {
@@ -331,7 +355,8 @@ export function createApp(opts: AppOptions) {
       if (!args.success) throw new HttpError(400, "Invalid PDF options", args.error.issues);
       let pdf;
       try {
-        pdf = await makePdf({ store, baseUrl: opts.baseUrl ?? "", exportDir: "" }, args.data);
+        pdf = await makePdf({ store, baseUrl: opts.baseUrl ?? "", exportDir: "", personalData: caller!.personal }, args.data);
+        if (args.data.kind !== "blank") await store.audit(caller!.actor, "export_pdf", id, { kind: args.data.kind, access: caller!.personal });
       } catch (e) {
         if (e instanceof ToolError) throw new HttpError(400, e.message);
         throw e;
@@ -345,12 +370,12 @@ export function createApp(opts: AppOptions) {
   /** Who is calling: the API key from the environment (admin), an API key made in the admin (its role) or the session cookie's user. */
   const callerOf = async (req: IncomingMessage): Promise<Caller | null> => {
     if (req.headers.authorization) {
-      if (authorised(req)) return { user: null, role: "admin", actor: "api" };
+      if (authorised(req)) return { user: null, role: "admin", actor: "api", personal: "full", privacyOfficer: true, surveyIds: null };
       const key = await store.tokenCaller((req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""), "api");
-      return key ? { user: null, role: key.role, actor: `key:${key.name}` } : null;
+      return key ? { user: null, role: key.role, actor: `key:${key.name}`, personal: key.personalData ?? roleAccess(key.role), privacyOfficer: key.role === "admin", surveyIds: key.surveyIds } : null;
     }
     const user = await web.sessionUser(req);
-    return user ? { user, role: user.role, actor: `web:${user.email}` } : null;
+    return user ? { user, role: user.role, actor: `web:${user.email}`, personal: user.personalData ?? roleAccess(user.role), privacyOfficer: user.role === "admin" || user.privacyOfficer, surveyIds: null } : null;
   };
 
   // Remote MCP for coding agents, with an MCP access token (Admin > API keys & MCP tokens).
@@ -362,14 +387,46 @@ export function createApp(opts: AppOptions) {
       throw new HttpError(401, "Send an MCP access token: Authorization: Bearer wxm_...");
     }
     const body = await readJson(req, Math.max(4_000_000, await imageBodyLimit(store)));
-    const ctx = { store, baseUrl: opts.baseUrl ?? "http://localhost:8787", exportDir: (await store.setting<string>("exports.dir")) || "exports", actor: `mcp:${token.name}`, remote: true, ...(opts.webDir ? { webDir: opts.webDir } : {}) };
-    // Tools that write files on this server (export_responses, export_pdf) need an admin token.
-    await handleMcpHttp(ctx, req, res, body, (t) => ROLE_RANK[token.role] >= ROLE_RANK[toolRole(t) ?? "admin"]);
+    const check = await surveyAccessChecker(store, { user: null, surveyIds: token.surveyIds });
+    const ctx = {
+      store,
+      baseUrl: opts.baseUrl ?? "http://localhost:8787",
+      exportDir: (await store.setting<string>("exports.dir")) || "exports",
+      actor: `mcp:${token.name}`,
+      remote: true,
+      // What an agent sees: the token's own setting, else the instance's privacy.mcpPersonalData (default redacted).
+      personalData: token.personalData ?? ((await store.setting<string>("privacy.mcpPersonalData")) as PersonalAccess),
+      privacyAdmin: token.role === "admin",
+      ...(token.surveyIds ? { surveyAccess: check } : {}),
+      ...(opts.webDir ? { webDir: opts.webDir } : {}),
+    };
+    // Tools that write files on this server (export_responses, export_pdf) and GDPR administration need an admin token.
+    await handleMcpHttp(ctx, req, res, body, (t) => ROLE_RANK[token.role] >= ROLE_RANK[t.privacy ? "admin" : (toolRole(t) ?? "admin")]);
   });
   for (const m of ["GET", "DELETE"]) route(m, "/mcp", async (_q, res) => send(res, 405, { error: "This MCP endpoint is stateless: POST JSON-RPC messages" }));
 
+  const env = opts.env ?? process.env;
+  const allowHttp = opts.allowHttp ?? env.WEXMIRA_ALLOW_HTTP === "1";
+  const trustProxy = opts.trustProxy ?? env.WEXMIRA_TRUST_PROXY === "1";
+  const httpsBase = (opts.baseUrl ?? "").startsWith("https://");
+  /** The respondent's address (behind a trusted proxy: the first X-Forwarded-For entry). */
+  function clientIp(req: IncomingMessage): string | undefined {
+    const fwd = trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0]!.trim() : "";
+    return fwd || req.socket.remoteAddress || undefined;
+  }
+  const isLoopback = (a: string | undefined) => !a || a === "::1" || /^(::ffff:)?127\./.test(a);
+  const encrypted = (req: IncomingMessage) => !!(req.socket as { encrypted?: boolean }).encrypted || (trustProxy && /^https$/i.test(String(req.headers["x-forwarded-proto"] ?? "").split(",")[0]!.trim()));
+
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    // Transport security (GDPR Art. 32): other machines only over HTTPS (a TLS proxy in front), unless allowed.
+    if (!allowHttp && !isLoopback(req.socket.remoteAddress) && !encrypted(req) && url.pathname !== "/health") {
+      for await (const _ of req);
+      res.writeHead(403, { "content-type": "text/plain; charset=utf-8", connection: "close" });
+      return res.end("Wexmira serves other machines only over HTTPS: put it behind a TLS proxy (and set WEXMIRA_TRUST_PROXY=1), or set WEXMIRA_ALLOW_HTTP=1 on a trusted network.");
+    }
+    if (httpsBase || encrypted(req)) res.setHeader("strict-transport-security", "max-age=31536000; includeSubDomains");
+    res.setHeader("referrer-policy", "same-origin");
     try {
       for (const r of routes) {
         if (r.method !== req.method) continue;
@@ -378,18 +435,26 @@ export function createApp(opts: AppOptions) {
         let caller: Caller | null = null;
         if (r.access === "key") {
           if (!authorised(req)) throw new HttpError(401, apiKey ? "Bad or missing API key" : "Set WEXMIRA_API_KEY to use the admin API");
-          caller = { user: null, role: "admin", actor: "api" };
+          caller = { user: null, role: "admin", actor: "api", personal: "full", privacyOfficer: true, surveyIds: null };
         } else if (r.access) {
           caller = await callerOf(req);
           if (!caller) throw new HttpError(401, req.headers.authorization ? "Bad API key" : "Sign in first");
-          if (ROLE_RANK[caller.role] < ROLE_RANK[r.access]) throw new HttpError(403, `This needs the ${r.access} role`);
+          if (r.access === "privacy") {
+            if (!caller.privacyOfficer) throw new HttpError(403, "This needs an admin or a privacy officer");
+          } else if (ROLE_RANK[caller.role] < ROLE_RANK[r.access]) throw new HttpError(403, `This needs the ${r.access} role`);
+          // Per-survey access lists and token scopes.
+          const sid = /^\/api\/surveys\/([^/]+)/.exec(url.pathname)?.[1];
+          if (sid && (caller.user || caller.surveyIds)) {
+            const can = await surveyAccessChecker(store, { user: caller.user, surveyIds: caller.surveyIds });
+            if (!can(decodePart(sid), req.method !== "GET")) throw new HttpError(403, "You don't have access to this survey");
+          }
           // Cookie-authenticated writes must be JSON from our own origin (CSRF guard).
           if (caller.user && req.method !== "GET") web.checkSameOrigin(req);
         }
         await r.h(req, res, m.slice(1).map(decodePart), url, caller);
         return;
       }
-      if (req.method === "GET" && opts.webDir && serveStatic(opts.webDir, url.pathname, res)) return;
+      if (req.method === "GET" && opts.webDir && serveStatic(opts.webDir, url.pathname, res, !(await store.setting<boolean>("privacy.allowExternalAssets")))) return;
       throw new HttpError(404, "Not found");
     } catch (e) {
       if (e instanceof HttpError && e.close) res.setHeader("connection", "close");
@@ -415,8 +480,11 @@ const MIME: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
+/** Respondent pages load only from this server: no third-party fonts, pictures or scripts (no IP leaks, no tracking). */
+const RESPONDENT_CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors *";
+
 /** Serve a file from the built web app; unknown paths get index.html (client-side routes). */
-function serveStatic(dir: string, pathname: string, res: ServerResponse): boolean {
+function serveStatic(dir: string, pathname: string, res: ServerResponse, strictRespondent = true): boolean {
   if (pathname.startsWith("/api/")) return false;
   const root = resolve(dir);
   let file = normalize(join(root, decodePart(pathname)));
@@ -429,7 +497,15 @@ function serveStatic(dir: string, pathname: string, res: ServerResponse): boolea
     "cache-control": hashed ? "public, max-age=31536000, immutable" : "no-cache",
     "x-content-type-options": "nosniff",
     // Respondent pages (/s/...) may be embedded in other sites (get_share_links gives the iframe code); the admin app may not.
-    ...(file.endsWith("index.html") ? { "content-security-policy": `default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.bunny.net; font-src 'self' data: https://fonts.gstatic.com https://fonts.bunny.net; frame-ancestors ${pathname.startsWith("/s/") ? "*" : "'none'"}` } : {}),
+    ...(file.endsWith("index.html")
+      ? {
+          "content-security-policy":
+            pathname.startsWith("/s/") && strictRespondent
+              ? RESPONDENT_CSP
+              : `default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.bunny.net; font-src 'self' data: https://fonts.gstatic.com https://fonts.bunny.net; frame-ancestors ${pathname.startsWith("/s/") ? "*" : "'none'"}`,
+          ...(pathname.startsWith("/s/") ? { "referrer-policy": "no-referrer" } : {}),
+        }
+      : {}),
   });
   res.end(readFileSync(file));
   return true;

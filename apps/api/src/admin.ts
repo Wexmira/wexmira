@@ -20,7 +20,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { timingSafeEqual } from "node:crypto";
-import { backupDatabase, copyDatabase, describeDb, MIGRATIONS, restoreDatabase, SETTING_GROUPS, testConnection, USER_ROLES, type SettingGroup, type UserRole } from "@wexmira/db";
+import { backupDatabase, copyDatabase, describeDb, MIGRATIONS, restoreDatabase, SETTING_GROUPS, testConnection, USER_ROLES, type SettingGroup, type UserRole, readBackup } from "@wexmira/db";
 import type { Secrets } from "@wexmira/db";
 import { systemHealth } from "@wexmira/mcp";
 import { HttpError, readJson, send, type AppOptions, type Route } from "./app.js";
@@ -187,7 +187,8 @@ export function adminRoutes(route: Route, opts: AppOptions & { secrets?: Secrets
     "/api/admin/database/restore",
     async (req, res, _p, url, caller) => {
       if (url.searchParams.get("confirm") !== "RESTORE") throw new HttpError(400, "Add ?confirm=RESTORE: every table is replaced by the backup and everyone is signed out");
-      const backup = await readJson(req, 500_000_000);
+      // Plain backups, or encrypted ones (made with this server's WEXMIRA_SECRET).
+      const backup = readBackup((await readJson(req, 500_000_000)) as object, opts.secrets);
       // Keep what is there now, in case the restore was a mistake.
       const dir = resolve(env.WEXMIRA_BACKUP_DIR ?? "backups");
       mkdirSync(dir, { recursive: true });
@@ -241,7 +242,17 @@ export function adminRoutes(route: Route, opts: AppOptions & { secrets?: Secrets
       if (b.kind !== "api" && b.kind !== "mcp") throw new HttpError(400, "kind must be api or mcp");
       if (!USER_ROLES.includes(b.role as UserRole)) throw new HttpError(400, `role must be one of ${USER_ROLES.join(", ")}`);
       if (b.expiresAt !== undefined && b.expiresAt !== null && typeof b.expiresAt !== "string") throw new HttpError(400, "expiresAt must be an ISO date or null");
-      const r = await store.createApiToken({ name: b.name, kind: b.kind, role: b.role as UserRole, expiresAt: (b.expiresAt as string | null | undefined) ?? null, createdBy: caller!.actor });
+      if (b.personalData !== undefined && b.personalData !== null && !["full", "pseudonymised", "redacted"].includes(String(b.personalData))) throw new HttpError(400, "personalData must be full, pseudonymised, redacted or null");
+      if (b.surveyIds !== undefined && b.surveyIds !== null && (!Array.isArray(b.surveyIds) || b.surveyIds.some((x) => typeof x !== "string"))) throw new HttpError(400, "surveyIds must be a list of survey ids");
+      const r = await store.createApiToken({
+        name: b.name,
+        kind: b.kind,
+        role: b.role as UserRole,
+        expiresAt: (b.expiresAt as string | null | undefined) ?? null,
+        createdBy: caller!.actor,
+        personalData: (b.personalData as "full" | "pseudonymised" | "redacted" | null | undefined) ?? null,
+        surveyIds: (b.surveyIds as string[] | null | undefined) ?? null,
+      });
       await store.audit(caller!.actor, "create_token", r.row.name, { kind: r.row.kind, role: r.row.role, prefix: r.row.prefix, expiresAt: r.row.expiresAt });
       send(res, 201, { ...r, mcpUrl: `${(opts.baseUrl ?? "http://localhost:8787").replace(/\/$/, "")}/mcp` });
     },

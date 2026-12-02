@@ -4,7 +4,7 @@
  * WEXMIRA_API_KEY, WEXMIRA_BASE_URL, WEXMIRA_WEB_DIR (built web app; default apps/web/dist).
  * Open the base URL in a browser: the first visit creates the admin account.
  */
-import { dbConfigFromEnv, describeDb, Secrets, Store } from "@wexmira/db";
+import { dailyPrivacyJob, dbConfigFromEnv, describeDb, replayErasureLedger, Secrets, Store } from "@wexmira/db";
 import { MailWorker } from "@wexmira/mail";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -30,10 +30,19 @@ if (env.WEXMIRA_SECRET) {
   console.warn("[api] WEXMIRA_SECRET not set: mail accounts and the email worker are disabled");
 }
 
+// GDPR: anyone erased stays erased even if rows came back (e.g. a database restored outside Wexmira).
+await replayErasureLedger(store).catch((e) => console.error("[api] erasure ledger replay failed:", e));
+// Retention purge and scheduled backups: checked every hour, each runs at most once a day.
+const privacyJob = () => void dailyPrivacyJob(store).catch((e) => console.error("[api] privacy job failed:", e));
+setTimeout(privacyJob, 60_000).unref();
+const privacyTimer = setInterval(privacyJob, 3_600_000);
+privacyTimer.unref();
+
 app.listen(port, () => console.log(`[api] Wexmira on http://localhost:${port} (db: ${describeDb(db)})`));
 
 const shutdown = () => {
   worker?.stop();
+  clearInterval(privacyTimer);
   app.close(() => {
     void store.close().then(() => process.exit(0));
   });

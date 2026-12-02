@@ -15,14 +15,17 @@
  *   DELETE /api/users/:id       admin
  *   GET    /api/tools           the tools and whether the caller's role may use each
  *   POST   /api/tools/:name     run a tool: body = the tool's arguments
+ *   POST   /api/auth/2fa        second sign-in step { ticket, code } (authenticator app or recovery code)
+ *   POST   /api/me/2fa          start two-factor setup -> { secret, uri }; POST /api/me/2fa/confirm { code }; DELETE /api/me/2fa { password }
  *
  * Roles: viewer = read-only tools; editor = designing, publishing, responses
  * and email campaigns; admin = everything, including users, mail accounts and
  * deleting surveys.
  */
 import type { IncomingMessage } from "node:http";
-import { USER_ROLES, type UserRole, type UserRow } from "@wexmira/db";
-import { allTools, ToolError, type Ctx, type ToolDef } from "@wexmira/mcp";
+import { beginTotp, checkSecondFactor, confirmTotp, disableTotp, PERSONAL_ACCESS, roleAccess, surveyAccessChecker, USER_ROLES, type PersonalAccess, type UserRole, type UserRow } from "@wexmira/db";
+import { allTools, beforeTool, ToolError, type Ctx, type ToolDef } from "@wexmira/mcp";
+import { randomBytes } from "node:crypto";
 import { HttpError, imageBodyLimit, readJson, ROLE_RANK, send, type AppOptions, type Caller, type Route } from "./app.js";
 
 const COOKIE = "wx_session";
@@ -55,7 +58,27 @@ export function toolRole(t: ToolDef): UserRole | null {
   return t.readOnly ? "viewer" : "editor";
 }
 
-const publicUser = (u: UserRow) => ({ id: u.id, email: u.email, name: u.name, role: u.role, disabled: u.disabled, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt });
+const publicUser = (u: UserRow) => ({
+  id: u.id,
+  email: u.email,
+  name: u.name,
+  role: u.role,
+  disabled: u.disabled,
+  createdAt: u.createdAt,
+  lastLoginAt: u.lastLoginAt,
+  personalData: u.personalData,
+  /** In force: the explicit setting or the role's default. */
+  personalAccess: u.personalData ?? roleAccess(u.role),
+  privacyOfficer: u.privacyOfficer,
+  totpEnabled: u.totpEnabled,
+});
+
+/** Who may run a tool on the web: GDPR administration needs an admin or a privacy officer. */
+export function toolAllowed(t: ToolDef, caller: Caller): boolean {
+  if (t.privacy) return caller.privacyOfficer;
+  const need = toolRole(t);
+  return need !== null && ROLE_RANK[caller.role] >= ROLE_RANK[need];
+}
 
 function cookies(req: IncomingMessage): Record<string, string> {
   const out: Record<string, string> = {};
@@ -143,6 +166,15 @@ export function webRoutes(route: Route, opts: AppOptions) {
     send(res, 200, { user: publicUser(user) });
   });
 
+  // Second sign-in step: a short-lived ticket after the password, redeemed with an authenticator code.
+  const tickets = new Map<string, { userId: string; until: number; setup: boolean }>();
+  const newTicket = (userId: string, setup: boolean) => {
+    for (const [k, t] of tickets) if (t.until < Date.now()) tickets.delete(k);
+    const ticket = randomBytes(24).toString("base64url");
+    tickets.set(ticket, { userId, until: Date.now() + 5 * 60_000, setup });
+    return ticket;
+  };
+
   route("POST", "/api/auth/login", async (req, res) => {
     checkSameOrigin(req);
     const ip = req.socket.remoteAddress ?? "?";
@@ -152,12 +184,87 @@ export function webRoutes(route: Route, opts: AppOptions) {
     const user = await store.verifyLogin(email, str(b.password, "password"));
     if (!user) {
       failed(ip, email);
+      await store.audit(`web:${email.slice(0, 120)}`, "login_failed", email.slice(0, 254));
       throw new HttpError(401, "Wrong email or password");
     }
     failures.delete(`a:${ip}:${email}`);
+    if (user.totpEnabled) return send(res, 200, { twoFactor: "required", ticket: newTicket(user.id, false) });
+    // Admins must use two-factor sign-in (security.require2faAdmins): set it up now, before the session starts.
+    if (user.role === "admin" && (await store.setting<boolean>("security.require2faAdmins"))) {
+      const s = await beginTotp(store, user);
+      return send(res, 200, { twoFactor: "setup", ticket: newTicket(user.id, true), ...s });
+    }
+    await store.audit(`web:${user.email}`, "login", user.id);
     await startSession(res, user);
     send(res, 200, { user: publicUser(user) });
   });
+
+  route("POST", "/api/auth/2fa", async (req, res) => {
+    checkSameOrigin(req);
+    const ip = req.socket.remoteAddress ?? "?";
+    const b = await body(req);
+    const t = tickets.get(str(b.ticket, "ticket"));
+    if (!t || t.until < Date.now()) throw new HttpError(401, "The sign-in step expired; sign in again");
+    const user = await store.getUser(t.userId);
+    if (await limited(ip, user.email)) throw new HttpError(429, "Too many failed sign-ins; try again in 15 minutes");
+    const code = str(b.code, "code");
+    let recoveryCodes: string[] | undefined;
+    if (t.setup) {
+      try {
+        recoveryCodes = (await confirmTotp(store, user.id, code)).recoveryCodes;
+      } catch {
+        failed(ip, user.email);
+        throw new HttpError(401, "That code is not right; try the next one from your app");
+      }
+    } else if (!(await checkSecondFactor(store, user.id, code))) {
+      failed(ip, user.email);
+      await store.audit(`web:${user.email}`, "login_failed", user.email, { step: "2fa" });
+      throw new HttpError(401, "That code is not right; try the next one from your app");
+    }
+    tickets.delete(String(b.ticket));
+    await store.audit(`web:${user.email}`, "login", user.id, { twoFactor: true });
+    const fresh = await store.getUser(user.id);
+    await startSession(res, fresh);
+    send(res, 200, { user: publicUser(fresh), ...(recoveryCodes ? { recoveryCodes } : {}) });
+  });
+
+  route(
+    "POST",
+    "/api/me/2fa",
+    async (_q, res, _p, _u, caller) => {
+      const me = caller!.user;
+      if (!me) throw new HttpError(400, "The API key has no profile");
+      send(res, 200, await beginTotp(store, me));
+    },
+    "viewer",
+  );
+
+  route(
+    "POST",
+    "/api/me/2fa/confirm",
+    async (req, res, _p, _u, caller) => {
+      const me = caller!.user;
+      if (!me) throw new HttpError(400, "The API key has no profile");
+      const b = await body(req);
+      send(res, 200, await confirmTotp(store, me.id, str(b.code, "code")));
+    },
+    "viewer",
+  );
+
+  route(
+    "DELETE",
+    "/api/me/2fa",
+    async (req, res, _p, url, caller) => {
+      const me = caller!.user;
+      if (!me) throw new HttpError(400, "The API key has no profile");
+      const password = url.searchParams.get("password") ?? "";
+      if (!(await store.verifyLogin(me.email, password))) throw new HttpError(403, "Current password is wrong");
+      if (me.role === "admin" && (await store.setting<boolean>("security.require2faAdmins"))) throw new HttpError(409, "Admins must keep two-factor sign-in on this instance");
+      await disableTotp(store, me.id, caller!.actor);
+      send(res, 200, { ok: true });
+    },
+    "viewer",
+  );
 
   route("POST", "/api/auth/logout", async (req, res) => {
     const token = cookies(req)[COOKIE];
@@ -207,12 +314,16 @@ export function webRoutes(route: Route, opts: AppOptions) {
     async (req, res, [id], _u, caller) => {
       const b = await body(req);
       if (b.role !== undefined && !USER_ROLES.includes(b.role as UserRole)) throw new HttpError(400, `role must be one of ${USER_ROLES.join(", ")}`);
+      if (b.personalData !== undefined && b.personalData !== null && !PERSONAL_ACCESS.includes(b.personalData as PersonalAccess)) throw new HttpError(400, `personalData must be one of ${PERSONAL_ACCESS.join(", ")} or null`);
       const user = await store.updateUser(id!, {
         ...opt<string | null>(b, "name", "string", true),
         ...opt<string>(b, "email", "string"),
         ...(b.role !== undefined ? { role: b.role as UserRole } : {}),
         ...opt<boolean>(b, "disabled", "boolean"),
         ...opt<string>(b, "password", "string"),
+        ...(b.personalData !== undefined ? { personalData: b.personalData as PersonalAccess | null } : {}),
+        ...opt<boolean>(b, "privacyOfficer", "boolean"),
+        ...opt<boolean>(b, "reset2fa", "boolean"),
       });
       await store.audit(caller!.actor, "update_user", user.email, { ...b, password: b.password !== undefined ? "(changed)" : undefined });
       send(res, 200, publicUser(user));
@@ -233,8 +344,18 @@ export function webRoutes(route: Route, opts: AppOptions) {
     "admin",
   );
 
-  const ctxFor = (caller: Caller): Ctx => ({ store, baseUrl, exportDir: "exports", actor: caller.actor, remote: true, ...(opts.webDir ? { webDir: opts.webDir } : {}) });
-  const toolList = allTools(ctxFor({ user: null, role: "admin", actor: "web" }));
+  const ctxFor = (caller: Caller, surveyAccess?: (id: string, write?: boolean) => boolean): Ctx => ({
+    store,
+    baseUrl,
+    exportDir: "exports",
+    actor: caller.actor,
+    remote: true,
+    personalData: caller.personal,
+    privacyAdmin: caller.privacyOfficer,
+    ...(surveyAccess ? { surveyAccess } : {}),
+    ...(opts.webDir ? { webDir: opts.webDir } : {}),
+  });
+  const toolList = allTools(ctxFor({ user: null, role: "admin", actor: "web", personal: "full", privacyOfficer: true, surveyIds: null }));
 
   route(
     "GET",
@@ -245,7 +366,7 @@ export function webRoutes(route: Route, opts: AppOptions) {
         200,
         toolList.map((t) => {
           const need = toolRole(t);
-          return { name: t.name, title: t.title, readOnly: !!t.readOnly, destructive: !!t.destructive, role: need, allowed: need !== null && ROLE_RANK[caller!.role] >= ROLE_RANK[need] };
+          return { name: t.name, title: t.title, readOnly: !!t.readOnly, destructive: !!t.destructive, role: t.privacy ? "privacy" : need, allowed: toolAllowed(t, caller!) };
         }),
       ),
     "viewer",
@@ -256,14 +377,17 @@ export function webRoutes(route: Route, opts: AppOptions) {
     "/api/tools/:name",
     async (req, res, [name], _u, caller) => {
       // Tools are built per request so the audit log names the web user.
-      const t = allTools(ctxFor(caller!)).find((x) => x.name === name);
+      const ctx = ctxFor(caller!, await surveyAccessChecker(store, { user: caller!.user, surveyIds: caller!.surveyIds }));
+      const t = allTools(ctx).find((x) => x.name === name);
       if (!t) throw new HttpError(404, `Unknown tool '${name}'`);
       const need = toolRole(t);
       if (need === null) throw new HttpError(403, `${name} is only available over MCP`);
-      if (ROLE_RANK[caller!.role] < ROLE_RANK[need]) throw new HttpError(403, `${name} needs the ${need} role`);
+      if (t.privacy && !caller!.privacyOfficer) throw new HttpError(403, `${name} needs an admin or a privacy officer`);
+      if (!t.privacy && ROLE_RANK[caller!.role] < ROLE_RANK[need]) throw new HttpError(403, `${name} needs the ${need} role`);
       const args = t.input.safeParse(await readJson(req, name === "upload_image" ? await imageBodyLimit(store) : undefined));
       if (!args.success) throw new HttpError(400, "Invalid arguments", args.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
       try {
+        await beforeTool(ctx, t, args.data as Record<string, unknown>);
         send(res, 200, (await t.handler(args.data)) ?? null);
       } catch (e) {
         if (e instanceof ToolError) throw new HttpError(400, e.message, e.details);
