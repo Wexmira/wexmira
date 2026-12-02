@@ -4,7 +4,7 @@
  * to another engine), email (accounts, queue, limits, bounces), users and
  * roles, API keys and MCP tokens, the audit log and system health.
  */
-import { NavLink, Navigate, Route, Routes } from "react-router";
+import { Link, NavLink, Navigate, Route, Routes } from "react-router";
 import { Activity, Check, Database as DatabaseIcon, Download, HardDrive, KeyRound, Languages, LayoutDashboard, Mail, Minus, Palette, ScrollText, Shield, ShieldCheck, SlidersHorizontal, Users as UsersIcon, type LucideIcon } from "lucide-react";
 import { ADMIN_SECTIONS } from "../../components/Shell";
 import { Users } from "../Users";
@@ -71,7 +71,21 @@ export function Admin() {
           <Route path="tokens" element={<Tokens />} />
           <Route path="audit" element={<Audit />} />
           <Route path="health" element={<Health />} />
-          <Route path="privacy" element={<Navigate to="/privacy" replace />} />
+          <Route
+            path="privacy"
+            element={
+              <>
+                <h1>GDPR &amp; privacy</h1>
+                <p className="muted">Requests from people, consent records, retention and backups, the breach register, data flows and the record of processing are in the privacy centre, which privacy officers can use too. Wexmira helps with GDPR duties; it can't make an organisation compliant on its own (docs/GDPR.md).</p>
+                <p>
+                  <Link className="button primary" to="/privacy">
+                    Open the privacy centre
+                  </Link>
+                </p>
+                <SettingsForm group="privacy" />
+              </>
+            }
+          />
           {(["general", "security", "storage", "exports", "themes", "localisation"] as const).map((g) => (
             <Route
               key={g}

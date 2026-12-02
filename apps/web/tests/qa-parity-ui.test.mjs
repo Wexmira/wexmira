@@ -47,6 +47,8 @@ before(async () => {
   await ok("remove_page", { surveyId: "r", pageId: "p1" });
   await ok("set_translation", { surveyId: "r", language: "si", texts: { "name.title": "ඔබේ නම", "sat.title": "ඔබ සෑහීමකට පත්ද?", "sat.options.y": "ඔව්", "sat.options.n": "නැහැ", "survey.title": "ප්‍රතිචාර සමීක්ෂණය" } });
   await ok("set_translation", { surveyId: "r", language: "ta", texts: { "name.title": "உங்கள் பெயர்", "sat.title": "நீங்கள் திருப்தியா?", "sat.options.y": "ஆம்", "sat.options.n": "இல்லை", "survey.title": "பதில் ஆய்வு" } });
+  // An email question is personal data: since the GDPR work (3 Dec) publishing needs a privacy notice.
+  await ok("set_privacy_notice", { surveyId: "r", short: "QA test survey: answers are deleted after the test.", policyVersion: "1" });
   await ok("publish_survey", { surveyId: "r" });
 
   // known data for the Dashboard
