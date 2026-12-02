@@ -225,7 +225,8 @@ export function privacyTools(ctx: Ctx) {
         const setIn = (qs: unknown[]): unknown[] =>
           qs.map((q) => {
             const x = q as { id: string; type: string; questions?: unknown[]; template?: unknown[] };
-            if (x.id === questionId) return dataClass === "none" && !("dataClass" in x) ? x : { ...x, dataClass };
+            // An explicit "none" is kept too: it records that the designer checked a question the detector flagged.
+            if (x.id === questionId) return { ...x, dataClass };
             if (x.type === "panel" && x.questions) return { ...x, questions: setIn(x.questions) };
             if (x.type === "dynamic_panel" && x.template) return { ...x, template: setIn(x.template) };
             return x;

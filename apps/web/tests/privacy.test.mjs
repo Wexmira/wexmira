@@ -6,6 +6,9 @@
  * Run: npm run test:ui. Screenshots: WEXMIRA_SHOTS=docs/screenshots node --experimental-sqlite --test apps/web/tests/privacy.test.mjs
  */
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { root, skip, startUi } from "./harness.mjs";
 
@@ -35,7 +38,8 @@ let ui;
 const thirdParty = [];
 before(async () => {
   if (skip) return;
-  ui = await startUi({ WEXMIRA_SECRET: "ui-test-secret-0123456789" });
+  // Backups go to a temporary folder (the default "backups" is relative to the repository).
+  ui = await startUi({ WEXMIRA_SECRET: "ui-test-secret-0123456789", WEXMIRA_BACKUP_DIR: mkdtempSync(join(tmpdir(), "wx-ui-backups-")) });
   await ui.signInAdmin();
   assert.equal((await ui.inPage("POST", "/api/tools/create_survey", { survey })).status, 200);
   ui.page.on("request", (r) => {
@@ -72,10 +76,16 @@ test("Privacy tab: the check blocks publishing, then notice, consent and data cl
   await page.getByText(/special: health/).waitFor();
   await page.getByLabel("Data class of condition").selectOption("none");
   await page.getByText("condition: none").waitFor();
+  await page.waitForFunction(() => ![...document.querySelectorAll(".issue")].some((e) => /condition/.test(e.textContent ?? "")));
   await page.getByLabel("Keep responses (days)").fill("365");
   await page.getByRole("button", { name: "Save retention" }).click();
   await page.getByText("Retention rule saved").waitFor();
   await page.waitForFunction(() => !document.querySelector(".issue-error"));
+  const saved = await inPage("POST", "/api/tools/get_privacy_settings", { surveyId: "harbour-visit" });
+  assert.equal(saved.body.privacy.retention.responsesDays, 365);
+  assert.equal(await page.getByLabel("Keep responses (days)").inputValue(), "365");
+  await page.getByRole("heading", { name: "Privacy check" }).scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.querySelectorAll("main, .app-main, .content, html").forEach((e) => (e.scrollTop = 0)));
   await ui.shot("privacy-tab");
   const ok = await inPage("POST", "/api/tools/publish_survey", { surveyId: "harbour-visit" });
   assert.equal(ok.status, 200);

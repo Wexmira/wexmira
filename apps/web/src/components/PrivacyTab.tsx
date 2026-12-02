@@ -426,8 +426,11 @@ export function PrivacyTab() {
 }
 
 function RetentionForm({ value, disabled, busy, onSave }: { value: { responsesDays?: number; action?: "delete" | "anonymise"; partialsDays?: number; detachIdentityDays?: number; legalHold?: boolean }; disabled: boolean; busy: boolean; onSave: (v: Record<string, unknown>) => void }) {
-  const [v, setV] = useState({ responsesDays: value.responsesDays ?? 0, action: value.action ?? "delete", partialsDays: value.partialsDays ?? 0, detachIdentityDays: value.detachIdentityDays ?? 0, legalHold: !!value.legalHold });
-  useEffect(() => setV({ responsesDays: value.responsesDays ?? 0, action: value.action ?? "delete", partialsDays: value.partialsDays ?? 0, detachIdentityDays: value.detachIdentityDays ?? 0, legalHold: !!value.legalHold }), [value]);
+  const from = () => ({ responsesDays: value.responsesDays ?? 0, action: value.action ?? "delete", partialsDays: value.partialsDays ?? 0, detachIdentityDays: value.detachIdentityDays ?? 0, legalHold: !!value.legalHold });
+  const [v, setV] = useState(from);
+  // Reset only when the saved rule changes (a survey without a rule passes a new {} on every render).
+  const saved = JSON.stringify(value);
+  useEffect(() => setV(from()), [saved]); // eslint-disable-line react-hooks/exhaustive-deps
   const num = (k: "responsesDays" | "partialsDays" | "detachIdentityDays", label: string) => (
     <label className="field">
       <span className="field-label">{label}</span>

@@ -55,11 +55,14 @@ tr.selected td { background: var(--brand-soft, var(--subtle)); }
 .wx-notice { border-left: 3px solid var(--brand-soft, var(--line)); padding: 2px 0 2px 12px; color: var(--muted); }
 .wx-notice p { margin: 0 0 6px; }
 .wx-consent { border: 0; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
-.wx-consent-item { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; line-height: 1.45; }
+.wx-consent label.wx-consent-item { display: flex; flex-direction: row; gap: 10px; align-items: flex-start; cursor: pointer; line-height: 1.45; font-weight: 450; color: var(--text); }
 .wx-consent-item input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--brand); flex: none; }
 .wx-consent .req { color: var(--error, #c92a2a); }
-.wx-privacy-link { margin-top: 14px; font-size: 13px; color: var(--muted); }
+.wx-privacy-link { margin: 6px var(--pad, 32px) 18px; font-size: 13px; color: var(--muted); }
 .wx-privacy-link summary { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; width: max-content; }
 .wx-notice-full { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius, 8px); background: var(--card); max-height: 50vh; overflow: auto; }
 .wx-notice-full p { margin: 0 0 6px; }
 .wx-receipt { margin-top: 18px; }
+table[aria-label="Privacy requests"] td, table[aria-label="Breaches"] td:nth-child(n+2) { white-space: nowrap; }
+section[aria-label="Backups"] td:not(:first-child) { white-space: nowrap; }
+section[aria-label="Backups"] td:first-child { word-break: break-all; }

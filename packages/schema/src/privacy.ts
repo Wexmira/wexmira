@@ -116,14 +116,16 @@ export function dataInventory(survey: Survey): InventoryItem[] {
     .map(({ q, parent }) => {
       const detected = detectSensitive(...langs.flatMap((l) => questionTexts(q, l)));
       const cls = effectiveDataClass(q);
-      const suggested: DataClass | null = detected.length && cls !== "special" && cls !== "criminal" ? (detected.every((d) => d === "criminal") ? "criminal" : "special") : null;
+      // The designer's own choice wins: suggest only for questions without an explicit class.
+      const explicit = "dataClass" in q && !!q.dataClass;
+      const suggested: DataClass | null = detected.length && !explicit && cls !== "special" && cls !== "criminal" ? (detected.every((d) => d === "criminal") ? "criminal" : "special") : null;
       return {
         questionId: q.id,
         ...(parent ? { parent } : {}),
         title: "title" in q && q.title ? text(q.title, lang) : q.id,
         type: q.type,
         dataClass: cls,
-        explicit: "dataClass" in q && !!q.dataClass,
+        explicit,
         detected,
         suggested,
       };
