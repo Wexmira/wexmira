@@ -73,9 +73,13 @@ const publicUser = (u: UserRow) => ({
   totpEnabled: u.totpEnabled,
 });
 
+/** Admin tools a privacy officer may also run (the audit log, Art. 5(2) accountability). */
+const OFFICER_TOOLS = new Set(["list_audit_log"]);
+
 /** Who may run a tool on the web: GDPR administration needs an admin or a privacy officer. */
 export function toolAllowed(t: ToolDef, caller: Caller): boolean {
   if (t.privacy) return caller.privacyOfficer;
+  if (OFFICER_TOOLS.has(t.name) && caller.privacyOfficer) return true;
   const need = toolRole(t);
   return need !== null && ROLE_RANK[caller.role] >= ROLE_RANK[need];
 }
@@ -383,14 +387,14 @@ export function webRoutes(route: Route, opts: AppOptions) {
       const need = toolRole(t);
       if (need === null) throw new HttpError(403, `${name} is only available over MCP`);
       if (t.privacy && !caller!.privacyOfficer) throw new HttpError(403, `${name} needs an admin or a privacy officer`);
-      if (!t.privacy && ROLE_RANK[caller!.role] < ROLE_RANK[need]) throw new HttpError(403, `${name} needs the ${need} role`);
+      if (!toolAllowed(t, caller!)) throw new HttpError(403, `${name} needs the ${need} role`);
       const args = t.input.safeParse(await readJson(req, name === "upload_image" ? await imageBodyLimit(store) : undefined));
       if (!args.success) throw new HttpError(400, "Invalid arguments", args.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
       try {
         await beforeTool(ctx, t, args.data as Record<string, unknown>);
         send(res, 200, (await t.handler(args.data)) ?? null);
       } catch (e) {
-        if (e instanceof ToolError) throw new HttpError(400, e.message, e.details);
+        if (e instanceof ToolError) throw new HttpError(e.status ?? 400, e.message, e.details);
         throw e;
       }
     },

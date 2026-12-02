@@ -113,11 +113,11 @@ export function dashboardRoutes(route: Route, opts: AppOptions) {
   };
   route("GET", "/api/share/dashboards/:token", async (_q, res, [token]) => {
     const row = await shared(token!);
-    const p = await guard(() => dashboardPayload(ctxFor(null), { surveyId: row.surveyId, dashboardId: row.dashboardId }));
+    const p = await guard(() => dashboardPayload(ctxFor(null), { surveyId: row.surveyId, dashboardId: row.dashboardId, shared: true }));
     send(res, 200, { ...p, shared: true });
   });
   route("GET", "/api/share/dashboards/:token/pdf", async (_q, res, [token], url) => {
     const row = await shared(token!);
-    await pdfReply(res, ctxFor(null), row.surveyId, row.dashboardId, url);
+    await pdfReply(res, ctxFor(null), row.surveyId, row.dashboardId, url, { shared: true });
   });
 }

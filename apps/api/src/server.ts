@@ -4,7 +4,7 @@
  * WEXMIRA_API_KEY, WEXMIRA_BASE_URL, WEXMIRA_WEB_DIR (built web app; default apps/web/dist).
  * Open the base URL in a browser: the first visit creates the admin account.
  */
-import { dailyPrivacyJob, dbConfigFromEnv, describeDb, replayErasureLedger, Secrets, Store } from "@wexmira/db";
+import { dailyPrivacyJob, dbConfigFromEnv, emailOfficerAlerts, describeDb, replayErasureLedger, Secrets, Store } from "@wexmira/db";
 import { MailWorker } from "@wexmira/mail";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -33,7 +33,12 @@ if (env.WEXMIRA_SECRET) {
 // GDPR: anyone erased stays erased even if rows came back (e.g. a database restored outside Wexmira).
 await replayErasureLedger(store).catch((e) => console.error("[api] erasure ledger replay failed:", e));
 // Retention purge and scheduled backups: checked every hour, each runs at most once a day.
-const privacyJob = () => void dailyPrivacyJob(store).catch((e) => console.error("[api] privacy job failed:", e));
+// Deadline and security alerts go to privacy.officerEmail (each at most once a day).
+const privacyJob = () =>
+  void dailyPrivacyJob(store)
+    .catch((e) => console.error("[api] privacy job failed:", e))
+    .then(() => emailOfficerAlerts(store))
+    .catch((e) => console.error("[api] officer alerts failed:", e));
 setTimeout(privacyJob, 60_000).unref();
 const privacyTimer = setInterval(privacyJob, 3_600_000);
 privacyTimer.unref();
