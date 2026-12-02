@@ -7,7 +7,7 @@ import { statfs } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { describeDb, MIGRATIONS, SETTING_BY_KEY, SETTING_GROUPS, testConnection, type SettingGroup, type Store } from "@wexmira/db";
-import { ToolError, type Ctx } from "../context.js";
+import { peopleView, ToolError, type Ctx } from "../context.js";
 import { tool } from "../registry.js";
 
 const VERSION: string = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
@@ -40,6 +40,10 @@ export async function systemHealth(store: Store) {
     secretsConfigured: !!process.env.WEXMIRA_SECRET,
   };
 }
+
+/** Every string inside a value passed through f (numbers and keys unchanged). */
+const scrubDeep = (x: unknown, f: (s: string) => string): unknown =>
+  typeof x === "string" ? f(x) : Array.isArray(x) ? x.map((y) => scrubDeep(y, f)) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, scrubDeep(y, f)])) : x;
 
 export function adminTools(ctx: Ctx) {
   const actor = () => ctx.actor ?? "mcp";
@@ -96,7 +100,15 @@ export function adminTools(ctx: Ctx) {
         offset: z.number().int().min(0).optional(),
       }),
       readOnly: true,
-      handler: async (a) => ({ ...(await ctx.store.listAudit(a)), actions: await ctx.store.auditActions() }),
+      personal: true,
+      handler: async (a) => {
+        const v = await peopleView(ctx);
+        // Without personal-data access an email can't be searched for (that would confirm who is in the data).
+        if (!v.full && a.search && /@/.test(a.search)) throw new ToolError("Searching the audit log for an email address needs personal-data access.");
+        const r = await ctx.store.listAudit(a);
+        const entries = v.full ? r.entries : r.entries.map((e) => ({ ...e, target: v.text(e.target), detail: scrubDeep(e.detail, v.text) }));
+        return { ...r, entries, actions: await ctx.store.auditActions() };
+      },
     }),
     tool({
       name: "test_database_connection",

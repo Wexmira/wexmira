@@ -6,7 +6,7 @@
  */
 import { z } from "zod";
 import { Id, LanguageCode } from "@wexmira/schema";
-import { edit, ToolError, type Ctx } from "../context.js";
+import { edit, peopleView, ToolError, type Ctx } from "../context.js";
 import { tool } from "../registry.js";
 
 const surveyId = Id.describe("Survey id.");
@@ -87,10 +87,12 @@ export function collectTools(ctx: Ctx) {
       description:
         "One personal survey link per contact on a list, for sending by SMS, chat or print instead of email. Each link fills the contact's hidden fields, counts as answered once used, and works with identification 'required' and one response per person. Contacts who already have a link keep it. Returns every link for the list.",
       input: z.object({ surveyId, listId: z.string(), label: z.string().max(200).optional().describe("Where the links go, e.g. 'WhatsApp, December'.") }),
+      personal: true,
       handler: async ({ surveyId, listId, label }) => {
+        const v = await peopleView(ctx);
         const r = await ctx.store.createLinks(surveyId, listId, label);
         await ctx.store.audit(ctx.actor ?? "mcp", "create_personal_links", surveyId, { listId, ...r });
-        const links = (await ctx.store.listLinks(surveyId, { listId })).map((l) => ({ email: l.email, name: l.name, link: surveyLink(surveyId, { t: l.token }), respondedAt: l.respondedAt }));
+        const links = (await ctx.store.listLinks(surveyId, { listId })).map((l) => ({ email: v.email(l.email), name: v.name(l.name), link: surveyLink(surveyId, { t: l.token }), respondedAt: l.respondedAt }));
         return { ...r, links };
       },
     }),
@@ -100,12 +102,14 @@ export function collectTools(ctx: Ctx) {
       description: "Personal links of a survey (optionally only one list's contacts) with who has answered.",
       input: z.object({ surveyId, listId: z.string().optional() }),
       readOnly: true,
+      personal: true,
       handler: async ({ surveyId, listId }) => {
+        const v = await peopleView(ctx);
         const links = await ctx.store.listLinks(surveyId, listId ? { listId } : {});
         return {
           total: links.length,
           responded: links.filter((l) => l.respondedAt).length,
-          links: links.map((l) => ({ token: l.token, email: l.email, name: l.name, label: l.label, link: surveyLink(surveyId, { t: l.token }), createdAt: l.createdAt, respondedAt: l.respondedAt })),
+          links: links.map((l) => ({ token: l.token, email: v.email(l.email), name: v.name(l.name), label: l.label, link: surveyLink(surveyId, { t: l.token }), createdAt: l.createdAt, respondedAt: l.respondedAt })),
         };
       },
     }),

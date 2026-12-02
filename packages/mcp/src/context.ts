@@ -8,7 +8,7 @@
  */
 import { fileURLToPath } from "node:url";
 import { dbConfigFromEnv, Secrets, Store, StoreError, type PersonalAccess } from "@wexmira/db";
-import { ops, OpError, redactResponse, Survey, validateSurvey, type Issue, type RedactableResponse } from "@wexmira/schema";
+import { externalCssUrls, ops, OpError, redactResponse, Survey, validateSurvey, type Issue, type RedactableResponse } from "@wexmira/schema";
 
 export interface Ctx {
   store: Store;
@@ -46,6 +46,23 @@ export async function visibleResponses<R extends RedactableResponse>(ctx: Ctx, s
   if (mode === "full") return responses;
   await ctx.store.pepper();
   return responses.map((r) => redactResponse(survey, r, mode, (id) => ctx.store.pseudonym(surveyId, id), { keepHidden: !!opts.aggregate }));
+}
+
+/** An address shown without personal-data access: first letters only (a***@e***.test). */
+export const maskAddress = (e: string) => e.replace(/^(.).*@(.).*(\.[^.]+)$/, "$1***@$2***$3");
+
+/**
+ * For tools that list people (links, queue, suppressions, audit entries): unchanged with full access, else masked
+ * addresses, no names, and addresses inside other text masked too (SMTP errors and codes stay readable).
+ */
+export async function peopleView(ctx: Ctx) {
+  const full = (await personalMode(ctx)) === "full";
+  return {
+    full,
+    email: <T extends string | null | undefined>(e: T): T => (full || !e ? e : (maskAddress(e) as T)),
+    name: <T extends string | null | undefined>(n: T): T => (full || !n ? n : ("[redacted]" as T)),
+    text: <T extends string | null | undefined>(s: T): T => (full || !s ? s : (s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, maskAddress) as T)),
+  };
 }
 
 /** Refuse a tool that needs full personal-data access. */
@@ -92,6 +109,8 @@ export class ToolError extends Error {
   constructor(
     message: string,
     public details?: unknown,
+    /** HTTP status for the web's /api/tools (default 400): 403 for a refusal by role or survey access. */
+    public status?: number,
   ) {
     super(message);
   }
@@ -143,6 +162,12 @@ export async function edit(ctx: Ctx, surveyId: string, fn: (s: Survey) => Survey
       "That change does not fit the survey format; nothing was saved.",
       shape.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
     );
+  }
+  // Respondent pages load nothing from other servers unless an admin allows it (privacy.allowExternalAssets).
+  const css = shape.data.theme?.customCss;
+  if (css && css !== survey.theme?.customCss && !(await ctx.store.setting<boolean>("privacy.allowExternalAssets"))) {
+    const ext = externalCssUrls(css);
+    if (ext.length) throw new ToolError("The CSS was not saved.", ext.map((u) => `url(${u.slice(0, 60)}) loads from another server, which is not allowed while privacy.allowExternalAssets is off (it would send respondents' IP addresses to that server): upload the picture with upload_image and use /media/<id>.`));
   }
   const saved = await ctx.store.saveDraft(surveyId, shape.data, expectedRevision ?? row.revision);
   const check = validateSurvey(shape.data);

@@ -52,7 +52,9 @@ export async function exportData(ctx: Ctx, a: ExportArgs, labels = false) {
   if (a.language && !(survey.languages ?? [survey.defaultLanguage ?? "en"]).includes(a.language)) throw new ToolError(`The survey has no '${a.language}' translation.`);
   const listed = await ctx.store.listResponses(a.surveyId, { status: a.status ?? ["complete"], ...(a.since ? { since: a.since } : {}), ...(a.until ? { until: a.until } : {}), ...(a.versions?.length ? { versions: a.versions } : {}) });
   // Export safeguards: callers without personal-data access get redacted rows; personal columns can be left out; ids pseudonymised.
-  let responses = await visibleResponses(ctx, a.surveyId, survey, listed);
+  // Consent columns: each response's decision per consent item.
+  const consents = (survey.privacy?.consent?.items ?? []).length ? await ctx.store.consentStates(a.surveyId) : new Map();
+  let responses = (await visibleResponses(ctx, a.surveyId, survey, listed)).map((r) => (consents.has(r.id) ? { ...r, consents: consents.get(r.id) } : r));
   if (a.pseudonymiseIds) {
     await ctx.store.pepper();
     responses = responses.map((r) => ({ ...r, id: ctx.store.pseudonym(a.surveyId, r.id) }));
@@ -129,13 +131,14 @@ export function dataTools(ctx: Ctx) {
     tool({
       name: "response_summary",
       title: "Response counts",
-      description: "Responses by status (complete, partial, screenout, quota_full), quota counts and completion rate.",
+      description: "Responses by status (complete, partial, screenout, quota_full), quota counts and completion rate. Restricted responses (GDPR Art. 18) are left out like in results and exports; restricted counts them.",
       input: z.object({ surveyId }),
       readOnly: true,
       handler: async ({ surveyId }) => {
-        const counts = await ctx.store.responseCounts(surveyId);
+        const counts = await ctx.store.responseCounts(surveyId, undefined, { restricted: "exclude" });
+        const held = Object.values(await ctx.store.responseCounts(surveyId, undefined, { restricted: "only" })).reduce((a, b) => a + b, 0);
         const started = Object.values(counts).reduce((a, b) => a + b, 0);
-        return { counts, started, completionRate: started ? counts.complete / started : null, quotas: await ctx.store.quotaCounts(surveyId), byVersion: await ctx.store.responseCountsByVersion(surveyId) };
+        return { counts, started, restricted: held, completionRate: started ? counts.complete / started : null, quotas: await ctx.store.quotaCounts(surveyId), byVersion: await ctx.store.responseCountsByVersion(surveyId) };
       },
     }),
     tool({
@@ -177,6 +180,8 @@ export function dataTools(ctx: Ctx) {
       description: "Permanently delete one response (e.g. a GDPR erasure request). Its quota slot is released.",
       input: z.object({ responseId: z.string() }),
       destructive: true,
+      // Deleting a person's answers is GDPR administration: admins and privacy officers only.
+      privacy: true,
       handler: async ({ responseId }) => {
         await ctx.store.deleteResponse(responseId);
         // The erasure ledger keeps the id, so restoring an older backup can't bring the response back.

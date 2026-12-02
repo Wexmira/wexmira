@@ -56,6 +56,7 @@ import {
   restrictSubject,
   runRetention,
   securityAlerts,
+  emailOfficerAlerts,
   setContactHold,
   setSurveyAccess,
   subjectRequestStats,
@@ -704,11 +705,15 @@ export function privacyTools(ctx: Ctx) {
     tool({
       name: "security_alerts",
       title: "Security alerts",
-      description: "Signs worth a look from the last 7 days: failed sign-ins, large exports, new admins, privacy setting changes, restores, agent bulk reads, tokens with full personal data, breach and request deadlines.",
+      description: "Signs worth a look from the last 7 days: failed sign-ins, large exports, new admins, privacy setting changes, restores, agent bulk reads, tokens with full personal data, breach and request deadlines. New warnings are also emailed to privacy.officerEmail (once a day each; the server checks every hour).",
       input: z.object({}),
       readOnly: true,
       privacy: true,
-      handler: async () => await securityAlerts(ctx.store),
+      handler: async () => {
+        const alerts = await securityAlerts(ctx.store);
+        await emailOfficerAlerts(ctx.store).catch(() => 0);
+        return alerts;
+      },
     }),
     tool({
       name: "verify_audit_log",

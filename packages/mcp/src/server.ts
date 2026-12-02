@@ -40,8 +40,8 @@ export function allTools(ctx: Ctx): ToolDef[] {
  */
 export async function beforeTool(ctx: Ctx, t: ToolDef, args: Record<string, unknown>): Promise<void> {
   const surveyId = typeof args.surveyId === "string" ? args.surveyId : null;
-  if (t.privacy && ctx.privacyAdmin === false) throw new ToolError(`${t.name} needs an admin or a privacy officer.`);
-  if (surveyId && ctx.surveyAccess && !ctx.surveyAccess(surveyId, !t.readOnly)) throw new ToolError(`You don't have ${t.readOnly ? "access to" : "edit access to"} survey '${surveyId}'.`);
+  if (t.privacy && ctx.privacyAdmin === false) throw new ToolError(`${t.name} needs an admin or a privacy officer.`, undefined, 403);
+  if (surveyId && ctx.surveyAccess && !ctx.surveyAccess(surveyId, !t.readOnly)) throw new ToolError(`You don't have ${t.readOnly ? "access to" : "edit access to"} survey '${surveyId}'.`, undefined, 403);
   if (t.personal) {
     const mode = await personalMode(ctx);
     await ctx.store.audit(ctx.actor ?? "mcp", "read_personal_data", surveyId ?? (typeof args.responseId === "string" ? args.responseId : t.name), { tool: t.name, access: mode });

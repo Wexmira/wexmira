@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { Id } from "@wexmira/schema";
 import { MailWorker, PROVIDER_PRESETS, createTransport, links, renderEmail, unknownTags, type SmtpConfig } from "@wexmira/mail";
-import { ToolError, type Ctx, personalMode } from "../context.js";
+import { ToolError, type Ctx, peopleView, personalMode } from "../context.js";
 import { tool } from "../registry.js";
 
 const providerIds = Object.keys(PROVIDER_PRESETS) as [string, ...string[]];
@@ -204,18 +204,21 @@ export function mailTools(ctx: Ctx) {
         limit: z.number().int().min(1).max(500).optional(),
       }),
       readOnly: true,
-      handler: async ({ campaignId, list, limit }) => ({
+      personal: true,
+      handler: async ({ campaignId, list, limit }) => {
+        const v = await peopleView(ctx);
+        return {
         stats: await ctx.store.queueStats(campaignId),
         ...(list
           ? {
               rows: (await ctx.store.listQueue({ ...(campaignId ? { campaignId } : {}), ...(list !== "all" ? { status: list } : {}), limit: limit ?? 50 })).map((r) => ({
                 id: r.id,
                 campaignId: r.campaignId,
-                to: r.toEmail,
+                to: v.email(r.toEmail),
                 kind: r.kind,
                 status: r.status,
                 attempts: r.attempts,
-                lastError: r.lastError,
+                lastError: v.text(r.lastError),
                 nextAttemptAt: r.nextAttemptAt,
                 createdAt: r.createdAt,
                 sentAt: r.sentAt,
@@ -223,7 +226,8 @@ export function mailTools(ctx: Ctx) {
               })),
             }
           : {}),
-      }),
+        };
+      },
     }),
     tool({
       name: "control_campaign",
@@ -249,7 +253,10 @@ export function mailTools(ctx: Ctx) {
       input: z.object({}),
       readOnly: true,
       personal: true,
-      handler: async () => await ctx.store.listSuppressions(),
+      handler: async () => {
+        const v = await peopleView(ctx);
+        return (await ctx.store.listSuppressions()).map((r) => ({ ...r, email: v.email(r.email), detail: v.text(r.detail) }));
+      },
     }),
     tool({
       name: "suppress_email",
