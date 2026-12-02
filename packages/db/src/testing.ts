@@ -84,10 +84,10 @@ export function storeSuite(name: string, fresh: () => Promise<Store>, reopen?: (
       const store = await fresh();
       const info = await store.ping();
       assert.ok(info.version.length > 0);
-      assert.deepEqual(await store.migrations(), [1, 2, 3, 4, 5, 6, 7]);
+      assert.deepEqual(await store.migrations(), [1, 2, 3, 4, 5, 6, 7, 8]);
       if (reopen) {
         const again = await reopen();
-        assert.deepEqual(await again.migrations(), [1, 2, 3, 4, 5, 6, 7]);
+        assert.deepEqual(await again.migrations(), [1, 2, 3, 4, 5, 6, 7, 8]);
         await again.close();
       }
       await store.close();

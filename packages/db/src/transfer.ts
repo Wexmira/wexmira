@@ -15,6 +15,7 @@ import { openKysely } from "./dialects.js";
 import { MIGRATIONS } from "./migrations.js";
 import type { Secrets } from "./secrets.js";
 import { Store, StoreError } from "./store.js";
+import { replayErasureLedger } from "./privacy.js";
 
 /** Parents before children, so foreign keys hold while inserting (deletes go the other way). */
 export const BACKUP_TABLES = [
@@ -33,11 +34,20 @@ export const BACKUP_TABLES = [
   "campaigns",
   "email_queue",
   "users",
+  "survey_access",
   "api_keys",
   "settings",
   "media",
   "themes",
   "audit_log",
+  "consent_records",
+  "subject_requests",
+  "erasure_ledger",
+  "suppression_hashes",
+  "breaches",
+  "retention_runs",
+  "export_files",
+  "data_flows",
 ] as const;
 
 export interface Backup {
@@ -55,6 +65,8 @@ const ORDER: Record<string, string[]> = {
   quota_counts: ["survey_id", "quota_id"],
   list_members: ["list_id", "contact_id"],
   suppressions: ["email"],
+  suppression_hashes: ["hash"],
+  survey_access: ["survey_id", "user_id"],
   settings: ["setting_key"],
   survey_links: ["token"],
 };
@@ -103,11 +115,14 @@ async function insertRows(q: Kysely<any>, table: string, rows: Record<string, un
  * Replace every Wexmira table's rows with the backup's (one transaction where the engine allows).
  * Columns the backup doesn't have stay empty; columns this server doesn't know are dropped.
  */
-export async function restoreDatabase(store: Store, backup: unknown): Promise<{ tables: Record<string, number> }> {
+export async function restoreDatabase(store: Store, backup: unknown): Promise<{ tables: Record<string, number>; erasuresReplayed: { responses: number; contacts: number; emails: number; consents: number } }> {
   checkBackup(backup);
   const known = new Map<string, Set<string>>();
   for (const t of await store.db.introspection.getTables()) known.set(t.name, new Set(t.columns.map((c) => c.name)));
   const counts: Record<string, number> = {};
+  // GDPR: people erased since the backup was made must stay erased. Keep this database's erasure ledger, add it to
+  // the restored one and replay it, so the restored rows of erased people are removed again ("beyond use").
+  const ledger = known.has("erasure_ledger") ? await store.db.selectFrom("erasure_ledger").selectAll().execute() : [];
   await store.tx(async (q) => {
     await q.deleteFrom("sessions").execute();
     for (const t of [...BACKUP_TABLES].reverse()) await q.deleteFrom(t).execute();
@@ -116,8 +131,12 @@ export async function restoreDatabase(store: Store, backup: unknown): Promise<{ 
       await insertRows(q, t, rows, known.get(t) ?? new Set());
       counts[t] = rows.length;
     }
+    const restored = new Set((backup.tables.erasure_ledger ?? []).map((r) => String(r.id)));
+    const missing = ledger.filter((r) => !restored.has(String(r.id)));
+    if (missing.length) await insertRows(q, "erasure_ledger", missing as Record<string, unknown>[], known.get("erasure_ledger") ?? new Set());
   });
-  return { tables: counts };
+  const erasuresReplayed = await replayErasureLedger(store);
+  return { tables: counts, erasuresReplayed };
 }
 
 /**

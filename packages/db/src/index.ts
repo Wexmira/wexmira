@@ -5,3 +5,7 @@ export { dbConfigFromEnv, describeDb, parseDbUrl, type DbConfig, type DialectNam
 export { SETTINGS, SETTING_GROUPS, SETTING_BY_KEY, checkSetting, envName, type SettingDef, type SettingGroup, type SettingView } from "./settings.js";
 export { backupDatabase, copyDatabase, restoreDatabase, testConnection, BACKUP_TABLES, type Backup, type ConnectionCheck } from "./transfer.js";
 export { inspectImage, svgProblems, decodeBase64, mediaFileName, ImageError, IMAGE_TYPES, MAX_IMAGE_SIDE, type ImageInfo, type ImageMime } from "./media.js";
+export * from "./privacy.js";
+export * from "./retention.js";
+export * from "./compliance.js";
+export * from "./totp.js";

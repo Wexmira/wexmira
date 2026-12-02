@@ -8,9 +8,9 @@
  * Methods that other methods call inside a transaction take an optional last
  * argument `q` (the transaction). Callers outside this file leave it out.
  */
-import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { sql, type Kysely, type SelectQueryBuilder, type Transaction } from "kysely";
-import { compareSurveys, run as runSurvey, sameSurvey, validateSurvey, type ResponseInput, type Survey, type SurveyDiff } from "@wexmira/schema";
+import { compareSurveys, noticeText, personalQuestionIds, privacyProblems, run as runSurvey, sameSurvey, sensitiveQuestionIds, validateSurvey, type ResponseInput, type Survey, type SurveyDiff } from "@wexmira/schema";
 import { parseDbUrl, type DbConfig, type DialectName, type EngineName } from "./config.js";
 import { openKysely } from "./dialects.js";
 import { columnTypes, MIGRATIONS, splitSql } from "./migrations.js";
@@ -76,6 +76,11 @@ export interface StoredResponse {
   startedAt: string;
   updatedAt: string;
   completedAt: string | null;
+  /** GDPR restriction of processing: kept, but left out of exports, analytics, mail and agent reads. */
+  restrictedAt: string | null;
+  /** Only when the survey opts in (privacy.collection) and is not anonymous. */
+  ip: string | null;
+  userAgent: string | null;
 }
 
 export interface QueueRow {
@@ -148,6 +153,11 @@ export class StoreError extends Error {
 
 export type UserRole = "admin" | "editor" | "viewer";
 export const USER_ROLES: UserRole[] = ["admin", "editor", "viewer"];
+/** How much personal data someone sees: full, pseudonymised (contacts as pseudonyms) or redacted. */
+export type PersonalAccess = "full" | "pseudonymised" | "redacted";
+export const PERSONAL_ACCESS: PersonalAccess[] = ["full", "pseudonymised", "redacted"];
+/** Default by role when a user or token has no explicit setting: viewers see responses without personal data. */
+export const roleAccess = (role: UserRole): PersonalAccess => (role === "viewer" ? "redacted" : "full");
 
 export interface UserRow {
   id: string;
@@ -157,6 +167,12 @@ export interface UserRow {
   disabled: boolean;
   createdAt: string;
   lastLoginAt: string | null;
+  /** Explicit personal-data access (null = by role: admins and editors full, viewers redacted). */
+  personalData: PersonalAccess | null;
+  /** Can handle privacy requests, retention, breaches and the audit log without being an admin. */
+  privacyOfficer: boolean;
+  /** Signs in with an authenticator app code. */
+  totpEnabled: boolean;
 }
 
 /** A read-only link to a saved dashboard. */
@@ -188,6 +204,10 @@ export interface ApiTokenRow {
   lastUsedAt: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
+  /** Personal data the token's caller sees (null: MCP tokens follow privacy.mcpPersonalData, API keys their role). */
+  personalData: PersonalAccess | null;
+  /** Only these surveys (null = all). */
+  surveyIds: string[] | null;
 }
 
 export interface AdminOverview {
@@ -209,7 +229,7 @@ type Q = Kysely<any> | Transaction<any>;
 
 // Strictly increasing timestamps, so rows written in the same millisecond keep their order on every engine.
 let lastMs = 0;
-const now = () => {
+export const now = () => {
   lastMs = Math.max(Date.now(), lastMs + 1);
   return new Date(lastMs).toISOString();
 };
@@ -303,6 +323,23 @@ async function verifyPassword(pw: string, stored: string): Promise<boolean> {
 }
 const DUMMY_HASH = "scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
+export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+/** Who an audit entry's actor is: a web user, an API key, an MCP client, the respondent or the system. */
+export function actorType(actor: string): string {
+  if (actor.startsWith("web:")) return "user";
+  if (actor.startsWith("key:") || actor === "api") return "api";
+  if (actor === "mcp" || actor.startsWith("mcp:")) return "mcp";
+  if (actor === "respondent" || actor.startsWith("respondent")) return "respondent";
+  return "system";
+}
+
+/** Keep the first part of an IP address: IPv4 a.b.c.0, IPv6 the first three groups (still pseudonymous). */
+export function truncateIp(ip: string): string {
+  const v4 = ip.replace(/^::ffff:/, "");
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) return v4.replace(/\.\d+$/, ".0");
+  return `${ip.split(":").slice(0, 3).join(":")}::`;
+}
 
 const SURVEY_COLS = ["id", "title", "status", "revision", "published_version", "created_at", "updated_at", "draft_saved_at", "draft_saved_revision", "draft_note"] as const;
 
@@ -310,7 +347,7 @@ export class Store {
   private constructor(
     readonly db: Kysely<any>,
     readonly config: DbConfig,
-    private secrets?: Secrets,
+    readonly secrets?: Secrets,
   ) {}
 
   /** Open (and migrate) a database: a DbConfig, a connection URL or an SQLite path. */
@@ -318,7 +355,10 @@ export class Store {
     const config = typeof target === "string" ? parseDbUrl(target) : target;
     const store = new Store(await openKysely(config), config, secrets);
     try {
+      // Deleted rows are overwritten with zeros instead of lingering in free pages (GDPR erasure).
+      if (config.dialect === "sqlite") await sql`pragma secure_delete = on`.execute(store.db);
       await store.migrate();
+      await store.pepper();
     } catch (e) {
       await store.close();
       throw e;
@@ -377,18 +417,61 @@ export class Store {
   }
 
   /** LIMIT/OFFSET on every engine (SQL Server uses OFFSET ... FETCH and needs an ORDER BY). */
-  private page<S extends SelectQueryBuilder<any, any, any>>(qb: S, limit: number, offset = 0): S {
+  page<S extends SelectQueryBuilder<any, any, any>>(qb: S, limit: number, offset = 0): S {
     if (this.dialect === "mssql") return qb.offset(offset).fetch(limit) as S;
     return (offset ? qb.limit(limit).offset(offset) : qb.limit(limit)) as S;
   }
 
   /** Case-insensitive email match. Contacts and suppressions use case-insensitive indexes on every engine. */
-  private emailIs(col: string, email: string) {
+  emailIs(col: string, email: string) {
     return this.dialect === "postgres" ? sql<boolean>`lower(${sql.ref(col)}) = ${email.trim().toLowerCase()}` : sql<boolean>`${sql.ref(col)} = ${email.trim()}`;
   }
 
+  /**
+   * Append to the audit log. Entries form a hash chain: hash = SHA-256(previous hash, time, actor, action,
+   * content hash), where the content hash covers the target and details. Erasure may later blank the target
+   * and details (redacted = 1) but keeps the content hash, so the chain still verifies (verifyAuditChain).
+   */
   async audit(actor: string, action: string, target?: string, detail?: unknown, q: Q = this.db): Promise<void> {
-    await q.insertInto("audit_log").values({ at: now(), actor, action, target: target ?? null, detail_json: json(detail) }).execute();
+    const at = now();
+    const detailJson = json(detail);
+    const t = target ?? null;
+    const contentHash = sha256(`${t ?? ""}\u0000${detailJson ?? ""}`);
+    const last = await this.page(q.selectFrom("audit_log").select("hash").where("hash", "is not", null).orderBy("id", "desc"), 1).executeTakeFirst();
+    const prev = last ? String(last.hash) : "";
+    const hash = sha256([prev, at, actor, action, contentHash].join("\u0000"));
+    await q.insertInto("audit_log").values({ at, actor, action, target: t, detail_json: detailJson, actor_type: actorType(actor), content_hash: contentHash, prev_hash: prev, hash }).execute();
+  }
+
+  /** Check the audit log's hash chain: rows whose content or hash was changed, and broken links between rows. */
+  async verifyAuditChain(): Promise<{ ok: boolean; checked: number; unchained: number; altered: number[]; brokenLinks: number[]; firstId: number | null; lastId: number | null }> {
+    let after = -1;
+    let prev: string | null = null;
+    const altered: number[] = [];
+    const brokenLinks: number[] = [];
+    let checked = 0;
+    let unchained = 0;
+    let firstId: number | null = null;
+    let lastId: number | null = null;
+    for (;;) {
+      const rows = await this.page(this.db.selectFrom("audit_log").selectAll().where("id", ">", after).orderBy("id"), 1000).execute();
+      if (!rows.length) break;
+      for (const r of rows) {
+        after = Number(r.id);
+        if (r.hash === null || r.hash === undefined) {
+          unchained++;
+          continue;
+        }
+        checked++;
+        firstId ??= after;
+        lastId = after;
+        const content = Number(r.redacted ?? 0) === 1 ? String(r.content_hash) : sha256(`${str(r.target) ?? ""}\u0000${str(r.detail_json) ?? ""}`);
+        if (content !== String(r.content_hash) || sha256([str(r.prev_hash) ?? "", String(r.at), String(r.actor), String(r.action), content].join("\u0000")) !== String(r.hash)) altered.push(after);
+        if (prev !== null && str(r.prev_hash) !== prev) brokenLinks.push(after);
+        prev = String(r.hash);
+      }
+    }
+    return { ok: altered.length === 0 && brokenLinks.length === 0, checked, unchained, altered: altered.slice(0, 100), brokenLinks: brokenLinks.slice(0, 100), firstId, lastId };
   }
 
   // -------------------------------------------------------------------------
@@ -477,19 +560,25 @@ export class Store {
    * an older one), make it live and open the survey for responses. The draft stays as it is for further edits.
    */
   async publish(id: string, note?: string, actor = "system"): Promise<{ version: number; previous: number | null; unchanged: boolean; warnings: { path: string; message: string }[] }> {
+    this.publishCheckMode = (await this.setting<string>("privacy.publishCheck")) === "warn" ? "warn" : "block";
     return this.tx(async (q) => {
       const { row, survey } = await this.getDraft(id, q);
       const check = validateSurvey(survey);
       if (!check.ok) throw new StoreError("The draft has errors; fix them before publishing", "invalid", check.errors);
+      const privacy = privacyProblems(survey);
+      if (privacy.errors.length && this.publishCheckMode === "block") throw new StoreError("The survey's privacy settings need attention before publishing (privacy_check lists them)", "invalid", privacy.errors);
       const version = (await this.latestVersion(id, q)) + 1;
       const live = row.publishedVersion !== null ? await this.getPublished(id, row.publishedVersion, q).catch(() => null) : null;
       const t = now();
       await q.insertInto("survey_versions").values({ survey_id: id, version, survey_json: JSON.stringify(survey), published_at: t, note: note ?? null, published_by: actor, source: "draft" }).execute();
       await q.updateTable("surveys").set({ published_version: version, status: "open", updated_at: t }).where("id", "=", id).execute();
       await this.event(q, id, actor, "publish", version, row.publishedVersion, note);
-      return { version, previous: row.publishedVersion, unchanged: !!live && sameSurvey(live.survey, survey), warnings: check.warnings };
+      return { version, previous: row.publishedVersion, unchanged: !!live && sameSurvey(live.survey, survey), warnings: [...check.warnings, ...privacy.errors, ...privacy.warnings] };
     });
   }
+
+  /** privacy.publishCheck, read before publish's transaction (settings reads use the main connection). */
+  private publishCheckMode: "block" | "warn" = "block";
 
   /** The highest version number (0 when never published). */
   async latestVersion(id: string, q: Q = this.db): Promise<number> {
@@ -664,6 +753,8 @@ export class Store {
       await q.deleteFrom("survey_versions").where("survey_id", "=", id).execute();
       await q.deleteFrom("survey_events").where("survey_id", "=", id).execute();
       await q.deleteFrom("dashboard_shares").where("survey_id", "=", id).execute();
+      await q.deleteFrom("survey_access").where("survey_id", "=", id).execute();
+      await q.updateTable("consent_records").set({ response_id: null, contact_id: null, subject_hash: null }).where("survey_id", "=", id).execute();
       await q.deleteFrom("surveys").where("id", "=", id).execute();
       return { responses: Number(n?.n ?? 0) };
     });
@@ -700,8 +791,10 @@ export class Store {
   async submitResponse(
     surveyId: string,
     input: ResponseInput,
-    opts: { responseId?: string; contactId?: string; inviteId?: string; testMode?: boolean } = {},
-  ): Promise<{ response: StoredResponse | null; issues: { questionId: string; message: string }[] }> {
+    opts: { responseId?: string; contactId?: string; inviteId?: string; testMode?: boolean; ip?: string; userAgent?: string; source?: string } = {},
+  ): Promise<{ response: StoredResponse | null; issues: { questionId: string; message: string }[]; receipt?: string }> {
+    const encryptMode = this.secrets ? await this.setting<string>("privacy.encryptAnswers") : "off";
+    const pepper = await this.pepper();
     return this.tx(async (q) => {
       const row = await this.getSurveyRow(surveyId, q);
       if (row.status !== "open" && !opts.testMode) throw new StoreError(`Survey '${surveyId}' is ${row.status}`, "closed");
@@ -719,6 +812,17 @@ export class Store {
       // Anonymous surveys keep no link from a response to the contact or invitation (the invitation is still marked as answered).
       const identify = rules.identification !== "anonymous";
       const { version, survey } = await this.getPublished(surveyId, existing?.version, q);
+      const privacy = survey.privacy;
+      // Consent: every required item must be agreed to before any answer is stored (pre-ticking is refused at publish).
+      const consentItems = privacy?.consent?.items ?? [];
+      if (!existing && !opts.testMode) {
+        const missing = consentItems.filter((c) => c.required && input.consents?.[c.id] !== true);
+        if (missing.length) throw new StoreError(`Consent is needed to take part: ${missing.map((c) => c.id).join(", ")}`, "forbidden", { consent: missing.map((c) => c.id) });
+      }
+      if (privacy?.audience?.parentalConsent && !opts.testMode && !existing) {
+        const ok = opts.inviteId ? await q.selectFrom("consent_records").select("id").where("item_id", "=", "parental_consent").where("survey_id", "=", surveyId).where("granted", "=", 1).where("withdrawn_at", "is", null).where("contact_id", "=", `link:${opts.inviteId}`).executeTakeFirst() : undefined;
+        if (!ok) throw new StoreError("This survey needs a parent's or guardian's consent first: ask them to confirm the link they were sent.", "forbidden", { parentalConsent: true });
+      }
       const finished = input.finished !== false;
       const result = runSurvey(survey, { ...input, quotaCounts: await this.quotaCounts(surveyId, q) }, finished);
       if (finished && !result.finished) return { response: existing, issues: result.issues };
@@ -741,11 +845,25 @@ export class Store {
             ? "screenout"
             : "complete";
       const t = now();
+      // Coarse timestamps (privacy.collection.timestamps = day): times are stored as midnight UTC of the day.
+      const stamp = privacy?.collection?.timestamps === "day" ? `${t.slice(0, 10)}T00:00:00.000Z` : t;
       // A client-chosen UUID is used for the first save, so a repeated POST (double-click on Submit) finds the same response.
       const id = existing?.id ?? (opts.responseId && UUID.test(opts.responseId) ? opts.responseId.toLowerCase() : randomUUID());
+      // Encryption at rest: answers to special (or all personal) questions go into sealed_json, encrypted with WEXMIRA_SECRET.
+      const sealIds = encryptMode === "personal" ? personalQuestionIds(survey) : encryptMode === "special" ? sensitiveQuestionIds(survey) : new Set<string>();
+      const plain: Record<string, unknown> = {};
+      const sealed: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(result.answers)) (sealIds.has(k) ? sealed : plain)[k] = v;
+      // A keyed hash of the respondent's email (an email question, the email hidden field or the contact) lets
+      // subject requests find the response without decrypting or scanning every answer.
+      const emailQ = survey.pages.flatMap((p) => p.questions).flatMap((x) => (x.type === "panel" ? x.questions : [x])).find((x) => x.type === "open_text" && x.inputType === "email");
+      const subjectEmail = (emailQ && typeof result.answers[emailQ.id] === "string" ? (result.answers[emailQ.id] as string) : undefined) ?? input.hidden?.email;
+      const subjectHash = subjectEmail && /@/.test(subjectEmail) ? this.keyedHash(subjectEmail, pepper) : null;
       const values = {
         status,
-        answers_json: JSON.stringify(result.answers),
+        answers_json: JSON.stringify(plain),
+        sealed_json: Object.keys(sealed).length ? this.secrets!.encrypt(sealed) : null,
+        subject_hash: subjectHash,
         other_json: json(input.otherText),
         comments_json: json(Object.keys(comments).length ? comments : undefined),
         meta_json: json(meta),
@@ -754,16 +872,24 @@ export class Store {
         quotas_json: json(result.quotas),
         ending: result.ending ?? null,
         language: input.language ?? null,
-        updated_at: t,
-        completed_at: status === "partial" ? null : t,
+        updated_at: stamp,
+        completed_at: status === "partial" ? null : stamp,
       };
+      // IP address and user agent only when the survey asks for them and is not anonymous.
+      const ipMode = identify ? (privacy?.collection?.ip ?? "off") : "off";
+      const extra = existing
+        ? {}
+        : {
+            ip: ipMode !== "off" && opts.ip ? (ipMode === "truncated" ? truncateIp(opts.ip) : opts.ip).slice(0, 60) : null,
+            user_agent: identify && privacy?.collection?.userAgent && opts.userAgent ? opts.userAgent.slice(0, 500) : null,
+          };
       if (existing) {
         await q.updateTable("responses").set(values).where("id", "=", id).execute();
       } else {
         try {
           await q
             .insertInto("responses")
-            .values({ ...values, id, survey_id: surveyId, version, contact_id: identify ? (opts.contactId ?? null) : null, invite_id: identify ? (opts.inviteId ?? null) : null, started_at: t })
+            .values({ ...values, ...extra, id, survey_id: surveyId, version, contact_id: identify ? (opts.contactId ?? null) : null, invite_id: identify ? (opts.inviteId ?? null) : null, started_at: stamp })
             .execute();
         } catch (e) {
           // Two identical first saves racing on a database server: the second one loses on the primary key.
@@ -772,11 +898,44 @@ export class Store {
         }
       }
       if (status === "complete") for (const quota of result.quotas) await this.bumpQuota(q, surveyId, quota);
+      // Consent records: one append-only row per item decision, with the notice version and a hash of its exact text.
+      if (!existing && consentItems.length) {
+        const lang = input.language ?? survey.defaultLanguage ?? "en";
+        const noticeHash = sha256(noticeText(survey, lang));
+        const purpose = new Map((privacy?.purposes ?? []).map((p) => [p.id, p]));
+        for (const c of consentItems) {
+          await q
+            .insertInto("consent_records")
+            .values({
+              id: randomUUID(),
+              survey_id: surveyId,
+              survey_version: version,
+              response_id: id,
+              contact_id: identify ? (opts.contactId ?? null) : null,
+              subject_hash: subjectHash,
+              item_id: c.id,
+              purpose_id: c.purposeId && purpose.has(c.purposeId) ? c.purposeId : null,
+              granted: input.consents?.[c.id] === true ? 1 : 0,
+              policy_version: privacy?.notice?.policyVersion ?? null,
+              notice_sha256: noticeHash,
+              language: lang,
+              source: opts.source ?? "web",
+              created_at: t,
+            })
+            .execute();
+        }
+      }
+      // Privacy receipt: a token for the respondent's self-service page (/p/<token>); only its hash is kept.
+      let receipt: string | undefined;
+      if (status !== "partial" && privacy?.selfService !== false && !(existing && (await q.selectFrom("responses").select("receipt_hash").where("id", "=", id).executeTakeFirst())?.receipt_hash)) {
+        receipt = `wxr_${randomBytes(18).toString("base64url")}`;
+        await q.updateTable("responses").set({ receipt_hash: tokenHash(receipt) }).where("id", "=", id).execute();
+      }
       if (opts.inviteId && status !== "partial") {
         await q.updateTable("email_queue").set({ responded_at: t }).where("token", "=", opts.inviteId).where("responded_at", "is", null).execute();
         await q.updateTable("survey_links").set({ responded_at: t }).where("token", "=", opts.inviteId).where("responded_at", "is", null).execute();
       }
-      return { response: (await this.getResponse(id, q))!, issues: [] };
+      return { response: (await this.getResponse(id, q))!, issues: [], ...(receipt ? { receipt } : {}) };
     });
   }
 
@@ -786,7 +945,7 @@ export class Store {
       surveyId: String(r.survey_id),
       version: Number(r.version),
       status: r.status as ResponseStatus,
-      answers: parse(r.answers_json, {}),
+      answers: this.unseal(r, parse(r.answers_json, {})),
       otherText: parse(r.other_json, {}),
       comments: parse(r.comments_json, {}),
       meta: parse(r.meta_json, {}),
@@ -800,7 +959,21 @@ export class Store {
       startedAt: String(r.started_at),
       updatedAt: String(r.updated_at),
       completedAt: str(r.completed_at),
+      restrictedAt: str(r.restricted_at),
+      ip: str(r.ip),
+      userAgent: str(r.user_agent),
     };
+  }
+
+  /** Encrypted answers (privacy.encryptAnswers) merged back in; without the key they read "[encrypted]". */
+  private unseal(r: Row, answers: Record<string, unknown>): Record<string, unknown> {
+    if (typeof r.sealed_json !== "string" || !r.sealed_json) return answers;
+    try {
+      if (this.secrets) return { ...answers, ...this.secrets.decrypt<Record<string, unknown>>(r.sealed_json) };
+    } catch {
+      // wrong key: fall through
+    }
+    return { ...answers, __encrypted: "[encrypted]" };
   }
 
   async getResponse(id: string, q: Q = this.db): Promise<StoredResponse | null> {
@@ -809,8 +982,10 @@ export class Store {
   }
 
   /** Responses in start order. since/until filter on the last change (updated_at), until is exclusive. */
-  async listResponses(surveyId: string, opts: { status?: ResponseStatus[]; since?: string; until?: string; limit?: number; offset?: number; versions?: number[] } = {}): Promise<StoredResponse[]> {
+  async listResponses(surveyId: string, opts: { status?: ResponseStatus[]; since?: string; until?: string; limit?: number; offset?: number; versions?: number[]; includeRestricted?: boolean } = {}): Promise<StoredResponse[]> {
     let qb = this.db.selectFrom("responses").selectAll().where("survey_id", "=", surveyId);
+    // Restricted responses (GDPR Art. 18) are kept but not used: left out unless asked for (privacy tools).
+    if (!opts.includeRestricted) qb = qb.where("restricted_at", "is", null);
     if (opts.status?.length) qb = qb.where("status", "in", opts.status);
     if (opts.versions?.length) qb = qb.where("version", "in", opts.versions);
     if (opts.since) qb = qb.where("updated_at", ">=", opts.since);
@@ -854,7 +1029,7 @@ export class Store {
   // Contacts, lists, suppressions
   // -------------------------------------------------------------------------
 
-  async upsertContact(c: { email: string; name?: string; attributes?: Record<string, string>; consentSource?: string; consentAt?: string }): Promise<string> {
+  async upsertContact(c: { email: string; name?: string; attributes?: Record<string, string>; consentSource?: string; consentAt?: string; lawfulBasis?: string; consentTextVersion?: string }): Promise<string> {
     const email = c.email.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new StoreError(`Invalid email '${email}'`);
     const found = await this.db.selectFrom("contacts").select("id").where(this.emailIs("email", email)).executeTakeFirst();
@@ -866,6 +1041,8 @@ export class Store {
           attributes_json: eb.fn.coalesce(eb.val(json(c.attributes)), "attributes_json"),
           consent_source: eb.fn.coalesce(eb.val(c.consentSource ?? null), "consent_source"),
           consent_at: eb.fn.coalesce(eb.val(c.consentAt ?? null), "consent_at"),
+          lawful_basis: eb.fn.coalesce(eb.val(c.lawfulBasis ?? null), "lawful_basis"),
+          consent_text_version: eb.fn.coalesce(eb.val(c.consentTextVersion ?? null), "consent_text_version"),
         }))
         .where("id", "=", String(found.id))
         .execute();
@@ -874,7 +1051,7 @@ export class Store {
     const id = randomUUID();
     await this.db
       .insertInto("contacts")
-      .values({ id, email, name: c.name ?? null, attributes_json: json(c.attributes), consent_source: c.consentSource ?? null, consent_at: c.consentAt ?? null, created_at: now() })
+      .values({ id, email, name: c.name ?? null, attributes_json: json(c.attributes), consent_source: c.consentSource ?? null, consent_at: c.consentAt ?? null, lawful_basis: c.lawfulBasis ?? null, consent_text_version: c.consentTextVersion ?? null, created_at: now() })
       .execute();
     return id;
   }
@@ -916,8 +1093,48 @@ export class Store {
     });
   }
 
+  /** On the suppression list by address, or by keyed hash (people whose data was erased stay unsubscribed). */
   async isSuppressed(email: string, q: Q = this.db): Promise<boolean> {
-    return (await q.selectFrom("suppressions").select("email").where(this.emailIs("email", email)).executeTakeFirst()) !== undefined;
+    if ((await q.selectFrom("suppressions").select("email").where(this.emailIs("email", email)).executeTakeFirst()) !== undefined) return true;
+    if (!this.pepperValue) return false;
+    return (await q.selectFrom("suppression_hashes").select("hash").where("hash", "=", this.keyedHash(email, this.pepperValue)).executeTakeFirst()) !== undefined;
+  }
+
+  // -------------------------------------------------------------------------
+  // Keyed hashes (HMAC-SHA256 with the instance pepper) for finding people without keeping their address
+  // -------------------------------------------------------------------------
+
+  private pepperValue: string | null = null;
+
+  /**
+   * The instance pepper: WEXMIRA_PEPPER, else a random value made once and kept in the settings table
+   * (row _privacy.pepper). Keep WEXMIRA_PEPPER outside the database for stronger pseudonyms.
+   */
+  async pepper(): Promise<string> {
+    if (this.pepperValue) return this.pepperValue;
+    const env = this.env.WEXMIRA_PEPPER;
+    if (env && env.length >= 16) return (this.pepperValue = env);
+    const row = await this.db.selectFrom("settings").select("value_json").where("setting_key", "=", "_privacy.pepper").executeTakeFirst();
+    if (row) return (this.pepperValue = JSON.parse(String(row.value_json)) as string);
+    const value = randomBytes(32).toString("hex");
+    try {
+      await this.db.insertInto("settings").values({ setting_key: "_privacy.pepper", value_json: JSON.stringify(value), updated_at: now(), updated_by: "system" }).execute();
+    } catch {
+      // another process made it first
+      const again = await this.db.selectFrom("settings").select("value_json").where("setting_key", "=", "_privacy.pepper").executeTakeFirstOrThrow();
+      return (this.pepperValue = JSON.parse(String(again.value_json)) as string);
+    }
+    return (this.pepperValue = value);
+  }
+
+  /** HMAC-SHA256 of a normalised email (or any identifier) with the pepper. */
+  keyedHash(value: string, pepper = this.pepperValue ?? ""): string {
+    return createHmac("sha256", pepper).update(value.trim().toLowerCase()).digest("hex");
+  }
+
+  /** A stable pseudonym for an id within one survey (different across surveys): first 16 hex of HMAC(pepper, survey|id). */
+  pseudonym(surveyId: string, id: string): string {
+    return `p_${createHmac("sha256", this.pepperValue ?? "").update(`${surveyId}|${id}`).digest("hex").slice(0, 16)}`;
   }
 
   async listSuppressions(): Promise<{ email: string; reason: string; detail: string | null; createdAt: string }[]> {
@@ -1004,7 +1221,7 @@ export class Store {
   // Campaigns and the email queue
   // -------------------------------------------------------------------------
 
-  async createCampaign(c: { surveyId: string; listId: string; accountId: string; subject: string; bodyHtml: string; bodyText?: string; sendAt?: string; reminders?: { afterDays: number; subject?: string }[] }): Promise<string> {
+  async createCampaign(c: { surveyId: string; listId: string; accountId: string; subject: string; bodyHtml: string; bodyText?: string; sendAt?: string; reminders?: { afterDays: number; subject?: string }[]; kind?: "research" | "transactional" | "marketing" }): Promise<string> {
     await this.getSurveyRow(c.surveyId);
     const id = randomUUID();
     await this.db
@@ -1019,6 +1236,7 @@ export class Store {
         body_text: c.bodyText ?? null,
         reminders_json: json(c.reminders),
         send_at: c.sendAt ?? null,
+        kind: c.kind ?? "research",
         created_at: now(),
       })
       .execute();
@@ -1046,23 +1264,36 @@ export class Store {
    * contacts already queued for this campaign are skipped. Templates are
    * rendered later by the mail package; the queue stores them as written.
    */
-  async enqueueCampaign(campaignId: string): Promise<{ queued: number; skippedSuppressed: number; skippedDuplicate: number }> {
+  async enqueueCampaign(campaignId: string): Promise<{ queued: number; skippedSuppressed: number; skippedDuplicate: number; skippedRestricted?: number; skippedNoBasis?: number }> {
+    await this.pepper();
     return this.tx(async (q) => {
       const c = await this.getCampaign(campaignId, q);
       if (!c) throw new StoreError(`No campaign '${campaignId}'`, "not_found");
+      const kind = str((await q.selectFrom("campaigns").select("kind").where("id", "=", campaignId).executeTakeFirst())?.kind) ?? "research";
       const members = await q
         .selectFrom("list_members as m")
         .innerJoin("contacts as c", "c.id", "m.contact_id")
-        .select(["c.id", "c.email"])
+        .select(["c.id", "c.email", "c.restricted_at", "c.lawful_basis"])
         .where("m.list_id", "=", c.listId ?? "")
         .execute();
       let queued = 0;
       let skippedSuppressed = 0;
       let skippedDuplicate = 0;
+      let skippedRestricted = 0;
+      let skippedNoBasis = 0;
       const at = c.sendAt ?? now();
       for (const m of members) {
         if (await this.isSuppressed(String(m.email), q)) {
           skippedSuppressed++;
+          continue;
+        }
+        // Restricted contacts (Art. 18) get no mail; marketing needs consent or a soft opt-in on record (ePrivacy Art. 13).
+        if (m.restricted_at) {
+          skippedRestricted++;
+          continue;
+        }
+        if (kind === "marketing" && !["consent", "soft_opt_in"].includes(String(m.lawful_basis ?? ""))) {
+          skippedNoBasis++;
           continue;
         }
         if (await q.selectFrom("email_queue").select("id").where("campaign_id", "=", campaignId).where("contact_id", "=", String(m.id)).where("kind", "=", "invite").executeTakeFirst()) {
@@ -1086,7 +1317,7 @@ export class Store {
         queued++;
       }
       await q.updateTable("campaigns").set({ status: c.sendAt ? "scheduled" : "sending" }).where("id", "=", campaignId).execute();
-      return { queued, skippedSuppressed, skippedDuplicate };
+      return { queued, skippedSuppressed, skippedDuplicate, ...(skippedRestricted ? { skippedRestricted } : {}), ...(skippedNoBasis ? { skippedNoBasis } : {}) };
     });
   }
 
@@ -1094,6 +1325,7 @@ export class Store {
     e: { campaignId?: string; accountId?: string; contactId?: string; toEmail: string; kind?: "invite" | "reminder" | "test" | "notification"; subject: string; bodyHtml: string; bodyText?: string; sendAt?: string },
     q: Q = this.db,
   ): Promise<{ id: string; token: string }> {
+    if (!this.pepperValue && q === this.db) await this.pepper();
     const id = randomUUID();
     const token = randomBytes(18).toString("base64url");
     const status = e.kind !== "test" && (await this.isSuppressed(e.toEmail, q)) ? "suppressed" : "queued";
@@ -1264,6 +1496,8 @@ export class Store {
    * and whose invite was sent at least afterDays ago.
    */
   async enqueueReminders(campaignId: string, afterDays: number, subject?: string): Promise<number> {
+    const cap = await this.setting<number>("email.maxReminders");
+    await this.pepper();
     return this.tx(async (q) => {
       const c = await this.getCampaign(campaignId, q);
       if (!c) throw new StoreError(`No campaign '${campaignId}'`, "not_found");
@@ -1290,6 +1524,11 @@ export class Store {
           .where("created_at", ">=", cutoff)
           .executeTakeFirst();
         if (already) continue;
+        // Reminder cap (email.maxReminders): nobody gets more than that many reminders for one campaign.
+        const sent = await q.selectFrom("email_queue").select((eb) => eb.fn.countAll().as("n")).where("campaign_id", "=", campaignId).where("contact_id", "=", str(r.contact_id)).where("kind", "=", "reminder").executeTakeFirst();
+        if (Number(sent?.n ?? 0) >= cap) continue;
+        const restricted = r.contact_id ? await q.selectFrom("contacts").select("restricted_at").where("id", "=", String(r.contact_id)).executeTakeFirst() : undefined;
+        if (restricted?.restricted_at) continue;
         await this.enqueueEmail(
           {
             campaignId,
@@ -1630,6 +1869,9 @@ export class Store {
       disabled: Number(r.disabled) === 1,
       createdAt: String(r.created_at),
       lastLoginAt: str(r.last_login_at),
+      personalData: (str(r.personal_data) as PersonalAccess | null) ?? null,
+      privacyOfficer: Number(r.privacy_officer ?? 0) === 1,
+      totpEnabled: Number(r.totp_enabled ?? 0) === 1,
     };
   }
 
@@ -1663,7 +1905,7 @@ export class Store {
   }
 
   /** Change name, role, disabled or password. The last active admin can't be demoted or disabled. */
-  async updateUser(id: string, patch: { name?: string | null; role?: UserRole; disabled?: boolean; password?: string; email?: string }): Promise<UserRow> {
+  async updateUser(id: string, patch: { name?: string | null; role?: UserRole; disabled?: boolean; password?: string; email?: string; personalData?: PersonalAccess | null; privacyOfficer?: boolean; reset2fa?: boolean }): Promise<UserRow> {
     if (patch.password !== undefined) await this.checkPassword(patch.password); // reads settings: outside the transaction
     return this.tx(async (q) => {
       const cur = await this.getUser(id, q);
@@ -1683,6 +1925,12 @@ export class Store {
       if (patch.password !== undefined) {
         set.password_hash = await hashPassword(patch.password);
       }
+      if (patch.personalData !== undefined) {
+        if (patch.personalData !== null && !PERSONAL_ACCESS.includes(patch.personalData)) throw new StoreError(`personalData must be one of ${PERSONAL_ACCESS.join(", ")} or null`);
+        set.personal_data = patch.personalData;
+      }
+      if (patch.privacyOfficer !== undefined) set.privacy_officer = patch.privacyOfficer ? 1 : 0;
+      if (patch.reset2fa) Object.assign(set, { totp_enabled: 0, totp_secret_enc: null, recovery_json: null });
       if (Object.keys(set).length) await q.updateTable("users").set(set).where("id", "=", id).execute();
       // A new password or a disabled account signs the user out everywhere.
       if (patch.password !== undefined || patch.disabled === true) await q.deleteFrom("sessions").where("user_id", "=", id).execute();
@@ -1868,11 +2116,15 @@ export class Store {
       lastUsedAt: str(r.last_used_at),
       expiresAt: str(r.expires_at),
       revokedAt: str(r.revoked_at),
+      personalData: (str(r.personal_data) as PersonalAccess | null) ?? null,
+      surveyIds: parse<string[] | null>(r.survey_ids, null),
     };
   }
 
   /** A new token; the plain token is returned once and never stored. */
-  async createApiToken(t: { name: string; kind: "api" | "mcp"; role: UserRole; expiresAt?: string | null; createdBy?: string }): Promise<{ token: string; row: ApiTokenRow }> {
+  async createApiToken(t: { name: string; kind: "api" | "mcp"; role: UserRole; expiresAt?: string | null; createdBy?: string; personalData?: PersonalAccess | null; surveyIds?: string[] | null }): Promise<{ token: string; row: ApiTokenRow }> {
+    if (t.personalData && !PERSONAL_ACCESS.includes(t.personalData)) throw new StoreError(`personalData must be one of ${PERSONAL_ACCESS.join(", ")}`);
+    if (t.surveyIds && (t.surveyIds.length > 500 || t.surveyIds.some((x) => typeof x !== "string" || !x))) throw new StoreError("surveyIds must be a list of survey ids");
     const name = t.name.trim();
     if (!name || name.length > 120) throw new StoreError("Give the token a name (up to 120 characters)");
     if (!USER_ROLES.includes(t.role)) throw new StoreError(`Role must be one of ${USER_ROLES.join(", ")}`);
@@ -1893,6 +2145,8 @@ export class Store {
         created_at: now(),
         created_by: t.createdBy ?? null,
         expires_at: t.expiresAt ? new Date(t.expiresAt).toISOString() : null,
+        personal_data: t.personalData ?? null,
+        survey_ids: t.surveyIds?.length ? JSON.stringify(t.surveyIds) : null,
       })
       .execute();
     const row = await this.db.selectFrom("api_keys").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
@@ -2055,7 +2309,7 @@ export class Store {
   /** Rows per table (system health). */
   async tableCounts(): Promise<Record<string, number>> {
     const out: Record<string, number> = {};
-    for (const t of ["surveys", "survey_versions", "responses", "contacts", "lists", "campaigns", "email_queue", "suppressions", "users", "sessions", "api_keys", "audit_log", "settings", "survey_events"]) out[t] = await this.count(t);
+    for (const t of ["surveys", "survey_versions", "responses", "contacts", "lists", "campaigns", "email_queue", "suppressions", "users", "sessions", "api_keys", "audit_log", "settings", "survey_events", "consent_records", "subject_requests", "erasure_ledger", "breaches"]) out[t] = await this.count(t);
     return out;
   }
 

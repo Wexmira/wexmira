@@ -10,8 +10,8 @@
  * Database page and docs/DATABASES.md).
  */
 
-export type SettingGroup = "general" | "email" | "security" | "storage" | "exports" | "themes" | "localisation";
-export const SETTING_GROUPS: SettingGroup[] = ["general", "email", "security", "storage", "exports", "themes", "localisation"];
+export type SettingGroup = "general" | "email" | "security" | "storage" | "exports" | "themes" | "localisation" | "privacy";
+export const SETTING_GROUPS: SettingGroup[] = ["general", "email", "security", "storage", "exports", "themes", "localisation", "privacy"];
 
 export interface SettingDef {
   key: string;
@@ -59,12 +59,15 @@ export const SETTINGS: SettingDef[] = [
   { key: "email.defaultReplyTo", group: "email", label: "Default reply-to", type: "email", default: "", help: "For new mail accounts." },
   { key: "email.suppressHardBounces", group: "email", label: "Stop emailing hard bounces", type: "boolean", default: true, help: "A permanent 550 error puts the address on the suppression list." },
   { key: "email.listUnsubscribe", group: "email", label: "One-click unsubscribe headers", type: "boolean", default: true, help: "List-Unsubscribe and RFC 8058 one-click headers (Gmail and Yahoo require them for bulk mail)." },
+  { key: "email.maxReminders", group: "email", label: "Reminders per invitation (most)", type: "number", default: 2, min: 0, max: 10, help: "No contact gets more reminders than this for one campaign." },
+  { key: "email.requireTls", group: "email", label: "Require TLS to the mail server", type: "boolean", default: true, help: "Refuse to send over an unencrypted SMTP connection (local test servers on localhost are exempt)." },
   { key: "email.bounceWebhookSecret", group: "email", label: "Bounce webhook secret", type: "string", default: "", secret: true, help: "Your provider can POST {\"email\":\"...\",\"type\":\"bounce\"|\"complaint\"} to /api/hooks/bounce?secret=<this>." },
 
   // Security
   { key: "security.passwordMinLength", group: "security", label: "Minimum password length", type: "number", default: 8, min: 8, max: 128 },
   { key: "security.passwordRequireMixed", group: "security", label: "Passwords need letters and digits", type: "boolean", default: false },
   { key: "security.sessionHours", group: "security", label: "Session lifetime (hours)", type: "number", default: 168, min: 1, max: 8760, help: "New sign-ins; existing sessions keep their end time." },
+  { key: "security.require2faAdmins", group: "security", label: "Admins must use two-factor sign-in", type: "boolean", default: false, help: "Admins without an authenticator app set one up at their next sign-in." },
   { key: "security.maxFailedLogins", group: "security", label: "Failed sign-ins before a 15-minute lock", type: "number", default: 10, min: 3, max: 100, help: "Per account and address." },
 
   // Storage and uploads
@@ -84,6 +87,38 @@ export const SETTINGS: SettingDef[] = [
   { key: "themes.defaultPreset", group: "themes", label: "Theme of new surveys", type: "select", default: "", options: ["", "light", "dark", "minimal"], help: "Empty = no theme (the respondent page's default look)." },
   { key: "themes.defaultPrimaryColor", group: "themes", label: "Primary colour of new surveys", type: "color", default: "" },
   { key: "themes.hideBranding", group: "themes", label: "Hide 'Made with Wexmira' on new surveys", type: "boolean", default: false },
+
+  // Privacy (GDPR). See docs/GDPR.md: software alone can't make an organisation compliant.
+  { key: "privacy.controllerName", group: "privacy", label: "Organisation (controller)", type: "string", default: "", max: 200, help: "Who decides why and how survey data is used. Default controller in notices and the record of processing." },
+  { key: "privacy.controllerContact", group: "privacy", label: "Privacy contact", type: "string", default: "", max: 300, help: "Email or address where people send privacy requests." },
+  { key: "privacy.dpoContact", group: "privacy", label: "Data protection officer", type: "string", default: "", max: 300 },
+  { key: "privacy.authorityName", group: "privacy", label: "Supervisory authority", type: "string", default: "", max: 200, help: "e.g. Data Protection Commission (Ireland), ICO (UK), Data Protection Authority of Sri Lanka." },
+  { key: "privacy.authorityUrl", group: "privacy", label: "Supervisory authority website", type: "url", default: "" },
+  { key: "privacy.policyUrl", group: "privacy", label: "Privacy policy URL", type: "url", default: "", help: "Linked from notices and invitation emails." },
+  { key: "privacy.hostingRegion", group: "privacy", label: "Where this server and its database run", type: "string", default: "", max: 200, help: "Country or region (data residency), for the record of processing and data flows." },
+  { key: "privacy.officerEmail", group: "privacy", label: "Alerts go to", type: "email", default: "", help: "Privacy officer address for request deadlines, breach deadlines and security alerts (sent with the default mail account)." },
+  { key: "privacy.publishCheck", group: "privacy", label: "Privacy check before publishing", type: "select", default: "block", options: ["block", "warn"], help: "block: surveys that collect personal data without a notice (and similar problems) can't be published. warn: publish with warnings." },
+  { key: "privacy.mcpPersonalData", group: "privacy", label: "Personal data shown to AI agents (MCP)", type: "select", default: "redacted", options: ["redacted", "pseudonymised", "full"], help: "Data returned to an AI agent is sent to that agent's model provider. redacted: personal answers, hidden fields and contacts are removed and emails/phone numbers scrubbed from free text; pseudonymised: contacts become stable pseudonyms; full: everything. MCP tokens can override it." },
+  { key: "privacy.allowExternalAssets", group: "privacy", label: "Let respondent pages load pictures and fonts from other servers", type: "boolean", default: false, help: "Off: respondent pages load only from this server (no third-party requests, so no respondent IP leaks to other hosts)." },
+  { key: "privacy.requireContactBasis", group: "privacy", label: "Contacts need a lawful basis", type: "boolean", default: false, help: "Refuse contact imports without a lawful basis (per row or for the whole file)." },
+  { key: "privacy.minCellSize", group: "privacy", label: "Smallest group shown on shared dashboards", type: "number", default: 5, min: 1, max: 100, help: "Read-only dashboard links hide results based on fewer responses than this, so nobody can be singled out." },
+  { key: "privacy.encryptAnswers", group: "privacy", label: "Encrypt answers at rest", type: "select", default: "off", options: ["off", "special", "personal"], help: "Encrypt answers to special-category (or all personal) questions in the database with WEXMIRA_SECRET (AES-256-GCM). Losing the secret loses those answers." },
+  { key: "privacy.retentionAuto", group: "privacy", label: "Run retention rules every day", type: "boolean", default: true },
+  { key: "privacy.responsesDays", group: "privacy", label: "Keep responses (days)", type: "number", default: 0, min: 0, max: 36500, help: "0 = until deleted by hand or by the survey's own rule." },
+  { key: "privacy.partialsDays", group: "privacy", label: "Keep unfinished responses (days)", type: "number", default: 30, min: 0, max: 3650, help: "0 = keep." },
+  { key: "privacy.ipDays", group: "privacy", label: "Keep IP addresses and user agents (days)", type: "number", default: 30, min: 0, max: 3650, help: "Only stored when a survey turns them on." },
+  { key: "privacy.exportsHours", group: "privacy", label: "Keep export files (hours)", type: "number", default: 24, min: 0, max: 8760, help: "Files written by export_responses and export_pdf are deleted after this. 0 = keep." },
+  { key: "privacy.mailBodiesDays", group: "privacy", label: "Keep the text of sent emails (days)", type: "number", default: 30, min: 0, max: 3650, help: "After this the queue keeps only who, when and the status. 0 = keep." },
+  { key: "privacy.mailMetaDays", group: "privacy", label: "Keep email queue records (days)", type: "number", default: 730, min: 0, max: 36500, help: "0 = keep." },
+  { key: "privacy.contactsInactiveDays", group: "privacy", label: "Delete contacts not emailed for (days)", type: "number", default: 0, min: 0, max: 36500, help: "0 = keep." },
+  { key: "privacy.auditDays", group: "privacy", label: "Keep the audit log (days)", type: "number", default: 0, min: 0, max: 36500, help: "0 = keep." },
+  { key: "privacy.requestsYears", group: "privacy", label: "Keep closed privacy requests (years)", type: "number", default: 3, min: 1, max: 20 },
+  { key: "privacy.vacuumAfterErase", group: "privacy", label: "Compact the SQLite file after erasures", type: "boolean", default: true, help: "SQLite only: VACUUM after erasures and purges, so deleted data doesn't linger in free pages." },
+  { key: "privacy.backupDir", group: "privacy", label: "Backup folder", type: "string", default: "backups", env: "WEXMIRA_BACKUP_DIR", help: "Where scheduled and manual backups are written (wexmira-backup-*.json[.enc] and manifest.json)." },
+  { key: "privacy.backupAuto", group: "privacy", label: "Back up every day", type: "boolean", default: false },
+  { key: "privacy.backupRetentionDays", group: "privacy", label: "Keep backups (days)", type: "number", default: 35, min: 1, max: 3650, help: "Older backup files are deleted, so erased data leaves the backups by then." },
+  { key: "privacy.backupEncrypt", group: "privacy", label: "Encrypt backups", type: "boolean", default: true, help: "AES-256-GCM with WEXMIRA_SECRET (needed to restore them)." },
+  { key: "privacy.breachHours", group: "privacy", label: "Hours to notify the authority of a breach", type: "number", default: 72, min: 1, max: 720 },
 
   // Localisation
   { key: "localisation.languages", group: "localisation", label: "Languages offered", type: "list", default: ["en", "si", "ta"], public: true, help: "Language codes suggested when adding a translation." },

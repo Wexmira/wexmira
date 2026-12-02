@@ -513,6 +513,162 @@ ALTER TABLE responses ADD COLUMN meta_json TEXT;
       await db.schema.createIndex("dashboard_shares_survey").on("dashboard_shares").columns(["survey_id", "dashboard_id"]).execute();
     },
   },
+  {
+    id: 8,
+    // GDPR: consent records, data subject requests, the erasure ledger (replayed after restores), keyed-hash
+    // suppressions that survive erasure, the breach register, retention runs, export files, data-flow notes and
+    // per-survey access. Responses and contacts can be restricted; responses can keep an IP/user agent (opt-in),
+    // a privacy receipt hash, a keyed hash of the respondent's email and encrypted answers. Users get a
+    // personal-data permission, the privacy-officer flag and TOTP; the audit log becomes a hash chain.
+    up: async (db, d) => {
+      const T = columnTypes(d);
+      const time = T.short;
+      await table(db, d, "consent_records")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("survey_id", T.id)
+        .addColumn("survey_version", T.int)
+        .addColumn("response_id", T.id)
+        .addColumn("contact_id", T.id)
+        .addColumn("subject_hash", T.id)
+        .addColumn("item_id", T.id, nn)
+        .addColumn("purpose_id", T.id)
+        .addColumn("granted", T.int, nn)
+        .addColumn("policy_version", T.short)
+        .addColumn("notice_sha256", T.short)
+        .addColumn("language", T.short)
+        .addColumn("source", T.short, nn)
+        .addColumn("created_at", time, nn)
+        .addColumn("withdrawn_at", time)
+        .addColumn("withdrawal_channel", T.short)
+        .execute();
+      await db.schema.createIndex("consent_records_response").on("consent_records").column("response_id").execute();
+      await db.schema.createIndex("consent_records_subject").on("consent_records").column("subject_hash").execute();
+      await table(db, d, "subject_requests")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("type", T.short, nn)
+        .addColumn("status", T.short, nn)
+        .addColumn("subject_email", T.short)
+        .addColumn("subject_hash", T.id)
+        .addColumn("subject_refs_json", T.long)
+        .addColumn("received_at", time, nn)
+        .addColumn("due_at", time, nn)
+        .addColumn("extended_until", time)
+        .addColumn("extension_reason", T.long)
+        .addColumn("verification_json", T.long)
+        .addColumn("handled_by", T.short)
+        .addColumn("closed_at", time)
+        .addColumn("refusal_reason", T.long)
+        .addColumn("notes", T.long)
+        .addColumn("result_json", T.long)
+        .addColumn("created_by", T.short)
+        .addColumn("updated_at", time, nn)
+        .execute();
+      await db.schema.createIndex("subject_requests_subject").on("subject_requests").column("subject_hash").execute();
+      await table(db, d, "erasure_ledger")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("kind", T.short, nn)
+        .addColumn("key_hash", T.id, nn)
+        .addColumn("request_id", T.id)
+        .addColumn("erased_at", time, nn)
+        .execute();
+      await db.schema.createIndex("erasure_ledger_key").on("erasure_ledger").columns(["kind", "key_hash"]).execute();
+      await table(db, d, "suppression_hashes")
+        .addColumn("hash", T.id, (c) => c.primaryKey())
+        .addColumn("reason", T.short, nn)
+        .addColumn("scope", T.short, (c) => c.notNull().defaultTo("all"))
+        .addColumn("created_at", time, nn)
+        .execute();
+      await table(db, d, "breaches")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("title", T.short, nn)
+        .addColumn("description", T.long)
+        .addColumn("status", T.short, nn)
+        .addColumn("detected_at", time, nn)
+        .addColumn("aware_at", time, nn)
+        .addColumn("deadline_at", time, nn)
+        .addColumn("risk", T.short)
+        .addColumn("data_json", T.long)
+        .addColumn("subjects_estimate", T.int)
+        .addColumn("consequences", T.long)
+        .addColumn("measures", T.long)
+        .addColumn("decision", T.long)
+        .addColumn("authority_notified_at", time)
+        .addColumn("subjects_notified_at", time)
+        .addColumn("created_by", T.short)
+        .addColumn("updated_at", time, nn)
+        .execute();
+      await table(db, d, "retention_runs")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("at", time, nn)
+        .addColumn("actor", T.short, nn)
+        .addColumn("dry_run", T.int, nn)
+        .addColumn("counts_json", T.long, nn)
+        .execute();
+      await table(db, d, "export_files")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("path", T.long, nn)
+        .addColumn("survey_id", T.id)
+        .addColumn("kind", T.short, nn)
+        .addColumn("rows_count", T.int)
+        .addColumn("personal", T.int)
+        .addColumn("created_at", time, nn)
+        .addColumn("created_by", T.short)
+        .addColumn("deleted_at", time)
+        .execute();
+      await table(db, d, "data_flows")
+        .addColumn("id", T.id, (c) => c.primaryKey())
+        .addColumn("country", T.short)
+        .addColumn("safeguard", T.long)
+        .addColumn("processor", T.short)
+        .addColumn("dpa", T.short)
+        .addColumn("notes", T.long)
+        .addColumn("updated_at", time, nn)
+        .addColumn("updated_by", T.short)
+        .execute();
+      await table(db, d, "survey_access")
+        .addColumn("survey_id", T.id, (c) => c.notNull().references("surveys.id").onDelete("cascade"))
+        .addColumn("user_id", T.id, (c) => c.notNull().references("users.id").onDelete("cascade"))
+        .addColumn("access", T.short, nn)
+        .addColumn("created_at", time, nn)
+        .addPrimaryKeyConstraint("survey_access_pk", ["survey_id", "user_id"])
+        .execute();
+      await addColumns(db, d, "responses", [
+        ["restricted_at", T.short],
+        ["ip", T.short],
+        ["user_agent", T.long],
+        ["receipt_hash", T.id],
+        ["subject_hash", T.id],
+        ["sealed_json", T.long],
+      ]);
+      await db.schema.createIndex("responses_receipt").on("responses").column("receipt_hash").execute();
+      await db.schema.createIndex("responses_subject").on("responses").column("subject_hash").execute();
+      await addColumns(db, d, "contacts", [
+        ["restricted_at", T.short],
+        ["lawful_basis", T.short],
+        ["consent_text_version", T.short],
+        ["legal_hold", T.int],
+      ]);
+      await addColumns(db, d, "users", [
+        ["personal_data", T.short],
+        ["privacy_officer", T.int],
+        ["totp_secret_enc", T.long],
+        ["totp_enabled", T.int],
+        ["recovery_json", T.long],
+      ]);
+      await addColumns(db, d, "audit_log", [
+        ["actor_type", T.short],
+        ["content_hash", T.short],
+        ["prev_hash", T.short],
+        ["hash", T.short],
+        ["redacted", T.int],
+      ]);
+      await addColumns(db, d, "api_keys", [
+        ["personal_data", T.short],
+        ["survey_ids", T.long],
+      ]);
+      await addColumns(db, d, "campaigns", [["kind", T.short]]);
+    },
+  },
 ];
 
 /** Add nullable columns (SQL Server writes "ADD col" in one statement; the others one ALTER per column). */
