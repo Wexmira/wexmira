@@ -20,6 +20,11 @@ function stripComments(css: string): string {
 }
 
 /** Problems with a custom CSS text; empty when it is fine to use. */
+/** The https URLs custom CSS would load from other servers (refused while privacy.allowExternalAssets is off). */
+export function externalCssUrls(css: string): string[] {
+  return [...stripComments(css).matchAll(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi)].map((m) => m[2]!.trim()).filter((u) => /^https:\/\//i.test(u));
+}
+
 export function checkCustomCss(css: string): string[] {
   const out: string[] = [];
   const text = stripComments(css);

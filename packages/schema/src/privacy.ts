@@ -260,6 +260,8 @@ export function privacyProblems(survey: Survey): PrivacyCheck {
     const freeText = inv.filter((i) => i.type === "open_text" && i.dataClass === "none");
     if (freeText.length) warnings.push({ path: "$.pages", message: `Free-text questions (${freeText.slice(0, 5).map((i) => i.questionId).join(", ")}) let people type their name or other identifying details; responses can't be promised to be anonymous.` });
     if (p?.collection?.ip && p.collection.ip !== "off") warnings.push({ path: "$.privacy.collection.ip", message: "IP addresses are never stored for anonymous surveys; this setting has no effect until identification is optional or required." });
+    const hidden = (survey.hiddenFields ?? []).map((h) => h.id);
+    if (hidden.length) warnings.push({ path: "$.hiddenFields", message: `The survey is anonymous but has hidden fields (${hidden.slice(0, 5).join(", ")}). Values filled from the contact list on email invitations and personal links (email, customer ids, other attributes) are dropped from anonymous responses; values in the survey link's URL are kept, so never put names, emails or customer ids there.` });
   } else if (p?.collection?.ip === "full") {
     warnings.push({ path: "$.privacy.collection.ip", message: "Full IP addresses are stored. Prefer 'truncated' (still pseudonymous personal data) and keep them only briefly (privacy.ipDays)." });
   }

@@ -156,8 +156,11 @@ export const USER_ROLES: UserRole[] = ["admin", "editor", "viewer"];
 /** How much personal data someone sees: full, pseudonymised (contacts as pseudonyms) or redacted. */
 export type PersonalAccess = "full" | "pseudonymised" | "redacted";
 export const PERSONAL_ACCESS: PersonalAccess[] = ["full", "pseudonymised", "redacted"];
-/** Default by role when a user or token has no explicit setting: viewers see responses without personal data. */
-export const roleAccess = (role: UserRole): PersonalAccess => (role === "viewer" ? "redacted" : "full");
+/**
+ * Default by role when a user or token has no explicit setting: only admins see personal data; editors and
+ * viewers get responses, exports and contact lists without it (an admin can give an editor full access).
+ */
+export const roleAccess = (role: UserRole): PersonalAccess => (role === "admin" ? "full" : "redacted");
 
 export interface UserRow {
   id: string;
@@ -167,7 +170,7 @@ export interface UserRow {
   disabled: boolean;
   createdAt: string;
   lastLoginAt: string | null;
-  /** Explicit personal-data access (null = by role: admins and editors full, viewers redacted). */
+  /** Explicit personal-data access (null = by role: admins full, editors and viewers redacted). */
   personalData: PersonalAccess | null;
   /** Can handle privacy requests, retention, breaches and the audit log without being an admin. */
   privacyOfficer: boolean;
@@ -795,6 +798,10 @@ export class Store {
   ): Promise<{ response: StoredResponse | null; issues: { questionId: string; message: string }[]; receipt?: string }> {
     const encryptMode = this.secrets ? await this.setting<string>("privacy.encryptAnswers") : "off";
     const pepper = await this.pepper();
+    // The invited contact's values (read before the transaction): anonymous surveys must not store them in hidden fields.
+    const invited = opts.inviteId ? await this.findInvite(opts.inviteId) : null;
+    const contact = invited?.contactId ? await this.getContact(invited.contactId) : null;
+    const contactValues = new Set([contact?.email, ...Object.values(contact?.attributes ?? {})].filter((v): v is string => !!v).map((v) => v.trim().toLowerCase()));
     return this.tx(async (q) => {
       const row = await this.getSurveyRow(surveyId, q);
       if (row.status !== "open" && !opts.testMode) throw new StoreError(`Survey '${surveyId}' is ${row.status}`, "closed");
@@ -857,8 +864,11 @@ export class Store {
       // A keyed hash of the respondent's email (an email question, the email hidden field or the contact) lets
       // subject requests find the response without decrypting or scanning every answer.
       const emailQ = survey.pages.flatMap((p) => p.questions).flatMap((x) => (x.type === "panel" ? x.questions : [x])).find((x) => x.type === "open_text" && x.inputType === "email");
+      // Anonymous surveys keep no keyed hash: the finder must not be able to locate an anonymous answer by email.
       const subjectEmail = (emailQ && typeof result.answers[emailQ.id] === "string" ? (result.answers[emailQ.id] as string) : undefined) ?? input.hidden?.email;
-      const subjectHash = subjectEmail && /@/.test(subjectEmail) ? this.keyedHash(subjectEmail, pepper) : null;
+      const subjectHash = identify && subjectEmail && /@/.test(subjectEmail) ? this.keyedHash(subjectEmail, pepper) : null;
+      // Anonymous: hidden fields filled from the invited contact (email, CRM attributes) are dropped before storing.
+      const hidden = identify || !contactValues.size ? input.hidden : Object.fromEntries(Object.entries(input.hidden ?? {}).filter(([, v]) => !contactValues.has(String(v).trim().toLowerCase())));
       const values = {
         status,
         answers_json: JSON.stringify(plain),
@@ -867,7 +877,7 @@ export class Store {
         other_json: json(input.otherText),
         comments_json: json(Object.keys(comments).length ? comments : undefined),
         meta_json: json(meta),
-        hidden_json: json(input.hidden),
+        hidden_json: json(hidden && Object.keys(hidden).length ? hidden : undefined),
         variables_json: json(result.variables),
         quotas_json: json(result.quotas),
         ending: result.ending ?? null,
@@ -932,8 +942,10 @@ export class Store {
         await q.updateTable("responses").set({ receipt_hash: tokenHash(receipt) }).where("id", "=", id).execute();
       }
       if (opts.inviteId && status !== "partial") {
-        await q.updateTable("email_queue").set({ responded_at: t }).where("token", "=", opts.inviteId).where("responded_at", "is", null).execute();
-        await q.updateTable("survey_links").set({ responded_at: t }).where("token", "=", opts.inviteId).where("responded_at", "is", null).execute();
+        // Anonymous: the invitation is marked answered with the day only (noon UTC), so it can't be joined to the response by time.
+        const answered = identify ? t : `${t.slice(0, 10)}T12:00:00.000Z`;
+        await q.updateTable("email_queue").set({ responded_at: answered }).where("token", "=", opts.inviteId).where("responded_at", "is", null).execute();
+        await q.updateTable("survey_links").set({ responded_at: answered }).where("token", "=", opts.inviteId).where("responded_at", "is", null).execute();
       }
       return { response: (await this.getResponse(id, q))!, issues: [], ...(receipt ? { receipt } : {}) };
     });
@@ -994,15 +1006,28 @@ export class Store {
     return rows.map((r) => this.responseRow(r));
   }
 
-  async responseCounts(surveyId: string, q: Q = this.db): Promise<Record<ResponseStatus, number>> {
+  /** Responses by status. restricted: only "restricted" (Art. 18) ones, or "exclude" them (results); default all (limits). */
+  async responseCounts(surveyId: string, q: Q = this.db, opts: { restricted?: "only" | "exclude" } = {}): Promise<Record<ResponseStatus, number>> {
     const out: Record<ResponseStatus, number> = { partial: 0, complete: 0, screenout: 0, quota_full: 0 };
-    const rows = await q
+    let qb = q
       .selectFrom("responses")
       .select((eb) => ["status", eb.fn.countAll().as("n")])
-      .where("survey_id", "=", surveyId)
-      .groupBy("status")
-      .execute();
+      .where("survey_id", "=", surveyId);
+    if (opts.restricted) qb = qb.where("restricted_at", opts.restricted === "only" ? "is not" : "is", null);
+    const rows = await qb.groupBy("status").execute();
     for (const r of rows) out[r.status as ResponseStatus] = Number(r.n);
+    return out;
+  }
+
+  /** Consent decisions per response and consent item, for export columns. */
+  async consentStates(surveyId: string): Promise<Map<string, Record<string, "granted" | "refused" | "withdrawn">>> {
+    const rows = await this.db.selectFrom("consent_records").select(["response_id", "item_id", "granted", "withdrawn_at"]).where("survey_id", "=", surveyId).where("response_id", "is not", null).orderBy("created_at").execute();
+    const out = new Map<string, Record<string, "granted" | "refused" | "withdrawn">>();
+    for (const r of rows) {
+      const m = out.get(String(r.response_id)) ?? {};
+      m[String(r.item_id)] = Number(r.granted) !== 1 ? "refused" : r.withdrawn_at ? "withdrawn" : "granted";
+      out.set(String(r.response_id), m);
+    }
     return out;
   }
 

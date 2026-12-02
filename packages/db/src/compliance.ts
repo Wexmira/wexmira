@@ -5,7 +5,7 @@
  *
  * The generated documents are drafts for the organisation to check and complete; they are not legal advice.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { dataInventory, dpiaScreening, externalResources, LAWFUL_BASIS_LABELS, personalDataReasons, privacyProblems, text, type Survey } from "@wexmira/schema";
 import { describeDb } from "./config.js";
 import { listSubjectRequests } from "./privacy.js";
@@ -357,6 +357,7 @@ export async function generateRopa(store: Store, opts: { all?: boolean } = {}) {
     name: (await store.setting<string>("privacy.controllerName")) || "[organisation]",
     contact: (await store.setting<string>("privacy.controllerContact")) || null,
     dpo: (await store.setting<string>("privacy.dpoContact")) || null,
+    authority: [(await store.setting<string>("privacy.authorityName")) || "", (await store.setting<string>("privacy.authorityUrl")) || ""].filter(Boolean).join(", ") || null,
   };
   const flows = await dataFlows(store);
   const entries = [];
@@ -373,7 +374,7 @@ export async function generateRopa(store: Store, opts: { all?: boolean } = {}) {
       activity: text(survey.title, lang),
       status: s.status,
       purposes: (p?.purposes ?? []).map((x) => `${text(x.text, lang)}: ${LAWFUL_BASIS_LABELS[x.lawfulBasis]}`),
-      controllers: (p?.controllers ?? []).map((c) => c.name),
+      controllers: (p?.controllers ?? []).map((c) => `${c.name}${c.contact ? `, ${c.contact}` : ""}${c.dpoContact ? `. DPO: ${c.dpoContact}` : ""}`),
       subjects: [`Survey respondents${p?.audience?.childrenLikely ? " (may include children)" : ""}${p?.audience?.employees ? " (employees)" : ""}`, ...(identified ? ["Contacts invited by email or personal link"] : [])],
       dataCategories: [
         ...inv.map((i) => `${i.title} (${i.dataClass})`),
@@ -390,15 +391,22 @@ export async function generateRopa(store: Store, opts: { all?: boolean } = {}) {
       problems: privacyProblems(survey).errors.map((e) => e.message),
     });
   }
+  // No instance controller set: the controllers the surveys name.
+  if (!controller.contact && controller.name === "[organisation]") {
+    const named = [...new Set(entries.flatMap((e) => e.controllers.map((c) => c.split(",")[0]!.split(". DPO")[0]!)))];
+    if (named.length) controller.name = named.join("; ");
+  }
   const md = [
     `# Record of processing activities (GDPR Art. 30)`,
     ``,
     `Controller: ${controller.name}${controller.contact ? `, ${controller.contact}` : ""}${controller.dpo ? `. DPO: ${controller.dpo}` : ""}`,
+    `Supervisory authority: ${controller.authority ?? "_not set (Admin > Settings > Privacy)_"}`,
     `Generated ${new Date().toISOString().slice(0, 10)} by Wexmira from the surveys' privacy settings. A draft to check and keep up to date; not legal advice.`,
     ``,
     ...entries.flatMap((e) => [
       `## ${e.activity} (${e.surveyId})`,
       ``,
+      ...(e.controllers.length ? [`- **Controller:** ${e.controllers.join("; ")}`] : []),
       `- **Purposes and lawful basis:** ${e.purposes.join("; ") || "_not set_"}`,
       `- **Categories of data subjects:** ${e.subjects.join("; ")}`,
       `- **Categories of personal data:** ${e.dataCategories.join("; ") || "_none detected_"}`,
@@ -576,4 +584,36 @@ export async function surveyAccessChecker(store: Store, who: { user?: UserRow | 
   const restricted = new Set(rows.map((r) => String(r.survey_id)));
   const mine = new Map(rows.filter((r) => r.user_id === who.user!.id).map((r) => [String(r.survey_id), String(r.access)]));
   return (id, write) => (!scope || scope.has(id)) && (!restricted.has(id) || (mine.has(id) && (!write || mine.get(id) === "edit")));
+}
+
+/**
+ * Warnings and critical alerts (request and breach deadlines, failed sign-ins...) emailed to privacy.officerEmail
+ * with the default mail account; each alert at most once a day. Returns how many alerts were sent (0 when no
+ * address or mail account is set, or nothing is new).
+ */
+export async function emailOfficerAlerts(store: Store, at = Date.now()): Promise<number> {
+  const to = await store.setting<string>("privacy.officerEmail");
+  if (!to) return 0;
+  const accounts = await store.listMailAccounts();
+  const account = accounts.find((a) => a.isDefault) ?? accounts[0];
+  if (!account) return 0;
+  const since = new Date(at - 24 * HOUR).toISOString();
+  const fresh: Alert[] = [];
+  for (const a of (await securityAlerts(store, at)).filter((x) => x.level !== "info")) {
+    const key = `alert:${a.kind}:${createHash("sha256").update(a.message).digest("hex").slice(0, 16)}`;
+    if (await store.db.selectFrom("audit_log").select("id").where("action", "=", "officer_alert").where("target", "=", key).where("at", ">=", since).executeTakeFirst()) continue;
+    await store.audit("system", "officer_alert", key, { kind: a.kind, level: a.level });
+    fresh.push(a);
+  }
+  if (!fresh.length) return 0;
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  await store.enqueueEmail({
+    accountId: account.id,
+    toEmail: to,
+    kind: "notification",
+    subject: `Wexmira privacy alerts: ${fresh.length} need a look`,
+    bodyText: `${fresh.map((a) => `- [${a.level}] ${a.message}`).join("\n")}\n\nOpen the privacy centre to act on them.`,
+    bodyHtml: `<p>Privacy alerts from Wexmira:</p><ul>${fresh.map((a) => `<li><strong>${esc(a.level)}</strong>: ${esc(a.message)}</li>`).join("")}</ul><p>Open the privacy centre to act on them.</p>`,
+  });
+  return fresh.length;
 }

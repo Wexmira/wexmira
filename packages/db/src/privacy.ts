@@ -7,7 +7,7 @@
  * (keyed hashes and random ids only) that is replayed after a restore, so erased people stay erased even
  * when an older backup comes back.
  */
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { allQuestions, isAnswerable, LAWFUL_BASIS_LABELS, noticeText, text, validateAnswer, type Survey } from "@wexmira/schema";
@@ -17,10 +17,14 @@ type Row = Record<string, any>;
 const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
 const parse = <T>(v: unknown, fallback: T): T => (typeof v === "string" && v ? (JSON.parse(v) as T) : fallback);
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-/** Kysely needs a non-empty list for `in`. */
+/**
+ * Kysely needs a non-empty list for `in`. The placeholder matches no id, email or hash and is plain text
+ * (PostgreSQL refuses NUL characters in text parameters).
+ */
+export const NONE = "#wexmira-none#";
 const list = (xs: Iterable<string>) => {
   const a = [...new Set(xs)].filter(Boolean);
-  return a.length ? a : ["\u0000none"];
+  return a.length ? a : [NONE];
 };
 const ERASED_EMAIL = "erased@erased.invalid";
 
@@ -613,6 +617,28 @@ export async function eraseSubject(store: Store, ref: SubjectRef & { receipt?: s
     for (const f of files) {
       try {
         if (existsSync(String(f.path))) rmSync(String(f.path), { force: true });
+      } catch {
+        // reported by the retention job next time
+      }
+      await store.db.updateTable("export_files").set({ deleted_at: now() }).where("id", "=", String(f.id)).execute();
+      out.exportFiles++;
+    }
+  }
+  // Copies made for the person's own access requests (export_subject_data) belong to no survey: remove every one
+  // that names them (email, contact id or response id).
+  const needles = [...L.emails, ...L.contactIds, ...L.responseIds].map((x) => x.toLowerCase());
+  if (needles.length) {
+    const copies = await store.db.selectFrom("export_files").select(["id", "path"]).where("survey_id", "is", null).where("deleted_at", "is", null).execute();
+    for (const f of copies) {
+      let body = "";
+      try {
+        body = existsSync(String(f.path)) ? readFileSync(String(f.path), "utf8").toLowerCase() : "";
+      } catch {
+        // unreadable: left for the retention job
+      }
+      if (!needles.some((n) => body.includes(n))) continue;
+      try {
+        rmSync(String(f.path), { force: true });
       } catch {
         // reported by the retention job next time
       }

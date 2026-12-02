@@ -13,14 +13,14 @@ import { personalQuestionIds, type Survey } from "@wexmira/schema";
 import type { Secrets } from "./secrets.js";
 import { now, StoreError, type Store } from "./store.js";
 import { backupDatabase, type Backup } from "./transfer.js";
-import { compactDatabase } from "./privacy.js";
+import { compactDatabase, NONE } from "./privacy.js";
 
 type Row = Record<string, any>;
 const DAY = 86_400_000;
 const iso = (ms: number) => new Date(ms).toISOString();
 const list = (xs: Iterable<string>) => {
   const a = [...new Set(xs)];
-  return a.length ? a : ["\u0000none"];
+  return a.length ? a : [NONE];
 };
 
 export interface RetentionItem {

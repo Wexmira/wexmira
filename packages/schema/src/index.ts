@@ -13,6 +13,6 @@ export { surveyJsonSchema } from "./json-schema.js";
 export * from "./dashboard.js";
 export * from "./layout.js";
 export { compareSurveys, fieldChanges, sameSurvey, type ChangeArea, type FieldChange, type SurveyChange, type SurveyDiff } from "./diff.js";
-export { checkCustomCss, scopeCss } from "./css.js";
+export { checkCustomCss, externalCssUrls, scopeCss } from "./css.js";
 export * from "./look.js";
 export * from "./privacy.js";
