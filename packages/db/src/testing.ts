@@ -11,10 +11,10 @@ import { parseDbUrl, type DbConfig } from "./config.js";
 import { openKysely } from "./dialects.js";
 import { Secrets } from "./secrets.js";
 import { Store } from "./store.js";
-import { backupDatabase, copyDatabase, restoreDatabase } from "./transfer.js";
+import { BACKUP_TABLES, backupDatabase, copyDatabase, restoreDatabase } from "./transfer.js";
 
-/** Child tables first, so deletes and drops never break a foreign key. */
-export const TABLES = ["dashboard_shares", "media", "themes", "survey_events", "settings", "sessions", "users", "audit_log", "api_keys", "email_queue", "campaigns", "mail_accounts", "suppressions", "list_members", "lists", "contacts", "quota_counts", "survey_links", "responses", "survey_versions", "surveys"];
+/** Child tables first, so deletes and drops never break a foreign key (every backed-up table plus sessions). */
+export const TABLES: string[] = ["sessions", ...[...BACKUP_TABLES].reverse()];
 
 /** Remove every Wexmira table (test databases only). */
 export async function dropAll(target: string): Promise<void> {

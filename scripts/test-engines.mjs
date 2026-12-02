@@ -1,6 +1,7 @@
 // Runs the storage conformance suite, then the end-to-end MCP test, on
 // PostgreSQL, MySQL, MariaDB, SQL Server and CockroachDB in throwaway
-// containers (docker/test-dbs.compose.yml).
+// containers (docker/test-dbs.compose.yml), with the GDPR privacy scenario
+// (apps/web/tests/qa-gdpr-store.test.mjs) on each.
 //
 // Usage: npm run test:engines [-- --keep] [-- --only postgres,mysql]
 //   --keep   leave the containers running afterwards (default: remove them and their volumes)
@@ -34,6 +35,10 @@ let status = run("docker", [...compose, "up", "-d", "--wait", ...names]);
 if (status === 0) {
   const urls = names.map((n) => `${n}=${ENGINES[n]}`).join(" ");
   status = run(process.execPath, ["--no-warnings", "--test", "--test-concurrency=1", "packages/db/dist/engines.test.js"], { WEXMIRA_TEST_DB_URLS: urls });
+  // GDPR store paths (finder, restriction, erasure with and without a contact, retention, ledger replay) per engine.
+  console.log("\n# GDPR privacy scenario");
+  const gdpr = run(process.execPath, ["--experimental-sqlite", "--no-warnings", "--test", "--test-concurrency=1", "apps/web/tests/qa-gdpr-store.test.mjs"], { WEXMIRA_TEST_DB_URLS: urls });
+  status ||= gdpr;
   // The end-to-end MCP test (real stdio server process) once per engine.
   for (const n of names) {
     console.log(`\n# MCP end-to-end on ${n}`);
