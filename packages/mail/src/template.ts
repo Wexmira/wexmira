@@ -8,6 +8,8 @@
 export interface MergeData {
   surveyLink: string;
   unsubscribeLink: string;
+  /** The survey's privacy notice page (GDPR Art. 14 information at the first contact). */
+  privacyLink?: string;
   email: string;
   name?: string | null;
   attributes?: Record<string, string>;
@@ -23,6 +25,8 @@ function value(tag: string, d: MergeData): string | undefined {
       return d.surveyLink;
     case "unsubscribe_link":
       return d.unsubscribeLink;
+    case "privacy_link":
+      return d.privacyLink ?? "";
     case "email":
       return d.email;
     case "name":
@@ -50,6 +54,11 @@ export function renderEmail(t: { subject: string; html: string; text?: string | 
     html += `<p style="font-size:12px;color:#666">Don't want these emails? <a href="${d.unsubscribeLink}">Unsubscribe</a>.</p>`;
   }
   if (!text.includes(d.unsubscribeLink)) text += `\n\nUnsubscribe: ${d.unsubscribeLink}\n`;
+  // Why the person gets this email and how their data is used (GDPR Art. 14), unless the template links it already.
+  if (d.privacyLink && !t.html.includes("privacy_link")) {
+    html += `<p style="font-size:12px;color:#666">Why you received this and how we use your data: <a href="${d.privacyLink}">privacy notice</a>.</p>`;
+    if (!text.includes(d.privacyLink)) text += `Privacy notice: ${d.privacyLink}\n`;
+  }
   return { subject: render(t.subject, d, false), html, text };
 }
 

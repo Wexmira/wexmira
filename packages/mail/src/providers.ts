@@ -9,6 +9,8 @@ import nodemailer, { type Transporter } from "nodemailer";
 export type ProviderId = "smtp" | "gmail" | "google_workspace" | "outlook" | "ses" | "sendgrid" | "mailgun" | "postmark" | "resend" | "brevo" | "zoho";
 
 export interface SmtpConfig {
+  /** Allow an unencrypted SMTP connection (email.requireTls off). */
+  allowInsecure?: boolean;
   host?: string;
   port?: number;
   secure?: boolean;
@@ -70,6 +72,8 @@ export function createTransport(provider: string, config: SmtpConfig): MailTrans
     host,
     port,
     secure: config.secure ?? preset.secure ?? port === 465,
+    // Never fall back to plain text on port 587/25 (GDPR Art. 32), except for test servers on this machine.
+    requireTLS: !(config.secure ?? preset.secure ?? port === 465) && !config.allowInsecure && !/^(localhost|127\.\d+\.\d+\.\d+|::1)$/i.test(host),
     auth: config.oauth2 ? { type: "OAuth2", user: config.user, ...config.oauth2 } : { user: config.user, pass: config.pass ?? "" },
     pool: true,
     maxConnections: 2,

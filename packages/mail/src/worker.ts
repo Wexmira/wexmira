@@ -22,6 +22,7 @@ export function links(baseUrl: string, row: Pick<QueueRow, "token">, surveyId: s
   return {
     surveyLink: `${base}/s/${encodeURIComponent(surveyId)}?t=${row.token}`,
     unsubscribeLink: `${base}/u/${row.token}`,
+    privacyLink: `${base}/p/notice/${encodeURIComponent(surveyId)}`,
   };
 }
 
@@ -38,7 +39,8 @@ export class MailWorker {
     let t = this.transports.get(accountId);
     const acct = await this.store.getMailAccountSecret(accountId);
     if (!t) {
-      t = (this.opts.transportFactory ?? createTransport)(acct.provider, acct.config as unknown as SmtpConfig);
+      const requireTls = await this.store.setting<boolean>("email.requireTls");
+      t = (this.opts.transportFactory ?? createTransport)(acct.provider, { ...(acct.config as unknown as SmtpConfig), ...(requireTls ? {} : { allowInsecure: true }) });
       this.transports.set(accountId, t);
     }
     return { t, acct };
