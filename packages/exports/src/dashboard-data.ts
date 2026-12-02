@@ -82,6 +82,50 @@ export function dashboardData(survey: Survey, responses: ExportResponse[], layou
   return out;
 }
 
+/**
+ * What a read-only shared link may show: no free text (open-text answers, samples, word lists), and nothing
+ * based on fewer than minCell responses (privacy.minCellSize), so no one can be singled out. Below minCell in
+ * total every widget is hidden; else cross-tab columns, NPS segments and cards resting on a smaller group are.
+ */
+export function shareSafeData(data: DashboardData, layout: DashboardLayout, minCell: number): DashboardData {
+  const hidden = `Hidden on shared links: based on fewer than ${minCell} responses.`;
+  const out: DashboardData = { ...data, questions: {}, crosstabs: {}, segments: {}, kpis: {}, errors: { ...data.errors } };
+  const small = (n: number) => n > 0 && n < minCell;
+  for (const [id, q] of Object.entries(data.questions)) {
+    const { texts: _t, words: _w, samples: _s, ...rest } = q;
+    out.questions[id] = rest;
+  }
+  walkLayout(layout.items, (i) => {
+    if (i.kind !== "widget" || i.type === "text" || i.type === "image") return;
+    const q = i.question ? data.questions[i.question] : undefined;
+    if (data.base < minCell) {
+      out.errors[i.id] = hidden;
+      return;
+    }
+    if (q?.kind === "text") {
+      out.errors[i.id] = "Open-text answers are not shown on shared links.";
+      return;
+    }
+    if (q && small(q.answered)) out.errors[i.id] = hidden;
+    const ct = data.crosstabs[i.id];
+    if (ct) {
+      if (ct.columns.some((c) => small(c.base))) out.errors[i.id] = hidden;
+      else out.crosstabs[i.id] = ct;
+    }
+    const seg = data.segments[i.id];
+    if (seg) out.segments[i.id] = { ...seg, segments: seg.segments.filter((s) => !small(s.n)) };
+    const k = data.kpis[i.id];
+    if (k) {
+      if (small(k.n)) out.errors[i.id] = hidden;
+      else out.kpis[i.id] = k;
+    }
+  });
+  // Numbers resting on a small group are dropped with their widgets.
+  if (data.base < minCell) out.questions = {};
+  for (const [id, q] of Object.entries(out.questions)) if (small(q.answered) || q.kind === "text") delete out.questions[id];
+  return out;
+}
+
 function maxLimit(layout: DashboardLayout, id: string): number {
   let n = 0;
   walkLayout(layout.items, (i) => {

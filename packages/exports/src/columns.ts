@@ -44,6 +44,8 @@ export interface ExportResponse {
   meta?: { quiz?: { score: number; percent: number; passed?: boolean }; skipped?: string[] };
   hidden?: Record<string, string>;
   variables?: Record<string, unknown>;
+  /** Consent decisions by consent item id (privacy.consent): granted, refused, or granted and later withdrawn. */
+  consents?: Record<string, "granted" | "refused" | "withdrawn">;
 }
 
 export interface ExportOptions {
@@ -127,6 +129,25 @@ export function buildColumns(survey: Survey, opts: ExportOptions = {}): Column[]
   }
   for (const h of survey.hiddenFields ?? []) {
     cols.push({ name: h.id, label: h.description ?? h.id, type: "string", measure: "nominal", get: (r) => r.hidden?.[h.id] ?? null });
+  }
+  // One column per consent item (GDPR accountability): 1 agreed, 0 refused, 2 agreed and later withdrawn.
+  const CONSENT_CODE = { granted: 1, refused: 0, withdrawn: 2 } as const;
+  for (const c of survey.privacy?.consent?.items ?? []) {
+    cols.push({
+      name: `consent_${c.id}`,
+      label: `Consent: ${t(c.label)}`,
+      type: "number",
+      measure: "nominal",
+      valueLabels: [
+        { value: 1, label: "Agreed" },
+        { value: 0, label: "Refused" },
+        { value: 2, label: "Withdrawn" },
+      ],
+      get: (r) => {
+        const v = r.consents?.[c.id];
+        return v ? CONSENT_CODE[v] : null;
+      },
+    });
   }
 
   /** Columns for one question; base is the column name (prefix for multi-column questions). */
