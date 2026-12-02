@@ -85,14 +85,14 @@ export function Users() {
                 </select>
               </td>
               <td>
-                <select aria-label={`Personal data access of ${u.email}`} value={u.personalData ?? ""} onChange={(e) => patch(u, { personalData: e.target.value || null })}>
+                <select aria-label="Personal data access" title={`Personal data ${u.email} sees`} value={u.personalData ?? ""} onChange={(e) => patch(u, { personalData: e.target.value || null })}>
                   <option value="">by role ({u.role === "viewer" ? "redacted" : "full"})</option>
                   <option value="full">full</option>
                   <option value="pseudonymised">pseudonymised</option>
                   <option value="redacted">redacted</option>
                 </select>
                 <label className="small check" title="Handles privacy requests, retention, breaches and records">
-                  <input type="checkbox" checked={!!u.privacyOfficer} onChange={(e) => patch(u, { privacyOfficer: e.target.checked })} aria-label={`Privacy officer: ${u.email}`} /> privacy officer
+                  <input type="checkbox" checked={!!u.privacyOfficer} onChange={(e) => patch(u, { privacyOfficer: e.target.checked })} aria-label="Privacy officer" /> privacy officer
                 </label>
               </td>
               <td>

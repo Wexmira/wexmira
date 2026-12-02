@@ -47,6 +47,8 @@ const survey = {
       ],
     },
   ],
+  // A signature is personal data: the survey needs a privacy notice to be published.
+  privacy: { notice: { short: "We keep your answers and signature for this test only.", policyVersion: "1" } },
 };
 
 before(async () => {
