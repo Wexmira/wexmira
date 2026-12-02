@@ -365,6 +365,14 @@ All 16 fixed, each with a regression test (`packages/mcp/src/gdpr-qa.test.ts`, 1
 - m-1 `emailOfficerAlerts` (hourly job + `security_alerts`, once a day per alert); m-2 officers may run `list_audit_log`; m-3 `response_summary` without restricted (+ `restricted`); m-4 RoPA controllers/DPO/authority; m-5 external `url()` in custom CSS refused in `edit()` while `privacy.allowExternalAssets` is off; m-6 `ToolError.status` 403; m-7 check warns about hidden fields on anonymous surveys; m-8 `consent_<item>` export columns.
 - Tests: server start in browser/QA tests goes through `apps/web/tests/server-start.mjs` (waits up to `WEXMIRA_TEST_START_MS`, default 90 s, drains stderr, retries once on a new port).
 
+## 3 Dec 2026: v0.3.0 (GDPR, released)
+
+QA's GDPR re-test on `be1463b`: GO, on condition that the privacy store paths run on a real PostgreSQL.
+
+- **Engines**: `npm run test:engines` on PostgreSQL 16, MySQL 8.4, MariaDB 11.4, SQL Server 2022 and CockroachDB 24.3, one engine at a time: storage suite 17/17, GDPR privacy scenario (`apps/web/tests/qa-gdpr-store.test.mjs`, now part of `test:engines`) 4/4 and MCP end-to-end 11/11 on each. First PostgreSQL run failed: `testing.ts` `TABLES` lacked the migration 8 tables, so `dropAll` hit "cannot drop table users because other objects depend on it"; it is now derived from `BACKUP_TABLES` (+ sessions). The product's privacy queries themselves passed on every engine. Containers, volumes, network and the pulled images were removed afterwards (postgres:16 was there before and stays).
+- **Flaky UI test** ("translations: add Sinhala", ~half the runs on a loaded machine): a real race. `SurveyDetail` sent `expectedRevision` from the last render, so a CSV import right after a translation save went out with the old revision and got a 409 ("Someone else changed this survey"). Edits now run through a queue and send the newest revision (`revision` ref, updated from each edit result and reload). 8/8 runs under load afterwards.
+- Versions 0.3.0 (all workspaces, internal deps pinned exactly). Fresh-clone check, tag `v0.3.0`, GitHub release.
+
 ## Next: M2 (rest of the respondent runner)
 
 Full WCAG 2.2 AA audit (contrast, skip link and dashboard tabs done in 0.2.0), file uploads (`upload_file`, using the Storage settings), Hono, choices from REST URLs, input masks, early quota exit in the runner; fillable AcroForm PDFs; then M4's SPSS syntax file and missing values.

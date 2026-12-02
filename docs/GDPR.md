@@ -150,6 +150,10 @@ Databases keep deleted rows for a while. What Wexmira does and what you should s
 | SQL Server | deletes rows | Limit transaction-log backup retention; rebuild indexes after large erasures. |
 | Managed databases (RDS, Cloud SQL, Azure) | deletes rows | Their automated snapshots and point-in-time windows are backups: set their retention, and list the provider as a processor. |
 
+The finder, restriction, consent withdrawal, erasure (with and without a contact), retention and ledger replay
+run in `npm run test:engines` on every engine (PostgreSQL 16, MySQL 8.4, MariaDB 11.4, SQL Server 2022,
+CockroachDB 24.3; last run for 0.3.0 on 3 Dec 2026, all passed) and in every `npm test` on SQLite.
+
 ### Backups
 
 * **Privacy › Retention & backups › Back up now** (or `create_backup`, or the daily job with
